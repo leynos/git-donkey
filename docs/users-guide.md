@@ -554,10 +554,11 @@ git wheresat
 git wheresat --branch issue-123-fix
 ```
 
-Without `--record` the command is read-only: it never moves a branch, never
-changes a worktree, and writes no record. The only refs it may add are evidence
-refs under `refs/wheresat/`; a boundary that nothing else reaches is retained at
-`refs/wheresat/boundary/<branch>` so a later `git gc` cannot collect it.
+Without `--record` the command never moves a branch, never changes a worktree
+or the index, and writes no stack record. It does add persistent evidence refs
+under `refs/wheresat/`: a per-run namespace it releases when it finishes, and a
+boundary ref retained at `refs/wheresat/boundary/<branch>` for a boundary that
+nothing else reaches, so a later `git gc` cannot collect it.
 
 It exits with one of four statuses:
 

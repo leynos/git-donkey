@@ -270,8 +270,14 @@ def test_a_head_the_ladder_recovered_is_left_to_the_rungs_that_read_refs(
     assert _attested(recording_recorder) == ["empty", "empty", "empty"], (
         "the head rung answered with nothing rather than going unanswered"
     )
-    assert any(candidate.commit == head.commit for candidate in collected.candidates), (
-        "the head should still be reported by the rungs that read the ref"
+    kinds = {
+        candidate.kind
+        for candidate in collected.candidates
+        if candidate.commit == head.commit
+    }
+    assert EvidenceKind.FORK_POINT in kinds, (
+        "the head should still be reported by the rungs that read the ref, under "
+        f"the derived kind a reflog question answers with; it is reported as {kinds}"
     )
 
 

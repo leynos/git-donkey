@@ -58,8 +58,13 @@ if typ.TYPE_CHECKING:
 _CACHE_NAMESPACE: typ.Final = "refs/wheresat/parent-head"
 """Durable refs caching a fetched pull request head, one per pull request."""
 
-_BOUNDARY_NAMESPACE: typ.Final = "refs/wheresat/boundary"
-"""Durable refs retaining a boundary no other ref would outlive."""
+BOUNDARY_NAMESPACE: typ.Final = "refs/wheresat/boundary"
+"""Durable refs retaining a boundary no other ref would outlive.
+
+Public because it is an interface rather than a detail: the manual names the
+namespace a retained boundary is kept under, and anything checking which refs a
+run wrote has to name it too.
+"""
 
 _SLUG_COMPONENTS: typ.Final = 2
 """Number of components an ``owner/name`` repository slug is made of."""
@@ -387,7 +392,7 @@ class GitWheresatRefWriter:
             If the branch name would be unsafe in a ref path.
 
         """
-        ref = f"{_BOUNDARY_NAMESPACE}/{stack_records.validate_ref_component(branch)}"
+        ref = f"{BOUNDARY_NAMESPACE}/{stack_records.validate_ref_component(branch)}"
         status, _, stderr = self.repo.git.update_ref(
             "--create-reflog",
             ref,

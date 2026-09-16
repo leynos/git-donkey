@@ -249,9 +249,16 @@ def test_manual_has_standard_sections(command: str) -> None:
         # The manual must describe the skip-and-report policy, not the
         # force-removal behaviour 0.2.0 replaced.
         ("git-plonk", "skipped"),
-        # The manual must describe the four-status contract and the retention
-        # ref a boundary is kept under, which no argument walker can see.
-        ("git-wheresat", "indeterminate"),
+        # The manual must describe the four-status contract, which no argument
+        # walker can see: one row per status, each pinned by a phrase only that
+        # status's own paragraph carries, so a status the manual drops is a row
+        # this table loses rather than a sentence the other three still make.
+        ("git-wheresat", "A boundary was established."),
+        ("git-wheresat", "could not be established from complete evidence"),
+        ("git-wheresat", "The command could not run"),
+        ("git-wheresat", "The result is indeterminate"),
+        # The retention ref a boundary is kept under, which is likewise
+        # invisible to an argument walker.
         ("git-wheresat", "refs/wheresat/boundary/"),
         ("git-donkey-template", "XDG_DATA_HOME"),
         ("git-incoming", "--no-fetch"),

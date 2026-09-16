@@ -113,12 +113,12 @@ def _commit_work(local_path: Path, branch: str) -> str:
 
     """
     worktree = worktree_root(local_path) / branch
-    repo = Repo(worktree)
     name = f"{branch}{_FILE_SUFFIX}"
-    (worktree / name).write_text(f"work on {branch}\n")
-    repo.git.add(name)
-    repo.git.commit("-m", f"work on {branch}")
-    return repo.head.commit.hexsha
+    with Repo(worktree) as repo:
+        (worktree / name).write_text(f"work on {branch}\n")
+        repo.git.add(name)
+        repo.git.commit("-m", f"work on {branch}")
+        return repo.head.commit.hexsha
 
 
 def _run(scenario: WheresatScenario, capsys: pytest.CaptureFixture[str]) -> WheresatRun:

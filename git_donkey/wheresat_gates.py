@@ -645,6 +645,11 @@ def _landed_since_record_clause(
             f"the parent's integration {short_commit(landed)} still holds the recorded "
             "boundary",
         )
+    if observed is Ancestry.UNKNOWN:
+        return _Clause(
+            ancestry_outcome(observed, expect=Ancestry.ANCESTOR),
+            _ancestry_detail(observed, left=commit, right=landed),
+        )
     return _Clause(
         ancestry_outcome(observed, expect=Ancestry.ANCESTOR),
         f"the parent's integration {short_commit(landed)} does not hold the recorded "

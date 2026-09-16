@@ -23,7 +23,7 @@ import typing as typ
 
 import pytest
 
-from git_donkey.wheresat_gates import ancestry_outcome
+from git_donkey.wheresat_gates import ancestry_outcome, short_commit
 from git_donkey.wheresat_records import (
     EXIT_CODES,
     GATE_NAMES,
@@ -35,14 +35,23 @@ from git_donkey.wheresat_records import (
     Unresolved,
 )
 from tests.unit.wheresat_helpers import (
+    CHILD_BELOW,
+    CHILD_TIP,
+    LANDED,
     OLD_BASE,
     PARENT_GATES,
+    Case,
     assessment_of,
     failed_gates,
     permissive,
     undecided_gates,
 )
-from tests.unit.wheresat_spoilers import spoiled
+from tests.unit.wheresat_spoilers import (
+    changed,
+    spoiled,
+    with_ancestry,
+    with_recorded_from,
+)
 
 # What an ancestry answer means for a gate that expects one polarity. Every
 # combination of the three answers and the two expectations is a row, and the
@@ -242,4 +251,60 @@ def test_one_gate_unanswered_is_never_read_as_an_answer(gate: GateName) -> None:
     )
     assert any(gate.value in reason for reason in assessment.reasons), (
         f"the report must say which question went unanswered: {assessment.reasons}"
+    )
+
+
+# The two ancestry questions gate 8 reads, and the facts that leave each for Git
+# to answer: the birth tip the record names against the child's own history, and
+# the boundary the record attests against the parent's integration. The
+# permissive case answers both, so each row is that case with one question put
+# and not answered — which is what Git reports by answering nothing, and not by
+# answering no.
+_UNANSWERED_GATE_8_QUESTIONS: typ.Final = (
+    pytest.param(
+        changed(with_recorded_from(CHILD_BELOW, Ancestry.UNKNOWN)),
+        f"Git could not answer whether {short_commit(CHILD_BELOW)} is an ancestor "
+        f"of {short_commit(CHILD_TIP)}",
+        id="the-birth-tip-the-record-names",
+    ),
+    pytest.param(
+        changed(with_ancestry((OLD_BASE, LANDED), Ancestry.UNKNOWN)),
+        f"Git could not answer whether {short_commit(OLD_BASE)} is an ancestor of "
+        f"{short_commit(LANDED)}",
+        id="the-boundary-the-record-attests",
+    ),
+)
+
+
+@pytest.mark.parametrize(("case", "detail"), _UNANSWERED_GATE_8_QUESTIONS)
+def test_gate_eight_reports_the_ancestry_it_could_not_answer(
+    case: Case,
+    detail: str,
+) -> None:
+    """An unanswered question about a record is reported as unanswered.
+
+    Gate 8 asks Git two things: whether the tip the record was written from is
+    still on the child's history, and whether the parent's integration still
+    holds the boundary the record attests. Git answering neither is not the
+    parent having moved on — a run that says the record was overtaken has
+    asserted a rewrite of the parent's history that it never learned of. Both
+    questions are put the same way, so both have to say the same thing when
+    there is no answer: that the question went unanswered, and which pair of
+    commits it was put about.
+    """
+    assessment = assessment_of(case)
+
+    assert isinstance(assessment, Indeterminate), (
+        f"a question Git could not answer is not a refusal: {assessment!r}"
+    )
+    reported = [
+        gate for gate in assessment.gates if gate.name is GateName.RECORD_NOT_SUPERSEDED
+    ]
+    assert len(reported) == 1, f"the assessment reports gate 8 exactly once: {reported}"
+    assert reported[0].outcome is GateOutcome.INDETERMINATE, (
+        "the unanswered question is the one gate 8 reports, yet it took "
+        f"{reported[0].outcome.value}"
+    )
+    assert reported[0].detail == detail, (
+        f"gate 8 must report the question Git could not answer: {reported[0].detail}"
     )

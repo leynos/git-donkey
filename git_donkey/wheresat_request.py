@@ -444,7 +444,10 @@ def _ref_name(graph: WheresatGraph, rev: str, *, what: str) -> str | None:
     graph : WheresatGraph
         Graph the ref name is read through.
     rev : str
-        Revision to look up, already resolved to a commit.
+        Revision to look up, as the user spelled it: the target's ``--onto``
+        value, which is a branch name or a ref path rather than the object ID it
+        resolves to. The graph resolves the spelling itself, and the ref name it
+        answers with is what the fork-point question is put about.
     what : str
         What the revision was for, phrased to read after a subject: the refusal
         names it so the operator knows which of the run's names Git could not

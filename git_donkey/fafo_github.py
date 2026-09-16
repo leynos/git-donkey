@@ -53,7 +53,24 @@ def _ensure_interactive() -> None:
 
 
 def _device_flow_token(credentials_path: Path) -> str:
-    """Create and cache a GitHub token using OAuth device authorization."""
+    """Create and cache a GitHub token using OAuth device authorization.
+
+    Returns
+    -------
+    str
+        The token the device flow issued, already written to the credential
+        file by the time this returns.
+
+    Raises
+    ------
+    SystemExit
+        Status ``1`` when the device flow issued no token, or when the token it
+        issued could not be cached: the authorization has already succeeded by
+        the time the cache is written, so the filesystem's refusal is reported
+        under the command's prefix rather than left as a traceback, with the
+        ``OSError`` kept as the cause.
+
+    """
     _ensure_interactive()
     client_id = os.environ.get(_GIT_DONKEY_CLIENT_ID_ENV) or _DEFAULT_GITHUB_CLIENT_ID
 
@@ -72,7 +89,14 @@ def _device_flow_token(credentials_path: Path) -> str:
     if not token:
         helpers._die(_GIT_FAFO_PREFIX, "failed to create GitHub device token", 1)
 
-    github_credentials.write_token(credentials_path, token, None)
+    try:
+        github_credentials.write_token(credentials_path, token, None)
+    except OSError as exc:
+        helpers._print_error(
+            _GIT_FAFO_PREFIX,
+            f"failed to cache the GitHub token: {exc}",
+        )
+        raise SystemExit(1) from exc
     _LOGGER.info(
         "Acquired GitHub token using device flow",
         extra={"token_source": "device_flow"},

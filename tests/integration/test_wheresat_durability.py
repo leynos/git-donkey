@@ -43,7 +43,7 @@ from git import Repo
 from git_donkey._constants import WHERESAT_OPERATION_NAMESPACE
 from git_donkey.wheresat_graph import GitWheresatGraph
 from git_donkey.wheresat_refs import (
-    _BOUNDARY_NAMESPACE,
+    BOUNDARY_NAMESPACE,
     GitWheresatRefWriter,
     per_run_ref,
 )
@@ -214,13 +214,14 @@ def test_a_reported_boundary_survives_garbage_collection(
         "the boundary is reachable from a ref that survives the process"
     )
     if retained is None:
-        assert not _refs_under(case.repo, _BOUNDARY_NAMESPACE), (
+        assert not _refs_under(case.repo, BOUNDARY_NAMESPACE), (
             "nothing was retained, because a branch was keeping it already"
         )
     else:
         assert retained == case.boundary, "the retained ref names the boundary"
-        assert _refs_under(case.repo, _BOUNDARY_NAMESPACE) == (retained_ref,), (
-            "and the ref the writer reported is the one a report can name"
+        assert _refs_under(case.repo, retained_ref) == (retained_ref,), (
+            "the ref the writer reported is the whole of what the run kept for "
+            "that branch, and a report can name it"
         )
 
 

@@ -307,12 +307,13 @@ unreadable repository for a branch that need not move. `--json` prints a
 versioned envelope on every status, `2` and `3` included, so a script never has
 to parse prose to find out what happened.
 
-A run is read-only unless `--record` is given. Without it, the only refs it
-writes are its own: a per-run namespace it releases when it finishes, and a
-boundary ref retained at `refs/wheresat/boundary/<branch>` so a later `git gc`
-cannot collect an answer the report has already given. `--record` refreshes the
-branch's [stack record](#stack-records-for-new-branches) instead of only
-reading it, and never invents one for a branch nobody recorded.
+Without `--record` a run changes no branch, worktree, index, or stack record.
+The refs it writes are its own, under `refs/wheresat/`: a per-run namespace it
+releases when it finishes, and a boundary ref retained at
+`refs/wheresat/boundary/<branch>` so a later `git gc` cannot collect an answer
+the report has already given. `--record` refreshes the branch's
+[stack record](#stack-records-for-new-branches) instead of only reading it, and
+never invents one for a branch nobody recorded.
 
 The [users' guide](users-guide.md#git-wheresat) documents the command's options
 and output, and the
