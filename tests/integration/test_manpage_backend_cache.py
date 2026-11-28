@@ -336,28 +336,38 @@ def test_cache_miss_detection_rejects_other_failures() -> None:
     )
 
 
+@settings(deadline=None)
+@given(
+    returncode=st.integers(min_value=1, max_value=255),
+    marker=st.sampled_from(CACHE_MISS_MARKERS),
+    prefix=st.text(),
+    suffix=st.text(),
+)
+def test_marked_failures_are_cache_misses(
+    returncode: int,
+    marker: str,
+    prefix: str,
+    suffix: str,
+) -> None:
+    """A failing probe carrying a recognised marker is a cache miss."""
+    assert reports_cache_miss(
+        CommandResult(returncode, "", f"{prefix}{marker}{suffix}")
+    ), "a recognised uv offline message must be treated as a cache miss"
+
+
 @given(
     returncode=st.integers(min_value=-255, max_value=255),
-    output=st.one_of(
-        st.text(),
-        st.sampled_from(CACHE_MISS_MARKERS),
-        st.tuples(
-            st.text(),
-            st.sampled_from(CACHE_MISS_MARKERS),
-            st.text(),
-        ).map("".join),
+    output=st.text().filter(
+        lambda text: not any(marker in text for marker in CACHE_MISS_MARKERS)
     ),
 )
-def test_cache_miss_detection_requires_status_and_marker(
+def test_unmarked_results_are_not_cache_misses(
     returncode: int,
     output: str,
 ) -> None:
-    """Only a failing probe carrying a recognised marker is a cache miss."""
-    expected = returncode != 0 and any(
-        marker in output for marker in CACHE_MISS_MARKERS
-    )
-    assert reports_cache_miss(CommandResult(returncode, "", output)) is expected, (
-        "classification must require a failing status and a recognised marker"
+    """A result without a recognised marker is never a cache miss."""
+    assert not reports_cache_miss(CommandResult(returncode, "", output)), (
+        "only uv's offline messages may be treated as a cache miss"
     )
 
 

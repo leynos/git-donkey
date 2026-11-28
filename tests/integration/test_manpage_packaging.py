@@ -18,6 +18,7 @@ import base64
 import csv
 import dataclasses
 import hashlib
+import inspect
 import io
 import shutil
 import sys
@@ -189,6 +190,84 @@ def distributions(
     )
     (rebuilt_wheel,) = (root / "rebuilt").glob("*.whl")
     return DistributionBuild(root, wheel, sdist, rebuilt_wheel, build_environment)
+
+
+def test_packaging_tests_request_the_cache_fixture() -> None:
+    """The measured builds and the broken-source test depend on the warm-up."""
+    for name, subject in (
+        ("distributions", distributions),
+        (
+            "test_broken_manual_source_fails_the_build",
+            test_broken_manual_source_fails_the_build,
+        ),
+    ):
+        parameters = inspect.signature(subject).parameters
+        assert "build_backends" in parameters, (
+            f"{name} must request the cache warm-up fixture"
+        )
+
+
+def test_build_backends_warms_the_repository_cache(
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The session fixture warms the repository cache from its pyproject."""
+    recorded_environment: dict[str, str] = {}
+    recorded_pyproject: Path | None = None
+
+    def warm(
+        work: Path,
+        environment: dict[str, str],
+        pyproject: Path,
+        *,
+        tools: object = None,
+    ) -> None:
+        """Record what the fixture asks the warm-up to use."""
+        nonlocal recorded_environment, recorded_pyproject
+        recorded_environment = environment
+        recorded_pyproject = pyproject
+
+    monkeypatch.setattr(sys.modules[__name__], "warm_backend_cache", warm)
+    inspect.unwrap(build_backends)(tmp_path_factory)
+    assert recorded_environment["UV_CACHE_DIR"] == str(_ROOT / ".uv-cache"), (
+        "the warm-up must target the repository cache"
+    )
+    assert recorded_pyproject == _ROOT / "pyproject.toml", (
+        "the warm-up must read the repository pyproject"
+    )
+
+
+def test_distributions_uses_the_repository_cache(
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The measured builds use the same repository cache as the warm-up."""
+    seen: list[dict[str, str]] = []
+
+    def fake_run(
+        arguments: tuple[str, ...],
+        cwd: Path,
+        environment: dict[str, str],
+    ) -> CommandResult:
+        """Record the environment and create the expected build outputs."""
+        seen.append(environment)
+        if "--out-dir" in arguments:
+            out_dir = Path(arguments[arguments.index("--out-dir") + 1])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "git_donkey-0.0.0-py3-none-any.whl").write_bytes(b"")
+        else:
+            dist = cwd / "dist"
+            dist.mkdir(parents=True, exist_ok=True)
+            (dist / "git_donkey-0.0.0-py3-none-any.whl").write_bytes(b"")
+            (dist / "git_donkey-0.0.0.tar.gz").write_bytes(b"")
+        return CommandResult(0, "", "")
+
+    monkeypatch.setattr(sys.modules[__name__], "run_measured_build", fake_run)
+    inspect.unwrap(distributions)(tmp_path_factory, None)
+    assert seen, "the measured builds must run"
+    assert all(item["UV_CACHE_DIR"] == str(_ROOT / ".uv-cache") for item in seen), (
+        "measured builds must use the repository cache"
+    )
 
 
 def test_wheel_contains_complete_recorded_manpages(
