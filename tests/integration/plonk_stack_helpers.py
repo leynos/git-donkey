@@ -27,7 +27,6 @@ from git import Repo
 
 from git_donkey import stack_records, stack_store, stack_writes
 from tests.integration.plonk_helpers import (
-    PlonkScenario,
     PlonkStackScenario,
     _issue_marker,
     branch_ahead_of_trunk,
@@ -38,6 +37,7 @@ from tests.integration.plonk_helpers import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
     import pytest
@@ -200,6 +200,54 @@ def _recorded_branch(local_path: Path, branch: str, parent: str) -> str:
     return tip
 
 
+def _orphan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    identity: tuple[str, str],
+    *,
+    delete: cabc.Callable[[Repo, str], None],
+) -> PlonkStackScenario:
+    """Create a recorded branch, apply ``delete``, and return it as an orphan.
+
+    The two orphan routes differ only in how the branch goes — a ref deletion
+    leaves the record's configuration intact, a branch deletion takes it with
+    the ref — so the scaffold is shared and the deletion is the caller's. That
+    keeps the two scenarios' difference the thing a reader compares, rather than
+    a pair of near-identical function bodies.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Directory the working repository and its remote are created under.
+    monkeypatch : pytest.MonkeyPatch
+        Patcher used to enter the working repository for the test's duration.
+    identity : tuple[str, str]
+        The branch to delete and the branch it was recorded as a child of.
+    delete : collections.abc.Callable[[Repo, str], None]
+        How to delete the branch, given the repository and the branch name.
+
+    Returns
+    -------
+    PlonkStackScenario
+        The seeded scenario, naming ``branch`` as its orphan.
+
+    """
+    from tests.integration.conftest import _setup_repo
+
+    branch, parent = identity
+    local_path, _remote_path = _setup_repo(tmp_path)
+    monkeypatch.chdir(local_path)
+    tip = _recorded_branch(local_path, branch, parent)
+    delete(Repo(local_path), branch)
+    return PlonkStackScenario(
+        local_path=local_path,
+        completed_branch=branch,
+        parent=parent,
+        tip=tip,
+        orphan=branch,
+    )
+
+
 def orphan_by_ref_deletion(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -231,18 +279,11 @@ def orphan_by_ref_deletion(
         The seeded scenario, naming ``branch`` as its orphan.
 
     """
-    from tests.integration.conftest import _setup_repo
-
-    local_path, _remote_path = _setup_repo(tmp_path)
-    monkeypatch.chdir(local_path)
-    tip = _recorded_branch(local_path, branch, parent)
-    Repo(local_path).git.update_ref("-d", f"refs/heads/{branch}")
-    return PlonkStackScenario(
-        local_path=local_path,
-        completed_branch=branch,
-        parent=parent,
-        tip=tip,
-        orphan=branch,
+    return _orphan(
+        tmp_path,
+        monkeypatch,
+        (branch, parent),
+        delete=lambda repo, name: repo.git.update_ref("-d", f"refs/heads/{name}"),
     )
 
 
@@ -277,19 +318,18 @@ def orphan_by_branch_deletion(
     PlonkStackScenario
         The seeded scenario, naming ``branch`` as its orphan.
 
-    """
-    from tests.integration.conftest import _setup_repo
+    Notes
+    -----
+    The ``git branch -D`` this uses is the one plonk's own hard mode replaces
+    with a conditional ref deletion; what is shared between the two is only
+    that the branch, and whatever its configuration held, is gone.
 
-    local_path, _remote_path = _setup_repo(tmp_path)
-    monkeypatch.chdir(local_path)
-    tip = _recorded_branch(local_path, branch, parent)
-    Repo(local_path).git.branch("-D", branch)
-    return PlonkStackScenario(
-        local_path=local_path,
-        completed_branch=branch,
-        parent=parent,
-        tip=tip,
-        orphan=branch,
+    """
+    return _orphan(
+        tmp_path,
+        monkeypatch,
+        (branch, parent),
+        delete=lambda repo, name: repo.git.branch("-D", name),
     )
 
 
