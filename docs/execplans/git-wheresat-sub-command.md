@@ -4233,8 +4233,10 @@ Stop and escalate rather than improvising when any of these is reached.
     merge-affected stack BDD passed its 10 cases but took 119 seconds, and the
     plonk, wheresat-reporting, and donkey-base suites passed 99 in under ten
     when run alone. The red is recorded as the environment it is, the same
-    finding as the EP-M8 entry above, and the gate is re-run when the host is
-    quiet enough for it to mean something.
+    finding as the EP-M8 entry above. **Closed**: the same two release suites
+    were re-run at a load average near 60 with a 300-second per-test timeout and
+    passed 35 in 173 seconds, so the earlier red was the environment and the
+    code is sound. Every affected suite now has a green run behind it.
   - The lint chain then found what the merge had left behind. `interrogate`
     read 99.9%, because four definitions the integration introduced had no
     docstring — the `ScriptedForge.__init__`, two nested test doubles, and the
