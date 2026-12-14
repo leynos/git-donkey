@@ -283,12 +283,16 @@ def test_the_boundary_comes_back_from_the_record_and_the_tombstone(
 ) -> None:
     """The run answers with the boundary, and names both artefacts in its evidence.
 
-    The record attests the boundary, and the tombstone is where the parent head
-    comes from now that the parent branch is gone — so the answer is attested
-    rather than derived, and the report has to say which artefact each line of
-    evidence came from. The replay it prints is the child's work on the trunk, at
-    the boundary the sweep did not destroy: the commands are full object IDs with
-    a backup ref ahead of them, which is the form a user pastes into a shell.
+    The record attests the boundary, and the tombstone preserves the tip the
+    parent branch held, so the fork-point rung can recover the boundary from
+    that tip's reflog once the branch is gone — the answer is attested rather
+    than inferred, and the report has to say which artefact each line of
+    evidence came from. The tombstone preserves that one tip and not the
+    parent's history of incarnations, which is why the rung recovers the
+    boundary only when the tip it kept is the boundary. The replay it prints is
+    the child's work on the trunk, at the boundary the sweep did not destroy:
+    the commands are full object IDs with a backup ref ahead of them, which is
+    the form a user pastes into a shell.
     """
     run = _run(plonked, capsys)
     lines = report_tokens(run.stdout)

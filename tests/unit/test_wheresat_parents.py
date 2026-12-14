@@ -473,6 +473,52 @@ def test_a_second_child_head_is_not_asked_for_a_stack(
     )
 
 
+def test_a_same_named_branch_from_another_repository_is_the_parent(
+    recording_recorder: RecordingRecorder,
+) -> None:
+    """A pull request whose head lives elsewhere is not the child, whatever it is named.
+
+    ``head_ref`` alone cannot identify the child: a fork that reuses the child's
+    branch name has the same ``head_ref``, and treating it as the child would
+    skip the very pull request that is the parent. The walk therefore matches
+    the head's repository as well as its ref, so a same-named branch from
+    another repository is the parent rather than a second child.
+    """
+    forge = Forge(
+        payloads={
+            CHILD_IDENTITY: child_payload(),
+            PARENT_IDENTITY: parent_pull_request(
+                identity=PARENT_IDENTITY,
+                head_ref=CHILD_BRANCH,
+                head_repository="someone/elsewhere",
+            ),
+        },
+        stacks={CHILD_IDENTITY: None},
+        bodies={CHILD_IDENTITY: SILENT_BODY},
+        page=association_page({
+            CHILD_TIP: (CHILD_IDENTITY,),
+            CHILD_BELOW: (PARENT_IDENTITY,),
+        }),
+    )
+    history = graph_over(CHILD_BELOW, CHILD_TIP)
+
+    identified = ask(
+        boundary_request(),
+        search_bounds(),
+        run=Run(history=history, opener=Opener(forge=forge)),
+    )
+
+    assert identified.parent is not None, (
+        "the differently-homed pull request is the parent, not the child"
+    )
+    assert identified.parent.identity == PARENT_IDENTITY, (
+        "a same-named branch from another repository is the parent"
+    )
+    assert forge.read == [CHILD_IDENTITY, PARENT_IDENTITY], (
+        "the child is read first, then the parent whose head lives elsewhere"
+    )
+
+
 def test_a_search_that_found_nothing_is_empty_and_not_a_fault(
     recording_recorder: RecordingRecorder,
 ) -> None:

@@ -57,6 +57,7 @@ surface keeps working unchanged.
 | Explicit base or `.`       | Selected as supplied                                           | Unchanged for a local branch; a remote-qualified branch, tag, or commit ID is now accepted    |
 | `--no-pull`                | Suppressed the update prompt                                   | Accepted; selects the same no-update default                                                  |
 | New branch tracking        | Could inherit from the base via `branch.autoSetupMerge`        | Never inherits (`--no-track`)                                                                 |
+| Stack record at birth      | Not applicable                                                 | Records a branch cut from a non-trunk base; exits `1` if the write is refused after creation  |
 | `git plonk` cleanup        | Removed completed worktrees with `git worktree remove --force` | Removes completed worktrees without `--force`; dirty ones are skipped and reported            |
 | `git plonk --hard`         | Deleted local branches after a forced worktree removal         | Deletes local branches only after an unforced removal, so a skipped worktree keeps its branch |
 | `git plonk` completion     | Matched issue and roadmap markers only                         | Offline markers and issue signals, GitHub merged-PR fallback, then opt-in gone upstream       |

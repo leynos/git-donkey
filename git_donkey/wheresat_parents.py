@@ -230,7 +230,7 @@ def _searched(
     page = _page(port, repository, window)
     if isinstance(page, ParentIdentification):
         return page
-    return _walk(port, page, request.branch, window)
+    return _walk(port, page, (request.branch, repository), window)
 
 
 def _record(reads: LadderReads, branch: str) -> stack_records.RecordResult:
@@ -415,14 +415,15 @@ def _page(
 def _walk(
     port: WheresatGitHub,
     page: AssociationPage,
-    branch: str,
+    child: tuple[str, str],
     commits: tuple[str, ...],
 ) -> ParentIdentification:
     """Return the parent pull request the child's associations name.
 
     The walk asks about each associated pull request in turn, newest commit
     first and GitHub's own order within a commit. The first pull request whose
-    head ref is the child branch is the child's own, and GitHub is asked two
+    head ref is the child branch and whose head lives in the child's repository
+    is the child's own, and GitHub is asked two
     more questions about it — whether it records the child in a stack, and, when
     it records none, what the child's body claims — before the walk continues
     past it. The first pull request that is not the child's own is the parent:
@@ -440,9 +441,11 @@ def _walk(
         Forge every question is put to.
     page : AssociationPage
         What GitHub associated with the child's commits.
-    branch : str
-        The child branch, which is what tells the child's own pull request
-        apart from the parent's.
+    child : tuple[str, str]
+        The child's branch and the ``OWNER/REPOSITORY`` slug of the repository
+        containing its commits. A pull request whose head lives elsewhere is
+        not the child, however its ``head_ref`` reads, so the walk matches the
+        repository as well as the ref.
     commits : tuple[str, ...]
         Commits the page was asked about, newest first.
 
@@ -452,7 +455,8 @@ def _walk(
         The parent pull request, or ``empty`` when nothing named one.
 
     """
-    child: ParentPullRequest | None = None
+    branch, repository = child
+    child_pull: ParentPullRequest | None = None
     seen: set[stack_records.PullRequestIdentity] = set()
     for identity in _reported(page, commits):
         if identity in seen:
@@ -461,12 +465,12 @@ def _walk(
         read = _read(port, identity)
         if isinstance(read, ParentIdentification):
             return read
-        if read.head_ref != branch:
+        if read.head_ref != branch or read.head_repository != repository:
             return answered(read, "found")
-        if child is not None:
+        if child_pull is not None:
             continue
-        child = read
-        beneath = _beneath_the_child(port, child)
+        child_pull = read
+        beneath = _beneath_the_child(port, child_pull)
         if beneath is not None:
             return beneath
     return answered(None, "empty")
