@@ -10,6 +10,7 @@ guarantee that a failed base leaves neither a branch nor a worktree behind.
 
 from __future__ import annotations
 
+import dataclasses
 import typing as typ
 
 import pytest
@@ -81,6 +82,19 @@ def _require_creation_stream(
     require_stream(scenario.stderr, stream(*lines), context="git donkey stderr")
 
 
+def _require_refused_base(
+    scenario: DonkeyScenario,
+    *,
+    base: str,
+    diagnostic: str,
+) -> None:
+    """Assert a rejected base created neither a branch nor a worktree."""
+    assert scenario.exit_code == _REJECTED_EXIT_CODE, "an unknown base is an error"
+    _require_creation_stream(scenario, base=base, diagnostic=diagnostic)
+    assert scenario.branch not in scenario.repo.heads, "no branch is created"
+    assert not scenario.worktree_path().exists(), "no worktree is created"
+
+
 def _require_reuse_stream(scenario: DonkeyScenario) -> None:
     """Assert the complete stderr of a run that reuses an existing branch."""
     require_stream(
@@ -150,46 +164,51 @@ def test_remote_qualified_base_creates_no_local_tracking_branch_of_the_base(
     )
 
 
-def test_tag_base_roots_the_new_branch_at_the_tagged_commit(
+@dataclasses.dataclass(frozen=True, slots=True)
+class _CommitishBase:
+    """One commit-ish base form and the label used in assertions."""
+
+    label: str
+    template: str
+
+    def resolve(self, commit: str) -> str:
+        """Return the base argument naming ``commit``."""
+        return self.template.format(commit=commit, short=commit[:8])
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(_CommitishBase("tag", "v1.0"), id="tag"),
+        pytest.param(
+            _CommitishBase("full commit ID", "{commit}"),
+            id="full-commit-id",
+        ),
+        pytest.param(
+            _CommitishBase("abbreviated commit ID", "{short}"),
+            id="abbreviated-commit-id",
+        ),
+    ],
+)
+def test_tag_or_commit_base_roots_the_new_branch_at_that_commit(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    case: _CommitishBase,
 ) -> None:
-    """A tag names the commit the new branch starts from."""
-    scenario = new_scenario(tmp_path, monkeypatch, "feature/from-tag")
-    tagged = _tag_commit(scenario, "v1.0")
+    """A tag, full commit ID, or abbreviated commit ID names the start point."""
+    scenario = new_scenario(tmp_path, monkeypatch, "feature/from-commit-ish")
+    start = _tag_commit(scenario, "v1.0")
     seed_repo(scenario.repo, "later.txt", "later work")
     monkeypatch.setattr(donkey.helpers, "_prompt_yes_no", _reject_prompt)
-
-    run_donkey(scenario, capsys, "v1.0")
-
-    assert scenario.exit_code == 0, "a tag is an accepted base"
-    _require_creation_stream(scenario, base="v1.0")
-    assert scenario.worktree_head() == tagged, (
-        "the new branch starts at the tagged commit, not the branch tip"
-    )
-
-
-@pytest.mark.parametrize("form", ["full", "abbreviated"])
-def test_commit_id_base_roots_the_new_branch_at_that_commit(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    form: str,
-) -> None:
-    """A full or abbreviated commit ID names the start point."""
-    scenario = new_scenario(tmp_path, monkeypatch, "feature/from-commit")
-    start = scenario.repo.head.commit.hexsha
-    seed_repo(scenario.repo, "later.txt", "later work")
-    monkeypatch.setattr(donkey.helpers, "_prompt_yes_no", _reject_prompt)
-    base = start[:8] if form == "abbreviated" else start
+    base = case.resolve(start)
 
     run_donkey(scenario, capsys, base)
 
-    assert scenario.exit_code == 0, "a commit ID is an accepted base"
+    assert scenario.exit_code == 0, f"a {case.label} base is accepted"
     _require_creation_stream(scenario, base=base)
     assert scenario.worktree_head() == start, (
-        "the new branch starts at the commit the ID names"
+        f"the {case.label} names the commit the branch starts from"
     )
 
 
@@ -441,76 +460,65 @@ def test_canonical_tag_base_is_not_shadowed_by_a_branch_of_that_name(
     )
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _AbsentBase:
+    """A missing canonical base and the ref a fallback lookup could find."""
+
+    base: str
+    shadowing_ref: str
+    diagnostic: str
+    needs_parent: bool = False
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            _AbsentBase(
+                base="refs/tags/absent",
+                shadowing_ref="refs/tags/absent",
+                diagnostic="git-donkey: 💀 base 'refs/tags/absent' not found",
+            ),
+            id="absent-canonical-tag",
+        ),
+        pytest.param(
+            _AbsentBase(
+                base="refs/remotes/origin/absent",
+                shadowing_ref="refs/remotes/origin/absent",
+                diagnostic="git-donkey: 💀 remote base ref not found: "
+                "refs/remotes/origin/absent",
+            ),
+            id="absent-principal-remote-ref",
+        ),
+        pytest.param(
+            _AbsentBase(
+                base="refs/tags/absent~1",
+                shadowing_ref="refs/tags/absent",
+                diagnostic="git-donkey: 💀 base 'refs/tags/absent~1' not found",
+                needs_parent=True,
+            ),
+            id="absent-suffixed-component",
+        ),
+    ],
+)
 def test_absent_canonical_ref_is_not_satisfied_by_a_shadowing_branch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    case: _AbsentBase,
 ) -> None:
     """A missing canonical ref is rejected, not resolved in another namespace."""
     scenario = new_scenario(tmp_path, monkeypatch, "feature/absent-ref")
     repo = scenario.repo
-    # Git's revision resolver would otherwise find this branch when asked for
-    # the absent refs/tags/absent.
-    repo.git.branch("refs/tags/absent", "HEAD")
+    if case.needs_parent:
+        # Make the suffix resolvable, so only the exact-ref guard can refuse.
+        seed_repo(repo, "second.txt", "second commit")
+    # Git's revision resolver would otherwise find this branch instead.
+    repo.git.branch(case.shadowing_ref, "HEAD")
 
-    run_donkey(scenario, capsys, "refs/tags/absent")
+    run_donkey(scenario, capsys, case.base)
 
-    assert scenario.exit_code == _REJECTED_EXIT_CODE, "the absent ref is an error"
-    _require_creation_stream(
-        scenario,
-        base="refs/tags/absent",
-        diagnostic="git-donkey: 💀 base 'refs/tags/absent' not found",
-    )
-    assert scenario.branch not in scenario.repo.heads, "no branch is created"
-    assert not scenario.worktree_path().exists(), "no worktree is created"
-
-
-def test_absent_principal_remote_ref_is_not_satisfied_by_a_shadowing_branch(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """A missing principal-remote ref is rejected, not found elsewhere."""
-    scenario = new_scenario(tmp_path, monkeypatch, "feature/absent-remote")
-    repo = scenario.repo
-    repo.git.branch("refs/remotes/origin/absent", "HEAD")
-
-    run_donkey(scenario, capsys, "refs/remotes/origin/absent")
-
-    assert scenario.exit_code == _REJECTED_EXIT_CODE, "the absent ref is an error"
-    _require_creation_stream(
-        scenario,
-        base="refs/remotes/origin/absent",
-        diagnostic="git-donkey: 💀 remote base ref not found: "
-        "refs/remotes/origin/absent",
-    )
-    assert scenario.branch not in scenario.repo.heads, "no branch is created"
-    assert not scenario.worktree_path().exists(), "no worktree is created"
-
-
-def test_absent_canonical_ref_component_rejects_a_suffixed_expression(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """A suffixed expression needs its exact ref, not a namespace fallback."""
-    scenario = new_scenario(tmp_path, monkeypatch, "feature/absent-expression")
-    repo = scenario.repo
-    # A second commit makes the `~1` suffix resolvable, so only the exact-ref
-    # guard can reject this base.
-    seed_repo(repo, "second.txt", "second commit")
-    repo.git.branch("refs/tags/absent", "HEAD")
-
-    run_donkey(scenario, capsys, "refs/tags/absent~1")
-
-    assert scenario.exit_code == _REJECTED_EXIT_CODE, "the absent ref is an error"
-    _require_creation_stream(
-        scenario,
-        base="refs/tags/absent~1",
-        diagnostic="git-donkey: 💀 base 'refs/tags/absent~1' not found",
-    )
-    assert scenario.branch not in scenario.repo.heads, "no branch is created"
-    assert not scenario.worktree_path().exists(), "no worktree is created"
+    _require_refused_base(scenario, base=case.base, diagnostic=case.diagnostic)
 
 
 def test_per_worktree_ref_resolves_in_the_calling_checkout(

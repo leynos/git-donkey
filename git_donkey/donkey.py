@@ -270,17 +270,31 @@ def _local_branch_for_base(
         ``None`` when the base names no branch this command may update.
 
     """
-    if base_branch.startswith("refs/remotes/"):
-        owner = incoming_outgoing_policy.remote_name_for_ref(remote_names, base_branch)
-        remote_prefix = f"refs/remotes/{remote}/"
-        if owner != remote or not base_branch.startswith(remote_prefix):
-            return None
-        return base_branch.removeprefix(remote_prefix)
-    if base_branch.startswith("refs/"):
-        if base_branch.startswith("refs/heads/"):
-            return base_branch.removeprefix("refs/heads/")
+    if not base_branch.startswith("refs/"):
+        return base_branch
+    if base_branch.startswith("refs/heads/"):
+        return base_branch.removeprefix("refs/heads/")
+    return _principal_remote_branch_for_base(
+        base_branch,
+        remote=remote,
+        remote_names=remote_names,
+    )
+
+
+def _principal_remote_branch_for_base(
+    base_branch: str,
+    *,
+    remote: str,
+    remote_names: typ.Iterable[str],
+) -> str | None:
+    """Return the branch a principal-remote-tracking base names, if any."""
+    if not base_branch.startswith("refs/remotes/"):
         return None
-    return base_branch
+    owner = incoming_outgoing_policy.remote_name_for_ref(remote_names, base_branch)
+    remote_prefix = f"refs/remotes/{remote}/"
+    if owner != remote or not base_branch.startswith(remote_prefix):
+        return None
+    return base_branch.removeprefix(remote_prefix)
 
 
 def _base_branch_behind_count(

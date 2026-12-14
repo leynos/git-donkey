@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import typing as typ
 
 import pytest
@@ -210,12 +211,34 @@ def test_pull_updates_linked_base_and_leaves_primary_alone(
     )
 
 
-def test_pull_ff_updates_the_local_base_named_by_a_remote_qualified_parent(
+@dataclasses.dataclass(frozen=True, slots=True)
+class _QualifiedParent:
+    """A parent that names a local base, and its canonical form."""
+
+    parent: str
+    canonical_base: str
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            _QualifiedParent("origin/main", "refs/remotes/origin/main"),
+            id="remote-qualified",
+        ),
+        pytest.param(
+            _QualifiedParent("refs/heads/main", "refs/heads/main"),
+            id="canonical-local",
+        ),
+    ],
+)
+def test_pull_ff_updates_the_local_base_a_qualified_parent_names(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    case: _QualifiedParent,
 ) -> None:
-    """A qualified parent behaves like an omitted base for pull preflight."""
+    """A qualified parent still names a local base for pull preflight."""
     repo = _behind_repo(tmp_path)
     original_tip = repo.head.commit.hexsha
     monkeypatch.chdir(repo.working_tree_dir or ".")
@@ -224,7 +247,7 @@ def test_pull_ff_updates_the_local_base_named_by_a_remote_qualified_parent(
     assert (
         donkey.run_git_donkey(
             "feature/qualified",
-            "origin/main",
+            case.parent,
             options=donkey._PullOptions(pull_ff=True),
         )
         == 0
@@ -235,7 +258,7 @@ def test_pull_ff_updates_the_local_base_named_by_a_remote_qualified_parent(
     )
     assert repo.head.commit.hexsha != original_tip, "the local base moved forward"
     assert repo.commit("feature/qualified").hexsha == repo.head.commit.hexsha, (
-        "the new branch starts at the updated remote tip"
+        "the new branch starts at the updated base"
     )
     require_stream(
         capsys.readouterr().err,
@@ -243,7 +266,7 @@ def test_pull_ff_updates_the_local_base_named_by_a_remote_qualified_parent(
             "Using remote: origin",
             f"Updating existing worktree at: {repo.working_tree_dir}",
             "Creating new branch 'feature/qualified' from "
-            "'refs/remotes/origin/main' in a new worktree",
+            f"'{case.canonical_base}' in a new worktree",
         ),
         context="git donkey stderr",
     )
@@ -316,45 +339,6 @@ def test_unresolvable_qualified_parent_fails_before_prompting(
         context="git donkey stderr",
     )
     assert "feature/invalid-base" not in repo.heads, "no branch is created"
-
-
-def test_pull_ff_updates_a_canonical_local_base(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """A fully qualified local branch is still a local base worth updating."""
-    repo = _behind_repo(tmp_path)
-    original_tip = repo.head.commit.hexsha
-    monkeypatch.chdir(repo.working_tree_dir or ".")
-    monkeypatch.setattr(donkey.helpers, "_prompt_yes_no", lambda *_: True)
-
-    assert (
-        donkey.run_git_donkey(
-            "feature/canonical-local",
-            "refs/heads/main",
-            options=donkey._PullOptions(pull_ff=True),
-        )
-        == 0
-    ), "an accepted update still creates the worktree"
-
-    assert repo.head.commit.hexsha == repo.commit("origin/main").hexsha, (
-        "the fully qualified local base is fast-forwarded"
-    )
-    assert repo.head.commit.hexsha != original_tip, "the local base moved forward"
-    assert repo.commit("feature/canonical-local").hexsha == repo.head.commit.hexsha, (
-        "the new branch starts at the updated base"
-    )
-    require_stream(
-        capsys.readouterr().err,
-        stream(
-            "Using remote: origin",
-            f"Updating existing worktree at: {repo.working_tree_dir}",
-            "Creating new branch 'feature/canonical-local' from "
-            "'refs/heads/main' in a new worktree",
-        ),
-        context="git donkey stderr",
-    )
 
 
 def test_pull_ff_prompt_is_not_fooled_by_a_tag_shadowing_the_base_branch(
