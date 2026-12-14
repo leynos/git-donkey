@@ -17,7 +17,8 @@ worth more than a reflog that no longer exists.
 
 For screen readers: The following diagram traces one stack record from the
 branch birth that creates it, through the reads and refreshes `git wheresat`
-performs, to the tombstone `git plonk` writes when it deletes the branch, and
+performs, to the tombstone `git plonk` writes when it deletes the branch, the
+sweep that turns a record whose branch is already gone into a tombstone, and
 finally to the prune that removes the tombstone after the retention window.
 
 ```mermaid

@@ -71,7 +71,7 @@ _Figure 1: a child stacked on a squash-merged parent._
 `S` incorporates the parent's `A+B` changes. The intended child series is
 `C,D`, so the repair is `git rebase --onto T B child`.
 
-Four commits in that picture are different objects that are easy to conflate,
+Five commits in that picture are different objects that are easy to conflate,
 and the command names each one differently in code and in its report:
 
 - **`child_tip`** — the child branch's current tip, `D`. The boundary is
@@ -267,15 +267,15 @@ credentials problem become a confident wrong answer.
 The command's behaviour degrades in a fixed order as evidence disappears. The
 right-hand column is what a user should do about it.
 
-| Situation                                    | Result and exit code                                               | Remedy                                                  |
-| -------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------- |
-| Stack record present and intact              | `Established` from attested evidence, `0`                          | none                                                    |
-| No record, parent pull request merged        | `Established` from the fetched parent head, `0`                    | none                                                    |
-| No record, parent deleted after `git plonk`  | `Established`; the tombstone corroborates, `0`                     | none                                                    |
-| Parent rewritten, no surviving ref or reflog | `Unresolved`; `parent-history-intact` names it under `--deep`, `1` | restore the parent ref, or supply `--parent`            |
-| Only content matches survive                 | `Unresolved`; candidates listed with tiers, `1`                    | decide them by hand and rebase onto the one you confirm |
-| History shallow or an object missing         | `Indeterminate` with exit code `3`                                 | deepen the clone, or fetch the missing object           |
-| No usable GitHub credential                  | `Indeterminate`; never a browser prompt, `3`                       | export `GITHUB_TOKEN`, or pass `--offline`              |
+| Situation                                    | Result and exit code                                               | Remedy                                                |
+| -------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------- |
+| Stack record present and intact              | `Established` from attested evidence, `0`                          | none                                                  |
+| No record, parent pull request merged        | `Established` from the fetched parent head, `0`                    | none                                                  |
+| No record, parent deleted after `git plonk`  | `Established`; the tombstone corroborates, `0`                     | none                                                  |
+| Parent rewritten, no surviving ref or reflog | `Unresolved`; `parent-history-intact` names it under `--deep`, `1` | restore the parent ref, or supply `--parent`          |
+| Only content matches survive                 | `Unresolved`; candidates listed with tiers, `1`                    | decide them by hand and rebase onto the confirmed one |
+| History shallow or an object missing         | `Indeterminate` with exit code `3`                                 | deepen the clone, or fetch the missing object         |
+| No usable GitHub credential                  | `Indeterminate`; never a browser prompt, `3`                       | export `GITHUB_TOKEN`, or pass `--offline`            |
 
 _Table 3: what each degradation produces, and what fixes it._
 
