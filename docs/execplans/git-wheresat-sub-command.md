@@ -859,6 +859,34 @@ Stop and escalate rather than improvising when any of these is reached.
     with `cs delta origin/main` reporting no issues. The milestone was delayed
     by two `origin/main` merges — main's `plonk` restructure and its
     explicit-base feature — both reconciled in the Progress entries above.
+  - Post-merge review round. The first review of the merged head (CodeRabbit,
+    dispatched through `comenq`) re-surfaced thirteen inline findings from the
+    pre-merge rounds. Against the merged tree they reduce to one substantive
+    correctness fix and several documentation defects, each dispositioned:
+    - `git_donkey/wheresat_parents.py`'s `_walk` matched a candidate pull
+      request to the child by `head_ref` alone. A fork reusing the child's
+      branch name shares its ref, so the walk read that pull request as a second
+      child and never reported the parent it was. The walk now matches the
+      head's repository as well as its ref, taking the child's branch and
+      repository as one value, and a new test builds a parent whose
+      `head_repository` is a fork while its `head_ref` equals the child's
+      branch and asserts it is found as the parent. Written red first: the test
+      failed with `parent=None` before the fix.
+    - Three documentation defects were corrected: the boundary-recovery design
+      said "Four commits" where its list names five identities; the
+      stack-record diagram's screen-reader description omitted the sweep node;
+      and the degradation table addressed the reader as "you".
+    - The migration guide's Table 1 gained the stack-record-at-birth row it was
+      missing, and the end-to-end suite's account of a tombstone was qualified
+      to say it preserves a single tip and not the parent's incarnations.
+    - Two findings were rebutted with the record: the proposal that every
+      collection fault make an established result indeterminate contradicts the
+      design (ADR-006 and gate semantics — an establishing candidate passed
+      every gate it needed, an ordinary fault in a source that did not weigh it
+      cannot make it wrong, and only a capped set forces indeterminate); and the
+      proposal that a default run make no local changes contradicts INV-8, which
+      retains `refs/wheresat/boundary/<branch>` so a later `git gc` cannot
+      collect a reported boundary.
   - AXIOM-10 resolved by measurement, and what it measured narrows the axiom.
     The plan's open question was what a **non-empty** stack's response looks
     like; the answer is that the pull request's own payload carries enough to
