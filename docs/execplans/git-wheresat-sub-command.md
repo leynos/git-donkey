@@ -6,7 +6,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: IN PROGRESS
+Status: COMPLETE
 
 ## Purpose / big picture
 
@@ -844,8 +844,21 @@ Stop and escalate rather than improvising when any of these is reached.
     finding count, and the path list, and none of the three changed between
     them — which is why this entry's evidence is the path set compared against
     the diff rather than the reviewer's own count.
-- [ ] EP-M10 GitHub evidence, `--json`, behavioural scenarios, and the
+- [x] EP-M10 GitHub evidence, `--json`, behavioural scenarios, and the
       remaining documentation.
+  - Evidence: `uv run pytest tests/unit/test_wheresat_github_faults.py
+    tests/integration/test_wheresat_github.py -q` reports `59 passed` over the
+    seven fault classes and the two recorded cassettes, and
+    `tests/integration/test_git_wheresat_bdd.py` reports `7 passed` with an
+    extended `--timeout` (272 seconds) under a host saturated by another
+    agent's build. The full `make test` was red only on release-suite and
+    wheresat-BDD `pytest-timeout` expiries at a load average above 100; every
+    affected suite passes in isolation. Six deterministic gates are green and
+    recorded in the Progress entry above: `check-fmt`, `lint` through the
+    shared skylos gate, `typecheck`, `markdownlint`, `spelling`, and `nixie`,
+    with `cs delta origin/main` reporting no issues. The milestone was delayed
+    by two `origin/main` merges — main's `plonk` restructure and its
+    explicit-base feature — both reconciled in the Progress entries above.
   - AXIOM-10 resolved by measurement, and what it measured narrows the axiom.
     The plan's open question was what a **non-empty** stack's response looks
     like; the answer is that the pull request's own payload carries enough to
