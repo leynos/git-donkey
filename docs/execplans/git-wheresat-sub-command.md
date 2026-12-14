@@ -6582,6 +6582,21 @@ Stop and escalate rather than improvising when any of these is reached.
   and decides the status in one place. Date/Author: 2026-09-16, implementation
   agent, EP-M10.
 
+- Decision: record a birth only for a base the record can name, and create the
+  branch unrecorded otherwise. Rationale: an explicit `git donkey` base may now
+  be a branch, a remote-qualified branch, a tag, an object ID, or a revision
+  expression, and the record's parent grammar is the branch grammar. A base
+  such as `HEAD~2` is a valid base and an invalid parent, so recording it fails
+  the record's own round-trip check and turns a successful creation into a
+  reported refusal. Creating the branch unrecorded is the same state a
+  trunk-based branch is in and the one `git wheresat` already answers for from
+  surviving evidence; refusing the creation would break the base contract, and
+  widening the parent grammar to accept a revision expression would make a
+  record's parent something no reader could reconcile against a branch. The
+  base a record does store is the one the explicit-base resolver left, so a
+  remote-qualified `origin/main` is stored as the tracking ref it normalized
+  to. Date/Author: 2026-12-14, merge integration, EP-M10.
+
 ## Outcomes & retrospective
 
 `git wheresat` ships as the boundary-finding half of the family, and the shared
