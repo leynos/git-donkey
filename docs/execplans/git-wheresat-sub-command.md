@@ -4165,6 +4165,35 @@ Stop and escalate rather than improvising when any of these is reached.
     them. The plan's earlier entries that cite the file as the place the set is
     pinned describe what was true before the merge; the gate that enforces the
     set is now the shared command, not a repository test.
+  - `git_donkey/donkey.py` was 955 lines after the second merge — main's
+    explicit-base feature and this branch's trunk-and-record machinery met in
+    one workflow module — and CodeScene scored it 9.02 for size plus a 70-line
+    `_create_worktree`. Two seams were already drawn by the work itself, and
+    they became two modules. `git_donkey/donkey_birth.py` owns what a birth
+    records: which local ref is the trunk, what the remote's `HEAD` alias
+    names, what commit a base resolved to, and whether a base and trunk are the
+    pair a record should describe. `git_donkey/donkey_pull.py` owns updating a
+    local base from its remote: the pull-mode option and its label, the
+    ahead/behind count, the local branch a selected base would update, the
+    update, and its observations. `_record` moved to `donkey_context.py` as
+    `_record_event`, because both workflow modules now emit observations and a
+    recorder helper is a value module's business rather than the workflow's.
+    The creation step's observed span extracted to `_create_observed`, so
+    `_create_worktree` resolves the path, builds the request, delegates, and
+    returns it. `donkey.py` is 447 lines and 10.00, and both new modules score
+    10.00. `_local_branch_for_base` is re-exported through `donkey.py` in its
+    `__all__`, where main's unit suite reaches it.
+  - The first full `make test` over this tree reported 25 failures, and every
+    one visible is a `pytest-timeout` expiry at 120 seconds in the release
+    suites — `test_release_reconciliation.py` and
+    `test_release_failure_modes.py` — which drive real Bash workflow steps and
+    which this branch does not touch. The machine's load average was 131 to 176
+    on a 6-core host throughout, from another agent's build; under it the
+    merge-affected stack BDD passed its 10 cases but took 119 seconds, and the
+    plonk, wheresat-reporting, and donkey-base suites passed 99 in under ten
+    when run alone. The red is recorded as the environment it is, the same
+    finding as the EP-M8 entry above, and the gate is re-run when the host is
+    quiet enough for it to mean something.
   - The lint chain then found what the merge had left behind. `interrogate`
     read 99.9%, because four definitions the integration introduced had no
     docstring — the `ScriptedForge.__init__`, two nested test doubles, and the
@@ -4216,6 +4245,29 @@ Stop and escalate rather than improvising when any of these is reached.
     reports, rather than what may establish it, moved to
     `tests/unit/test_wheresat_reporting.py`; both modules read 10.00 with the
     collected count unchanged.
+  - A second upstream commit had landed after the first merge, and it changes
+    the same function this branch does. `origin/main`'s "Accept
+    remote-qualified and commit-ish parents" makes an explicit `git donkey`
+    base any form Git resolves to a commit — a canonical ref, a local branch, a
+    configured `<remote>/<branch>`, a tag, an object ID, or a revision
+    expression such as `HEAD~2` — and adds `caller_repo` to
+    `_DonkeyContext` so a revision expression resolves in the checkout the
+    caller invoked from. The two features intersect on exactly one point: this
+    branch keys the birth record on the base, and a base that is a revision
+    expression is not a branch. The record's parent grammar is the branch
+    grammar, so `HEAD~2` renders as `v1:branch:HEAD~2` and fails
+    `parse_parent`'s ref-component check, which failed the record's own
+    round-trip guard and turned a working creation into a reported refusal —
+    two of main's explicit-ref scenarios caught it. The resolution adds one
+    guard to `_stack_context`: a base whose ref the record cannot name creates
+    the branch but writes no record, which is the same outcome as a branch cut
+    from the trunk and keeps both contracts whole. `_base_commit` now resolves
+    through `helpers._resolve_commit` in `caller_repo`, falling back to the
+    principal remote's tracking ref, so the commit the record freezes is the
+    one main's own resolver would pick. The design document gained a section,
+    and the users' guide a paragraph, on the base-and-record interaction, and
+    `_DonkeyContext`'s `caller_repo` moved into `git_donkey/donkey_context.py`,
+    where this branch keeps the class.
 
 ## Surprises & discoveries
 
@@ -5154,6 +5206,21 @@ Stop and escalate rather than improvising when any of these is reached.
   and a base that splits the same file along another seam produce a conflict no
   textual merge can resolve, and the only safe resolution starts from which
   responsibilities each side's modules own.
+
+- Observation: two features can each be correct and still contradict each other
+  at exactly the value they share. Evidence: `git donkey`'s base may now be any
+  commit-ish `origin/main` accepts — a tag, an object ID, a revision expression
+  — and the stack record stores its parent under a grammar that is the branch
+  grammar. A base of `HEAD~2` is a perfectly good base and a name the record
+  cannot hold, so the birth record's own round-trip guard refused it and the
+  creation that had already succeeded was reported as a failed record. Impact:
+  the two contracts are kept whole by recording only a base the record can
+  name, and creating the branch unrecorded otherwise — the same state a branch
+  cut from the trunk is already in, and the one `git wheresat` already knows
+  how to answer for from surviving evidence. The lesson is narrower than "the
+  features conflict": the point of contact was a value one feature supplied and
+  the other constrained, and neither side owned the constraint, so the test
+  that caught it was the other feature's, not this one's.
 
 ## Decision log
 

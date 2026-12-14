@@ -444,8 +444,8 @@ can pin every forensic path without a repository.
 
 Module responsibilities and the repository's path layout are documented in the
 [repository layout guide](repository-layout.md), which is the canonical
-location for the git-fafo, git-plonk, git-wheresat, and git-incoming and
-git-outgoing module maps.
+location for the git-donkey, git-fafo, git-plonk, git-wheresat, and
+git-incoming and git-outgoing module maps.
 
 ## git-incoming and git-outgoing module boundaries
 

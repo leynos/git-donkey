@@ -112,6 +112,7 @@ def context(repository: Repo, tmp_path: Path) -> donkey._DonkeyContext:
         remote="origin",
         branch_to_worktree={},
         worktrees_root=tmp_path / "worktrees",
+        caller_repo=repository,
     )
 
 

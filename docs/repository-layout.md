@@ -23,6 +23,38 @@ real repositories in `tests/integration/`. Snapshots live beside the tests that
 own them, and generated documentation artefacts under `docs/man/` are committed
 only through their release process.
 
+## git-donkey module boundaries
+
+`git-donkey` creates a worktree for a new branch from a base, records the base
+when the branch is stacked, and updates a local base only when a pull option
+asks it to:
+
+- `git_donkey.cli` exposes the `git-donkey` console script and maps its options
+  to `git_donkey.donkey.run_git_donkey()`.
+- `git_donkey.donkey` is the workflow: it chooses the base, offers the
+  pull-mode update, creates the worktree, applies the template overlay, and
+  reports the run. `_create_worktree` and `_create_observed` are the creation
+  step.
+- `git_donkey.donkey_context` owns the values a run is described by and
+  resolves to — the pull options, `_DonkeyContext`, `_Trunk`, and `_Base` —
+  together with the recorder helper both workflow modules share. Nothing here
+  opens a repository or runs a command.
+- `git_donkey.donkey_pull` owns updating a local base from its remote: the
+  pull-mode option and its label, the ahead/behind count that decides whether a
+  prompt is owed, the local branch a selected base would update, the update
+  itself, and the observations each step records. A base with no update target
+  — a tag, another remote's ref, an object ID, or a revision expression — skips
+  both the prompt and the pull.
+- `git_donkey.donkey_birth` owns what a birth records: which local ref is the
+  trunk, what branch the remote's `HEAD` alias names, what commit a base
+  resolved to, and whether that base and trunk are the pair a stack record
+  should describe. It answers and returns; it opens no worktree and writes no
+  ref.
+- `git_donkey.donkey_worktrees` performs the creation and writes the birth
+  record, so a record is written only after the branch it describes exists.
+- `git_donkey.layout` resolves the anchor directory and the worktrees root for
+  both `git donkey` and `git plonk`.
+
 ## git-fafo module boundaries
 
 `git-fafo` is split across three modules, so infrastructure details stay out of

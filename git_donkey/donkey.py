@@ -18,26 +18,36 @@ from __future__ import annotations
 import os
 import typing as typ
 
-from git import Git, GitCommandError, Repo
-from git.exc import BadName
+from git import Repo
 
 from git_donkey import (
     donkey_worktrees,
     fetch_refspec,
     helpers,
+    incoming_outgoing_policy,
     layout,
     observability,
     remote_default,
-    stack_records,
-    stack_writes,
     templates,
+)
+from git_donkey.donkey_birth import (
+    _base_commit,
+    _local_trunk,
+    _remote_head_alias,
+    _stack_context,
 )
 from git_donkey.donkey_context import (
     _DEFAULT_PULL_OPTIONS,
     _Base,
     _DonkeyContext,
     _PullOptions,
+    _record_event,
     _Trunk,
+)
+from git_donkey.donkey_pull import (
+    _local_branch_for_base,
+    _maybe_update_base_branch,
+    _pull_mode,
 )
 from git_donkey.helpers import _GIT_DONKEY_PREFIX as _GIT_DONKEY_PREFIX
 from git_donkey.observability import Observation
@@ -48,9 +58,14 @@ if typ.TYPE_CHECKING:
 type _PullMode = typ.Literal["--rebase", "--ff-only"]
 
 
-def _record(observation: Observation) -> None:
-    """Record one bounded workflow observation on the active recorder."""
-    observability.get_recorder().record(observation)
+__all__ = ["_local_branch_for_base"]
+"""Names re-exported for the unit suites that reach them through this module.
+
+``_local_branch_for_base`` lives in :mod:`git_donkey.donkey_pull`, and its
+unit suite reaches it as ``donkey._local_branch_for_base`` because that is
+where it was before the split. Naming it here keeps the re-export a deliberate
+interface rather than an unused import.
+"""
 
 
 def _record_outcome(
@@ -59,25 +74,8 @@ def _record_outcome(
     error_kind: observability.ErrorKind | None = None,
 ) -> None:
     """Record one observation of ``operation`` on the active recorder."""
-    _record(Observation(operation=operation, outcome=outcome, error_kind=error_kind))
-
-
-def _record_base_update(
-    outcome: observability.Outcome,
-    pull_mode: observability.PullModeLabel,
-    base_kind: observability.BaseKind,
-    *,
-    error_kind: observability.ErrorKind | None = None,
-) -> None:
-    """Record one base-update observation on the active recorder."""
-    _record(
-        Observation(
-            operation="base_update",
-            outcome=outcome,
-            pull_mode=pull_mode,
-            base_kind=base_kind,
-            error_kind=error_kind,
-        )
+    _record_event(
+        Observation(operation=operation, outcome=outcome, error_kind=error_kind)
     )
 
 
@@ -101,6 +99,46 @@ def choose_base_branch(saved_cwd_branch: str, origin_arg: str) -> str:
     if origin_arg == ".":
         return saved_cwd_branch
     return origin_arg
+
+
+def _normalize_explicit_base(context: _DonkeyContext, base_branch: str) -> str:
+    """Return the canonical remote-tracking ref a qualified base names.
+
+    Resolution preserves the precedence every existing input relies on. A
+    ``refs/`` value and a literal local branch name are used as written, and a
+    configured ``<remote>/<branch>`` prefix is read as a remote-tracking ref
+    only when that ref exists. Any other input is left for Git to resolve in
+    the calling checkout.
+
+    Parameters
+    ----------
+    context : _DonkeyContext
+        Resolved repository state, including the repository whose remotes and
+        refs decide the interpretation.
+    base_branch : str
+        The explicit base supplied on the command line, or the calling branch
+        for ``.``.
+
+    Returns
+    -------
+    str
+        The canonical ``refs/remotes/<remote>/<branch>`` ref when the input
+        names one, or ``base_branch`` unchanged.
+
+    """
+    if base_branch.startswith("refs/") or helpers._local_branch_exists(
+        context.repo_home, base_branch
+    ):
+        return base_branch
+
+    remote_names = helpers._configured_remote_names(context.repo_home)
+    if incoming_outgoing_policy.remote_name_for_ref(remote_names, base_branch) is None:
+        return base_branch
+
+    canonical = f"refs/remotes/{base_branch}"
+    if not helpers._ref_exists(context.repo_home, canonical):
+        return base_branch
+    return canonical
 
 
 def _fetch_remote_default_ref(context: _DonkeyContext) -> tuple[str, str]:
@@ -141,373 +179,6 @@ def _fetch_remote_default_ref(context: _DonkeyContext) -> tuple[str, str]:
         context.remote,
         branch,
         _GIT_DONKEY_PREFIX,
-    )
-
-
-def _local_trunk(
-    context: _DonkeyContext,
-    *,
-    default_branch: str,
-) -> _Trunk | None:
-    """Return the trunk from local refs only, or ``None`` when it is unknown.
-
-    No remote is contacted. The default branch arrives from the advertised
-    default when the workflow selected the base itself, and from the remote's
-    own ``HEAD`` alias otherwise, so that a branch created by an explicit base
-    costs no network beyond the fetch every run already performs.
-
-    Whether a base *is* the trunk is not decided here: a base named for the
-    default branch still goes to the comparison, because a local branch and the
-    remote-tracking ref of one name are two refs that can disagree.
-
-    An unknown trunk is not an error. It is the absence of the comparison that
-    decides whether a branch is stacked, and an unverifiable record is worse
-    than no record, so the branch is still created and simply goes unrecorded.
-    The same is true of a trunk whose commit will not resolve: a repository
-    this cannot reason about is not one to write evidence about.
-
-    Parameters
-    ----------
-    context : _DonkeyContext
-        Resolved repository state, including the repository holding the trunk.
-    default_branch : str
-        Name of the branch that would be the trunk, as discovered or as the
-        remote's ``HEAD`` alias names it.
-
-    Returns
-    -------
-    _Trunk | None
-        The trunk and its commit, or ``None`` when either is unknown.
-
-    """
-    if not default_branch:
-        return None
-    trunk_ref = f"refs/remotes/{context.remote}/{default_branch}"
-    if not helpers._ref_exists(context.repo_home, trunk_ref):
-        return None
-    try:
-        return _Trunk(ref=trunk_ref, commit=context.repo_home.commit(trunk_ref).hexsha)
-    except (BadName, GitCommandError, ValueError):
-        # GitPython reports an unresolvable revision as any of the three, and a
-        # ref that resolves to something that is not a commit is one this
-        # cannot reason about either.
-        return None
-
-
-def _remote_head_alias(context: _DonkeyContext) -> str:
-    """Return the branch the remote's own ``HEAD`` alias names, if any.
-
-    This is a local symbolic ref, never a query, and it can be stale: the plan
-    records that ``git donkey`` deliberately does not trust it in place of the
-    advertised default, and the explicit-base path deliberately avoids the
-    advertised default so that a remote which advertises nothing is still
-    usable. A stale alias costs nothing here: the only question asked of it is
-    whether the base a caller named is the branch the remote treats as its
-    default, and the range comparison is what decides the rest.
-
-    ``--short`` renders the target as ``<remote>/<branch>``, so the remote
-    prefix is removed rather than the branch name being split off after the
-    first slash: a branch may itself contain slashes, as ``feature/deep`` does,
-    and only the leading ``<remote>/`` is known to be a separator.
-
-    Parameters
-    ----------
-    context : _DonkeyContext
-        Resolved repository state, including the remote whose ``HEAD`` alias
-        is read.
-
-    Returns
-    -------
-    str
-        The default branch name, or the empty string when the repository has no
-        alias to read.
-
-    """
-    prefix = f"{context.remote}/"
-    try:
-        target = context.repo_home.git.symbolic_ref(
-            "--short", f"refs/remotes/{context.remote}/HEAD"
-        ).strip()
-    except GitCommandError:
-        # No alias: a clone that never had one, or a remote added by hand.
-        return ""
-    if not target.startswith(prefix):
-        # The alias names a branch of some other remote, which this context is
-        # in no position to compare a base against.
-        return ""
-    return target.removeprefix(prefix)
-
-
-def _pull_mode_label(pull_mode: _PullMode | None) -> observability.PullModeLabel:
-    """Return the bounded record label for an internal pull-mode flag."""
-    match pull_mode:
-        case "--rebase":
-            return "rebase"
-        case "--ff-only":
-            return "ff_only"
-        case None:
-            return "none"
-
-
-def _pull_mode(options: _PullOptions, *, no_pull: bool) -> _PullMode | None:
-    """Validate the pull flags before repository discovery or mutation."""
-    if sum((options.pull_rebase, options.pull_ff, no_pull)) > 1:
-        _record(
-            Observation(
-                operation="pull_mode_selection", outcome="rejected", pull_mode="none"
-            )
-        )
-        helpers._die(
-            _GIT_DONKEY_PREFIX,
-            "--pull-rebase, --pull-ff, and --no-pull are mutually exclusive",
-            2,
-        )
-    if options.pull_rebase:
-        _record(
-            Observation(
-                operation="pull_mode_selection", outcome="selected", pull_mode="rebase"
-            )
-        )
-        return "--rebase"
-    if options.pull_ff:
-        _record(
-            Observation(
-                operation="pull_mode_selection", outcome="selected", pull_mode="ff_only"
-            )
-        )
-        return "--ff-only"
-    _record(
-        Observation(
-            operation="pull_mode_selection", outcome="not_requested", pull_mode="none"
-        )
-    )
-    return None
-
-
-def _pull_in_worktree(
-    worktree_dir: Path,
-    remote: str,
-    branch: str,
-    mode: _PullMode,
-) -> None:
-    """Pull the selected branch using an explicit integration strategy."""
-    git = Git(str(worktree_dir))
-    if mode == "--ff-only":
-        # Override pull.rebase as well as pull.ff; never rebase or merge here.
-        git.pull("--no-rebase", "--ff-only", remote, branch)
-    else:
-        git.pull("--rebase", remote, branch)
-
-
-def _ahead_behind(repo: Repo, base: str, compare_ref: str) -> tuple[int, int]:
-    """Return ahead and behind commit counts between two refs."""
-    out = repo.git.rev_list("--left-right", "--count", f"{base}...{compare_ref}")
-    ahead, behind = out.split()
-    return int(ahead), int(behind)
-
-
-def _base_branch_behind_count(
-    context: _DonkeyContext,
-    *,
-    base_branch: str,
-    prefix: str,
-) -> int:
-    """Return how many commits the base branch is behind its remote counterpart.
-
-    A base that exists only locally has no remote counterpart to measure
-    against, and a base with no local branch has nothing to update. Creating a
-    tracking branch to measure the latter would leave behind a branch that no
-    worktree holds and that this command cannot pull into.
-
-    Parameters
-    ----------
-    context : _DonkeyContext
-        Resolved repository state, including the repository and remote used to
-        compare the base branch.
-    base_branch : str
-        Local branch name to measure against its remote counterpart.
-    prefix : str
-        CLI name used for error messages.
-
-    Returns
-    -------
-    int
-        The number of commits the local base branch is behind its remote
-        counterpart, or zero when there is nothing to compare: the base exists
-        only locally, or only on the remote.
-
-    Raises
-    ------
-    SystemExit
-        If the base branch exists neither locally nor on the remote.
-
-    """
-    if not helpers._remote_branch_exists(
-        context.repo_home, context.remote, base_branch
-    ):
-        if helpers._local_branch_exists(context.repo_home, base_branch):
-            return 0
-        helpers._die(
-            prefix,
-            f"base branch '{base_branch}' not found locally or on "
-            f"'{context.remote}/{base_branch}'",
-            1,
-        )
-
-    if not helpers._local_branch_exists(context.repo_home, base_branch):
-        return 0
-
-    _ahead, behind = _ahead_behind(
-        context.repo_home,
-        base_branch,
-        f"{context.remote}/{base_branch}",
-    )
-    return behind
-
-
-def _update_base_branch_in_worktree(
-    context: _DonkeyContext,
-    *,
-    base_branch: str,
-    pull_mode: _PullMode,
-    base_kind: observability.BaseKind,
-) -> None:
-    """Update only the worktree that actually holds the selected base branch."""
-    label = _pull_mode_label(pull_mode)
-    worktree = context.branch_to_worktree.get(base_branch)
-    if worktree is None:
-        _record_base_update(
-            "failure", label, base_kind, error_kind="base_not_in_worktree"
-        )
-        helpers._die(
-            _GIT_DONKEY_PREFIX,
-            f"cannot pull '{base_branch}': it is not checked out in a worktree; "
-            "check out that base explicitly or omit the pull option",
-            1,
-        )
-    _record_base_update("started", label, base_kind)
-    helpers._eprint(f"Updating existing worktree at: {worktree}")
-    with observability.get_recorder().span("pull_execution"):
-        try:
-            _pull_in_worktree(worktree, context.remote, base_branch, pull_mode)
-        except GitCommandError as exc:
-            _record_base_update(
-                "failure", label, base_kind, error_kind="git_command_error"
-            )
-            helpers._die(
-                _GIT_DONKEY_PREFIX, f"update failed (pull {pull_mode}): {exc}", 1
-            )
-        _record_base_update("success", label, base_kind)
-
-
-def _maybe_update_base_branch(
-    context: _DonkeyContext,
-    *,
-    base_branch: str,
-    pull_mode: _PullMode | None,
-    base_kind: observability.BaseKind,
-) -> None:
-    """Update an opted-in, behind local base only after confirmation."""
-    if pull_mode is None:
-        _record_base_update("not_requested", "none", base_kind)
-        return
-
-    label = _pull_mode_label(pull_mode)
-    local_branch = base_branch.removeprefix(f"refs/remotes/{context.remote}/")
-    behind = _base_branch_behind_count(
-        context,
-        base_branch=local_branch,
-        prefix=_GIT_DONKEY_PREFIX,
-    )
-    if behind <= 0:
-        _record_base_update("not_behind", label, base_kind)
-        return
-
-    if not helpers._prompt_yes_no(
-        f"Base branch '{local_branch}' is behind "
-        f"'{context.remote}/{local_branch}' by {behind} commit(s). Pull "
-        f"{pull_mode} it first?"
-    ):
-        _record_base_update("declined", label, base_kind)
-        return
-
-    _update_base_branch_in_worktree(
-        context,
-        base_branch=local_branch,
-        pull_mode=pull_mode,
-        base_kind=base_kind,
-    )
-
-
-def _base_commit(context: _DonkeyContext, base_branch: str) -> str | None:
-    """Return the commit ``base_branch`` resolves to, or ``None`` when it does not.
-
-    The base may be named in either form the workflow accepts: a local branch,
-    or the remote-tracking form the base selection discovered. A name that
-    resolves to neither is not a start point this can freeze, and it is not
-    this function's job to report it: the worktree creation that follows puts
-    the name to Git, which refuses it in Git's own words rather than in a
-    traceback from a revision lookup.
-
-    Parameters
-    ----------
-    context : _DonkeyContext
-        Resolved repository state.
-    base_branch : str
-        Ref the new branch's base was selected by.
-
-    Returns
-    -------
-    str | None
-        The commit the base resolves to, or ``None`` when no ref of that name
-        is in this repository.
-
-    """
-    for candidate in (base_branch, f"refs/remotes/{context.remote}/{base_branch}"):
-        try:
-            return context.repo_home.commit(candidate).hexsha
-        except (BadName, GitCommandError, ValueError):
-            continue
-    return None
-
-
-def _stack_context(
-    context: _DonkeyContext,
-    *,
-    trunk: _Trunk | None,
-    base: _Base,
-) -> donkey_worktrees._StackContext | None:
-    """Return what to record for a branch created from ``base``.
-
-    A branch created at the trunk commit is not stacked (INV-11), so it is not
-    recorded and no writer is constructed for it. A base that resolved to no
-    commit at all is not recorded either: there is no start point to compare
-    against the trunk, and the creation step is about to refuse the name.
-    Every other base is the parent the record names, as the caller selected it.
-
-    Parameters
-    ----------
-    context : _DonkeyContext
-        Resolved repository state, including the repository the record is
-        written to.
-    trunk : _Trunk | None
-        The resolved trunk, or ``None`` when it could not be resolved.
-    base : _Base
-        The base as this run resolved it, frozen before the worktree exists.
-
-    Returns
-    -------
-    donkey_worktrees._StackContext | None
-        The record to write, or ``None`` when the branch is not stacked.
-
-    """
-    if trunk is None or base.commit is None:
-        return None
-    if not stack_records.should_record(base.ref, base.commit, trunk.ref, trunk.commit):
-        return None
-    return donkey_worktrees._StackContext(
-        parent=base.ref,
-        writer=stack_writes.GitStackRecordWriter(context.repo_home),
     )
 
 
@@ -566,10 +237,35 @@ def _create_worktree(
         target_path=target_path,
         stack=_stack_context(context, trunk=trunk, base=base),
     )
+    _create_observed(context, request)
+    return target_path
+
+
+def _create_observed(
+    context: _DonkeyContext,
+    request: donkey_worktrees._WorktreeRequest,
+) -> None:
+    """Create the worktree ``request`` describes, recording the step's outcome.
+
+    The creation is one observed span with three endings: success when the
+    worktree and its record both exist; a success followed by a re-raise when
+    the branch exists but its record does not, because the record write step
+    has already reported that failure under its own operation; and a failure
+    when Git refused the name, the path, or the command.
+
+    Raises
+    ------
+    SystemExit
+        Propagated when the branch is already checked out elsewhere, the
+        target path exists, or ``git worktree add`` fails.
+    donkey_worktrees.StackRecordRefusalError
+        Propagated when the branch was created but its record was not.
+    """
     worktree_context = donkey_worktrees._WorktreeContext(
         repo_home=context.repo_home,
         remote=context.remote,
         branch_to_worktree=context.branch_to_worktree,
+        caller_repo=context.caller_repo,
     )
     _record_outcome("worktree_creation", "started")
     with observability.get_recorder().span("worktree_creation"):
@@ -591,7 +287,6 @@ def _create_worktree(
             _record_outcome("worktree_creation", "failure", "worktree_creation_error")
             raise
         _record_outcome("worktree_creation", "success")
-    return target_path
 
 
 def _resolve_layout(
@@ -642,6 +337,7 @@ def _load_donkey_context() -> tuple[_DonkeyContext, str]:
         remote=remote,
         branch_to_worktree=branch_to_worktree,
         worktrees_root=resolved.worktrees_root,
+        caller_repo=repo_cwd,
     )
     return context, saved_cwd_branch
 
@@ -713,8 +409,10 @@ def run_git_donkey(
     branch_name : str
         Branch name for the new worktree.
     origin_branch : str | None
-        Explicit base branch, or '.' for the CWD branch. When omitted, use
-        the fetched default branch on the first configured remote.
+        Explicit base, or '.' for the CWD branch. A base may be a local
+        branch name, a remote-qualified branch such as ``origin/main``, a tag,
+        or any revision Git resolves to a commit. When omitted, use the
+        fetched default branch on the first configured remote.
     no_pull : bool
         Backwards-compatible explicit no-pull flag. Cannot be combined with
         an enabled pull option.
@@ -738,7 +436,13 @@ def run_git_donkey(
         # the trunk is that ref and the remote is not consulted a second time.
         default_branch, base_branch = _fetch_remote_default_ref(context)
     else:
-        base_branch = choose_base_branch(saved_cwd_branch, origin_branch)
+        # An explicit base is canonicalised first, so a remote-qualified
+        # ``origin/main`` resolves to the tracking ref it names rather than to
+        # a doubled ``refs/remotes/origin/origin/main``.
+        base_branch = _normalize_explicit_base(
+            context,
+            choose_base_branch(saved_cwd_branch, origin_branch),
+        )
         default_branch = _remote_head_alias(context)
     trunk = _local_trunk(context, default_branch=default_branch)
 

@@ -11,10 +11,14 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
+from git_donkey import observability
+
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from git import Repo
+
+    from git_donkey.observability import Observation
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -30,12 +34,21 @@ _DEFAULT_PULL_OPTIONS = _PullOptions()
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class _DonkeyContext:
-    """Container for resolved git-donkey repository state."""
+    """Container for resolved git-donkey repository state.
+
+    ``caller_repo`` is the checkout the command was invoked from, which can
+    differ from ``repo_home`` when the invocation happened inside a linked
+    worktree. Revision expressions an explicit base may name are resolved
+    there, because that is the checkout whose refs and working tree the caller
+    means.
+
+    """
 
     repo_home: Repo
     remote: str
     branch_to_worktree: dict[str, Path]
     worktrees_root: Path
+    caller_repo: Repo
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -78,3 +91,8 @@ class _Base:
 
     ref: str
     commit: str | None
+
+
+def _record_event(observation: Observation) -> None:
+    """Record one bounded workflow observation on the active recorder."""
+    observability.get_recorder().record(observation)
