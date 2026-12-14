@@ -1,0 +1,13 @@
+---
+# The repository's own layer over the estate baseline. It may only add
+# `ignore:`; every other rule is the estate's.
+#
+# `tests/integration/cassettes/` holds vcrpy recordings, which
+# `docs/developers-guide.md` forbids editing by hand: a recorded response body
+# is whatever GitHub sent, so a line long enough to breach the estate's limit
+# is not a defect this repository can repair without editing the recording. The
+# ignore is scoped to the recordings directory so every other YAML file is still
+# held to the baseline.
+extends: .yamllint-estate.yml
+ignore: |
+  tests/integration/cassettes/

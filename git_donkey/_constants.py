@@ -14,7 +14,6 @@ Import the package name when building user-facing messages::
 from __future__ import annotations
 
 PACKAGE_NAME = "git_donkey"
-GIT_PLONK_PREFIX = "git-plonk"
 GIT_WHERESAT_PREFIX = "git-wheresat"
 
 # The two exit statuses Git reports for a question it answers with yes and no.

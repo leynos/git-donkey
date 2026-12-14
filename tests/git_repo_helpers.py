@@ -23,12 +23,9 @@ shape would make every later milestone assert against the wrong repository.
 from __future__ import annotations
 
 import dataclasses
-import typing as typ
+from pathlib import Path
 
 from git import GitCommandError, Repo
-
-if typ.TYPE_CHECKING:
-    from pathlib import Path
 
 # The file the child's own work is committed to, named here because a scenario
 # that has to undo that work removes the file by name rather than by the path
@@ -219,6 +216,78 @@ class StackFixture:
     landed: str
     target: str
     expected_old_base: str | None
+
+
+def corrupt_config(repo: Repo) -> None:
+    """Append an unparsable stanza so Git rejects the configuration file.
+
+    Parameters
+    ----------
+    repo : Repo
+        Repository whose config file is corrupted. Later Git config reads fail
+        with a status that is not "key unset", which lets a test observe how an
+        adapter distinguishes an unreadable configuration from a missing key.
+
+    """
+    config_path = Path(repo.git_dir) / "config"
+    config_path.write_text(f"{config_path.read_text()}[broken\n")
+
+
+FETCH_ALL_BRANCHES_REFSPEC = "+refs/heads/*:refs/remotes/origin/*"
+
+
+def bare_collection(
+    container_path: Path,
+    remote_path: Path,
+    *,
+    bare_name: str = "bare.git",
+    session_branch: str = "session/one",
+) -> tuple[Repo, Path]:
+    """Create a bare repository with one linked worktree beside it.
+
+    The collection mirrors the layout a session manager such as Lody keeps:
+    ``<container>/<bare_name>`` holds the repository and
+    ``<container>/worktrees/<id>`` holds a checkout, so no main worktree
+    exists. ``git clone --bare`` configures no fetch refspec, so the helper
+    adds the conventional one; a test that needs the refspec absent removes
+    it again.
+
+    Parameters
+    ----------
+    container_path : Path
+        Directory the bare repository and its ``worktrees`` directory are
+        created in.
+    remote_path : Path
+        Existing bare remote, advertising a default branch, to clone from.
+    bare_name : str, optional
+        Directory name of the bare repository inside the container.
+    session_branch : str, optional
+        Branch created for, and checked out in, the linked worktree.
+
+    Returns
+    -------
+    tuple[Repo, Path]
+        The bare repository and the path of its linked worktree.
+
+    """
+    bare_repo = Repo.clone_from(
+        remote_path.as_posix(),
+        container_path / bare_name,
+        bare=True,
+    )
+    configure_repo(bare_repo)
+    with bare_repo.config_writer() as config:
+        config.set_value('remote "origin"', "fetch", FETCH_ALL_BRANCHES_REFSPEC)
+    bare_repo.remote("origin").fetch()
+    session_path = container_path / "worktrees" / "session-one"
+    bare_repo.git.worktree(
+        "add",
+        "-b",
+        session_branch,
+        session_path.as_posix(),
+        bare_repo.head.commit.hexsha,
+    )
+    return bare_repo, session_path
 
 
 def is_ancestor(repo: Repo, ancestor: str, descendant: str) -> bool:

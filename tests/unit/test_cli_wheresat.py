@@ -117,6 +117,7 @@ def test_a_run_that_parses_is_left_to_the_command(
     seen: list[wheresat.WheresatOptions] = []
 
     def run_wheresat_stub(options: wheresat.WheresatOptions) -> int:
+        """Record the options the parser resolved and report success."""
         seen.append(options)
         return 0
 

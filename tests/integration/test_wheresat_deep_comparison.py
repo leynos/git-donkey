@@ -258,7 +258,10 @@ class _CountingGraph(GitWheresatGraph):
         """Return the history, remembering every read of the counted commit."""
         if rev == self.rev:
             self.reads.append(limit)
-        return super().history(rev, limit=limit)
+        # Delegated to the base by name, because ``dataclass(slots=True)``
+        # rebuilds this subclass as a new class object and zero-argument
+        # ``super()`` keeps naming the discarded one on Python 3.13.
+        return GitWheresatGraph.history(self, rev, limit=limit)
 
 
 def _run(

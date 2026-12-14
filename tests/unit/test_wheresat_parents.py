@@ -6,7 +6,7 @@ weaker question is asked, the child's own pull request is walked past rather
 than reported, and a stack GitHub records answers before the association search
 continues. The second is what a question that went unanswered *is* — a fault,
 which the run reports as an indeterminate result, and never a quieter walk to
-the next rung (ADR-005, INV-5). The credential case is the one that matters
+the next rung (ADR-006, INV-5). The credential case is the one that matters
 most, because the class it raises is a usage failure everywhere else and the
 ladder is the only caller for which the run's result is the evidence's rather
 than the environment's.

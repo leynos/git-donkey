@@ -1,15 +1,212 @@
 # Developer guide
 
-This guide records internal module boundaries and local tooling conventions for
-contributors working on `git-donkey`.
+This guide records local tooling and test conventions for contributors working
+on `git-donkey`.
 
 ## Spelling policy
 
-Run `make spelling` to enforce en-GB-oxendict prose spelling. The generated
-`typos.toml` starts from the shared estate dictionary, refreshes its untracked
-local cache only when the authority is newer, and then applies the narrow
-repository policy in `typos.local.toml`. Edit the local policy and regenerate
-the configuration rather than changing generated entries by hand.
+Run `make spelling` to enforce en-GB-oxendict prose spelling. The gate
+regenerates `typos.toml` from the live shared dictionary and the
+`typos.local.toml` overlay on every run, so `typos.toml` is never drift checked
+in CI. Put narrow repository-specific exceptions in `typos.local.toml`; never
+edit the generated entries by hand.
+
+`TYPOS_CONFIG_BUILDER_VERSION` in the `Makefile` pins the
+`typos-config-builder` release the gate runs (currently `v0.1.3`). Raise it
+together with the regenerated `typos.toml`, never on its own. The builder
+requires Python 3.14 or newer, so the target passes `--python 3.14` and `uv`
+fetches that interpreter when the host (and the CI Python 3.13 setup) lacks one.
+
+## Coverage publication
+
+Pull-request CI generates coverage with the ratchet (`with-ratchet: 'true'`)
+against the baseline that `coverage-main.yml` writes on pushes to `main`, and
+publishes no coverage artefact (`publish-artefact: 'false'`). Nothing a pull
+request runs invokes CodeScene, runs `cs-coverage`, receives `CS_ACCESS_TOKEN`,
+or names the CodeScene host.
+
+Both `generate-coverage` steps set `UV_PYTHON: '3.13'`, the interpreter
+`setup-python` installs. The action builds its coverage environment with
+whatever interpreter uv finds first, and in the pull-request lane an earlier
+step left a managed Python 3.14 for it to find, so the lane measured 86.47%
+against a baseline of 91.91% taken on 3.13. The contract requires the
+baseline's pin to match `setup-python`, and every lane step's `env` to equal
+the baseline's.
+
+`coverage-main.yml` is the single publisher. It runs on pushes to `main` and on
+manual dispatch, reports whether `CS_ACCESS_TOKEN` is set from a
+`codescene-token` check step that binds nothing, passes the secret to the
+upload action as `access-token` (never in any `env`, which the composite action
+hands to its nested steps), guards the upload on exactly
+`steps.codescene-token.outputs.available == 'true' && github.ref == 'refs/heads/main'`
+so a dispatch from another branch cannot upload, uploads with `mode: upload`,
+and declares a concurrency group keyed on the ref alone that never cancels:
+GitHub keeps one pending run per group, so triggered runs (push and dispatch)
+never overlap and the newest one's coverage lands last. A manual re-run of an
+older run is an operator action that republishes that commit's coverage and
+baseline until the next push supersedes it. The uploader pins the CodeScene CLI
+through its own manifest, so no checksum input or `CODESCENE_CLI_SHA256`
+variable is used.
+
+Dependabot automerge merges are made with `GITHUB_TOKEN`, which fires no push
+workflow, so they are a known exception: their coverage is published by the
+next push to `main` or a manual dispatch. A dispatch that replaces a pending
+push leaves the ratchet baseline one commit behind until the next push, because
+only a push saves it. Both are tracked as issue 518 in leynos/shared-actions.
+
+The reason is the call, not the artefact: the CLI talks to CodeScene's API,
+whose answers have changed shape and failed every pull request at once, and a
+fork cannot read the token anyway. The ratchet applies the same gate from this
+repository's own baseline.
+
+### Workflow contracts
+
+`make test-workflow-contracts`, which `ci.yml` runs as its own step, holds the
+CodeScene coverage shape over this repository's workflows and local actions by
+running `cv005-contracts check`, the shared contract library in
+`leynos/shared-actions`, from the full commit named by `CV005_CONTRACTS_REF` in
+the Makefile; a fix to the rules is a pin bump. The library reads workflows
+with a loader that refuses duplicate keys, follows the pull-request surface
+through local `./` and `$/` calls and composite actions, and drives every
+clause against breaching fixtures in its own suite, so this repository keeps no
+copy of the readers. The repository's parameters are in `.github/cv005.toml`:
+`repository`, the `3.13` interpreter that both coverage steps pin through
+`UV_PYTHON`, and the publisher's exact `[selection]`, so a change made to the
+generators and the uploader together is still a reviewed change.
+`tests/unit/test_publisher_builds_first.py` keeps the one repository fact the
+shared rules do not know: the publisher runs `make build` before it measures.
+
+## Publishing a release
+
+`release.yml` runs on a pushed `v<version>` tag. The tag's version, with one
+leading `v` removed, must equal the `version` in `[project]` in
+`pyproject.toml` as an exact string: `v0.2.0-beta1` matches `0.2.0-beta1`, and
+any other spelling fails before anything is attested or published. The workflow
+reports whether the version is a pre-release and reuses that answer for the
+GitHub Release.
+
+[ADR-004](adrs/adr-0004-release-pipeline.md) records the reconciliation rules,
+the rerun behaviour, and how `publish-release` assembles the attached
+attestation bundle from the store so it covers carried bytes too.
+
+The job graph is:
+
+1. `check-version` compares the tag with the manifest and checks that the
+   runner's GitHub CLI is 2.102.0 or newer.
+2. `build` runs the same `.github/actions/pure-python-wheel` action as the
+   `build-dist` pull-request job. The action installs its build environment
+   from the hash-pinned `build-constraints.txt` with `--require-hashes` and runs
+   `uv build --no-build-isolation`, so the backend and its dependencies are
+   fixed before anything is attested and an unlisted dependency cannot resolve.
+   It produces the sdist and then the wheel from it, and
+   `scripts/check_dist.py` requires exactly one sdist and at least one wheel
+   with the complete manual-page inventory.
+3. `attest` collects every wheel and the one sdist, records build provenance,
+   and hands them and a run-unique Sigstore bundle to later jobs.
+4. `draft-release` creates or reuses the tag's draft release, returns an
+   already published release to draft when it is no longer complete, and
+   verifies any assets a previous run left behind.
+5. `publish-pypi` runs in the `pypi` environment and uploads only the names
+   PyPI lacks through Trusted Publishing.
+6. `publish-release` gives the GitHub Release the names it lacks, takes PyPI's
+   bytes for any name PyPI already holds, and, when the release needs a new
+   bundle, verifies every distribution's provenance and assembles one from the
+   attestation store that covers every published distribution. The assembled
+   bundle is verified against each distribution before it is attached. On a
+   complete rerun the assembly is skipped and the release's provenance is
+   verified read-only through `gh attestation verify`, which reads the GitHub
+   attestation store; such a rerun fails if that API is unavailable. It then
+   re-fetches the PyPI index, verifies that both destinations hold the same
+   digests, that the exact bundle it verified is still attached, and that the
+   bundle covers the current digest of every distribution, and makes the
+   release visible.
+
+`make build-release` prepares the same hash-pinned environment and builds
+without isolation locally, so a contributor can inspect both distributions.
+Only the workflow publishes; never upload a hand-built artefact to PyPI or to a
+release.
+
+`build-constraints.txt` is generated with `uv pip compile --generate-hashes`
+from the `[build-system] requires` in `pyproject.toml`. Regenerate and commit
+it whenever those requirements change.
+
+### Safe re-runs
+
+A re-pushed tag queues behind a running release instead of cancelling it.
+Re-running the workflow for the same tag is safe: each filename's bytes are
+taken from PyPI first, then from the GitHub Release, then from the new build,
+and each destination receives only the names it lacks. When every name is
+already published with matching digests, the release holds a verified combined
+bundle covering every distribution, and its pre-release flag already matches
+the tag, the run stages, uploads, and edits nothing.
+
+A release stays a draft until both destinations hold identical digests. When
+the release already holds a differing asset, or PyPI holds bytes that no run
+attested for this tag and commit, the run fails and names the file. Delete the
+offending GitHub Release asset and rerun; a PyPI file cannot be replaced or
+re-uploaded under the same filename, so untraceable PyPI bytes require a new
+version.
+
+An upload that failed part-way can leave an asset in GitHub's `starter` state.
+A rerun does not remove it, and reconciliation refuses the listing until it is
+gone, even when the distribution digests agree. Delete the named asset and
+rerun.
+
+An already published release that a positive check finds incomplete is returned
+to draft before reconciliation, so it is never visible while a repair fails. An
+inconclusive check, such as an unavailable index, a failed download, or a
+verifier that cannot reach a verdict after retries, fails the run without
+editing the release or deleting an asset. A complete published release is left
+visible and is not edited.
+
+The release helpers in `scripts/` are checked by `interrogate` and both Pylint
+passes along with the package and tests. They use only the standard library so
+that no third-party package is resolved while the PyPI credential is live.
+
+### Verifying published artefacts
+
+Download the release's files and verify their provenance. Verification needs
+GitHub CLI 2.102.0 or newer.
+
+```shell
+set -e
+gh release download v1.2.3 --repo leynos/git-donkey --pattern 'git_donkey-*'
+for file in git_donkey-*.whl git_donkey-*.tar.gz; do
+  gh attestation verify "${file}" \
+    --repo leynos/git-donkey \
+    --signer-workflow leynos/git-donkey/.github/workflows/release.yml
+done
+```
+
+The loop verifies the sdist as well as the wheel, and `set -e` stops it, and
+fails the script, on the first failed download or verification. To reproduce
+the workflow's tag-and-commit pin, add `--source-ref refs/tags/v1.2.3` and
+`--source-digest <commit>`, where `<commit>` is the commit the tag names.
+
+### Release settings
+
+These settings are manual and must exist before the first automated release:
+
+- **GitHub environment:** create an environment named `pypi` and restrict its
+  deployment branches and tags to `v*.*.*`. `publish-pypi` runs in it.
+- **PyPI Trusted Publisher:** on the existing `git-donkey` project, add a
+  Trusted Publisher with owner `leynos`, repository `git-donkey`, workflow
+  `release.yml`, and environment `pypi`. No PyPI API token is stored in GitHub.
+- **Required check:** make the `build-dist` continuous-integration job a
+  required status check for pull requests, so a build without a complete sdist
+  cannot merge.
+- **Tag ruleset:** add a repository ruleset that blocks updates and deletions
+  of `v*.*.*` tags. The workflow checks each job's live tag commit, but only an
+  immutable tag stops a move in the interval between that check and the PyPI
+  upload, which PyPI cannot undo.
+- **Version:** the PyPI project already holds 0.2.0, uploaded outside this
+  workflow, and those files carry no provenance this repository attests. The
+  first automated release must therefore be above 0.2.0; a `v0.2.0` tag leaves
+  the GitHub Release a draft.
+- **Provenance policy:** the release carries a PyPI file over only when an
+  attestation binds its exact digest to this repository, `release.yml`, the
+  tag, and the triggering commit. A digest-matching but unattested file is not
+  carried; publish a new version instead of relaxing the gate.
 
 ## git-donkey workflow
 
@@ -23,7 +220,10 @@ contributor must preserve when editing the workflow.
 The module split mirrors `git-fafo` and `git-plonk`: `git_donkey.cli` owns
 Cyclopts parsing, `git_donkey.donkey` owns the workflow, and
 `git_donkey.donkey_worktrees` and `git_donkey.templates` own the worktree and
-overlay mechanics the workflow composes.
+overlay mechanics the workflow composes. `git_donkey.layout` owns the anchor
+directory and the worktrees root for both `git donkey` and `git plonk`; neither
+workflow derives those paths itself. The
+[worktree layout design](worktree-layouts.md) records the rules.
 
 The CLI wrapper maps `branch_name`, an optional `origin_branch`, `--no-pull`,
 and the fields of `_PullOptions` onto the workflow call, then raises
@@ -34,9 +234,11 @@ and the fields of `_PullOptions` onto the workflow call, then raises
 `run_git_donkey()` performs its steps in a fixed order:
 
 1. `_pull_mode()` validates the pull flags.
-2. `_load_donkey_context()` discovers the repository, resolves the principal
-   remote, fetches it, and builds a `_DonkeyContext` holding the home
-   repository, remote name, branch-to-worktree map, and worktrees root.
+2. `_load_donkey_context()` discovers the repository, resolves its layout
+   with `layout.resolve_layout()`, resolves the principal remote, requires it
+   to have a fetch refspec, fetches it, and builds a `_DonkeyContext` holding
+   the anchor repository (the main worktree, or the bare repository), remote
+   name, branch-to-worktree map, and worktrees root.
 3. The base is resolved with `_fetch_remote_default_ref()` when no base was
    supplied, or `choose_base_branch()` when one was.
 4. `_maybe_update_base_branch()` derives the local branch name, then prompts
@@ -107,11 +309,12 @@ the named branch into `refs/remotes/{remote}/{branch}`.
 fetch for base selection. For completion history, `git_donkey.plonk` splits the
 same resolution into a query and a command, because a query must not fetch:
 `_advertised_trunk()` selects the principal remote and reads the default name
-it advertises, while `_fetch_canonical_trunk_ref()` composes that query with
-`fetch_default_branch_ref()` and returns the remote-tracking ref. The two
-commands therefore cannot disagree about which branch is trunk. Fetching
-explicitly matters because a narrow fetch configuration may omit the default
-branch, and a stale local `remote/HEAD` alias is not trusted.
+it advertises, while `_resolve_trunk()` composes that query with
+`fetch_default_branch_ref()` and returns the remote, the branch, and the
+remote-tracking ref. The two commands therefore cannot disagree about which
+branch is trunk. Fetching explicitly matters because a narrow fetch
+configuration may omit the default branch, and a stale local `remote/HEAD`
+alias is not trusted.
 
 ### Adding a pull mode
 
@@ -237,336 +440,12 @@ the text report and the envelope are projections of one assessment and one
 request, so they cannot disagree about what a run found, and a snapshot test
 can pin every forensic path without a repository.
 
-## git-fafo module boundaries
+## Module boundaries
 
-`git-fafo` is split across three modules, so infrastructure details stay out of
-the orchestration path:
-
-- `git_donkey.fafo` owns input validation, scaffold selection, local Git
-  initialization, and push orchestration.
-- `git_donkey.fafo_github` owns GitHub token discovery, OAuth device-flow
-  fallback, repository creation, duplicate-repository detection, and adoption
-  confirmation. The credentials file itself — where it lives and the shape of
-  what it holds — belongs to `git_donkey.github_credentials`, which this module
-  and `git wheresat` both read. Two readers of one file is the arrangement in
-  which a second copy of the path becomes a second opinion, so neither command
-  spells it for itself; the shared reader inverts the direction instead, since
-  it is `git fafo` that writes the file and `git wheresat` that only reads it,
-  and a `git wheresat` run never prompts for a token.
-- `git_donkey.fafo_adoption` owns existing-remote classification. It accepts
-  only remotes with no refs or one branch containing a single empty initial
-  commit.
-
-The command-line interface obtains the GitHub token before calling
-`run_git_fafo()`. The workflow function therefore receives an explicit `token`
-argument and can focus on validated workflow inputs rather than environment
-variables, credential files, or OAuth prompts.
-
-## git-plonk module boundaries
-
-`git-plonk` is split across pure policy and selection, shared records, summary
-rendering, CLI parsing, and infrastructure mutation:
-
-- `git_donkey.cli` exposes the `git-plonk` console script and maps `--soft`,
-  `--hard`, and `--dry-run` to `git_donkey.plonk.run_git_plonk()`.
-- `git_donkey.plonk_policy` owns branch-name and commit-message policy. It maps
-  issue branches such as `issue-123-title` to `(#123)`, maps roadmap branches
-  such as `road-1-2-3a-4-title` to `(road.1.2.3a.4)`, and selects candidates
-  whose markers appear in history. It must stay free of GitPython, filesystem,
-  and process mutation.
-- `git_donkey.plonk_records` owns the records and vocabulary the workflow
-  speaks: the cleanup modes, the skip reasons, the candidate and result records
-  (`_PlonkCandidate`, `_SkippedWorktree`, `_PlonkResult`, `_PlonkContext`,
-  `_SoftPlonkContext`), and the maps that translate modes and skip reasons into
-  the bounded observability labels. It holds values only: no Git access and no
-  filesystem access.
-- `git_donkey.plonk_selection` turns parsed `git worktree list --porcelain`
-  stanzas into the git-donkey worktrees `git plonk` may clean, and into
-  completed candidates. It is pure: it reads stanza values and path objects,
-  never Git state or the filesystem, and it contains the only
-  branch-name-to-candidate selection rule.
-- `git_donkey.plonk_summary` holds the summary rendering: `_render_summary()`
-  and its section helpers take a finished `_PlonkResult` and return text,
-  reading no Git state and touching no filesystem. `_render_summary()` is what
-  `run_git_plonk()` prints.
-- `git_donkey.plonk` keeps orchestration (`run_git_plonk()`), the GitPython
-  adapter, worktree removal and branch deletion, and dry-run planning.
-- `git_donkey.remote_default` owns the principal-remote and default-branch
-  discovery both commands use, so completion history and base selection cannot
-  diverge.
-
-`git_donkey.plonk_policy.completed_candidates` is generic over its candidate
-type: it accepts any iterable whose items expose a read-only `marker` property
-returning `str`, returns the matching candidates unchanged, and never mutates
-the candidates it receives. `git_donkey.plonk` therefore passes its worktree
-candidates directly.
-
-The plonk workflow deliberately reads completion history from the canonical
-trunk ref resolved by `remote_default`. This allows `git plonk` to be invoked
-from a linked topic worktree while still using the trunk history that contains
-issue or roadmap merge markers.
-
-Default and hard modes only consider linked worktrees under
-`../{repo}.worktrees` and only remove worktrees whose branch-derived completion
-marker is present in canonical trunk history. Before removing one, they ask
-`_GitWorktreeAdapter.skip_reason()` whether Git would discard it unprompted:
-worktrees with modified, staged, or untracked files, and worktrees whose
-directory is gone, are skipped and reported as `_SkippedWorktree` entries while
-the sweep continues. Removal never passes `--force`. Hard mode deletes local
-branches after a successful unforced removal, so a skipped worktree keeps its
-branch; it does not delete remote branches. Soft mode uses the same git-donkey
-worktree discovery but only removes conventional generated directories such as
-`target`, `node_modules`, `.venv`, and cache directories.
-
-A local branch Git refuses to delete is reported rather than fatal. The
-worktree counts as removed, the branch is neither reported as removed nor
-reported as skipped, and the failure gets its own `Failed branch deletions:`
-summary section. The sweep continues with later candidates, and
-`run_git_plonk()` returns exit status 1 for a run whose branch deletion failed;
-a run that only skipped worktrees still returns 0.
-
-The decision table, the skip vocabulary, and the reasoning behind reporting
-skips rather than forcing removal are recorded in the
-[plonk cleanup policy](plonk-cleanup-policy.md).
-
-`pytest-bdd` and `syrupy` are development dependencies for this command.
-`pytest-bdd` covers user workflows against real temporary Git repositories, and
-`syrupy` pins stable summary rendering. Hypothesis checks marker-shape
-invariants in the pure policy layer.
-
-## git-wheresat module boundaries
-
-`git-wheresat` answers one question — which commit is a branch's exclusive
-replay boundary — and its implementation is split so that each part of the
-answer lives where it can be read without doing anything else. The value
-vocabulary, the failure vocabulary, the read-only Git port, the writing
-surface, the evidence rungs, the parent-head ladder, the deep comparison, the
-graph facts, the gates, the policy, and the two renderers are separate modules;
-`git_donkey.wheresat` is the only one that decides when each is called.
-
-- `git_donkey.wheresat_records` owns the value vocabulary every other
-  `wheresat` module exchanges: the evidence kinds and their tiers, the
-  candidate types a rung returns, `CommitRange` and `range_key()`, the eight
-  `GateName` values with `GateOutcome` and `GateResult`, `GraphFacts`,
-  `WorktreeState` and `GitOperation`, the three assessment arms, and the
-  `EXIT_CODES` map with `EXIT_USAGE`. It holds values only — no Git,
-  filesystem, network, or process — so a forensic path such as a superseded
-  record, a gate that could not be answered, or a stored tip that no longer
-  exists is a value a test builds without a repository. Its only intra-package
-  import is `stack_records`, for the pull request identity the shared record
-  carries.
-- `git_donkey.wheresat_errors` is the failure vocabulary, and holds nothing
-  that reads anything: `WheresatGraphError` and its `ShallowHistoryError`
-  subclass, `WheresatGitHubError`, `WheresatUsageError` and its
-  `WheresatCredentialError` subclass, and `_reported()`, which turns one failed
-  command into the single line a message can carry. The graph failures live
-  below both halves of the read-only port rather than in the reader that
-  history questions happen to be asked through, so the refusal a shallow clone
-  produces is one class whichever half asked the question.
-- `git_donkey.wheresat_graph` is the read-only Git port. It owns the
-  `WheresatGraph` protocol, the `GitWheresatGraph` adapter over GitPython, and
-  `WheresatGraphError` with its `ShallowHistoryError` subclass. Nothing here
-  can write: it resolves revisions, asks ancestry questions, lists ranges,
-  compares trees and patches, and reads what the worktree holding the child
-  branch is in the middle of. A worktree stopped mid-rebase is left behind by
-  its branch rather than holding it, so the port reads both the worktree
-  listing and the operation's own state directory before naming the worktree a
-  branch belongs to.
-- `git_donkey.wheresat_worktrees` is the other half of that port: it reads
-  whether the worktree holding a branch is in a state a replay could be run in.
-  It shares nothing with the history reader but the failure vocabulary, and is
-  kept apart from it because its subject is the working tree rather than the
-  commit graph — a branch read with `--branch` need not be checked out
-  anywhere, and a worktree can be stopped in an operation that has detached
-  from it. The worktree Git lists is read through its own `.git` entry and its
-  own `status`, so the answer is about the worktree holding the branch rather
-  than about the repository the run was started in.
-- `git_donkey.wheresat_refs` is the only object that writes, and a run
-  constructs it only when it has to write. It owns the three evidence
-  namespaces — `refs/wheresat/op/<op-id>/` for one run's own fetches,
-  `refs/wheresat/parent-head/<owner>/<repo>/<n>`, and
-  `refs/wheresat/boundary/<branch>` for a boundary no other ref reaches — plus
-  `validate_op_id()`, the `WheresatRefWriter` protocol, and the
-  `GitWheresatRefWriter` adapter. `release()` deletes the per-run namespace and
-  nothing else, and the run calls it from a `finally` block; the namespace is
-  never swept wholesale, because refs live in the common ref store and every
-  worktree of a checkout shares `refs/wheresat/`.
-- `git_donkey.wheresat_writes` is the command's complete writing surface: the
-  three things a run can change — the parent head it fetched into the durable
-  cache ref, the ref that keeps a reported boundary from being collected, and
-  the shared stack record `--record` refreshes — are methods here rather than
-  branches of the workflow, so "what can this run change?" has one file for an
-  answer. Constructing this module's value object holds a repository and
-  nothing that writes to it, and the object that does the writing is built
-  inside the method that needs it, so a run that asks for none of the three
-  never has one to reach for.
-- `git_donkey.wheresat_remotes` reads the checkout's configuration to answer
-  two questions: which GitHub repository its remotes name, and which remote
-  holds a given repository. A remote may carry more than one URL and a URL may
-  name no GitHub repository at all — another host, a local path, a bundle, an
-  `insteadOf` short form — and such a URL is answered with nothing rather than
-  read as a near miss, because the callers are looking for the one remote that
-  holds a particular repository and a guess would fetch a parent's head from a
-  stranger. The configuration is read directly rather than through
-  `git remote get-url --all`, which also applies `url.<base>.insteadOf`
-  rewrites: a remapped remote therefore names no repository, and the run
-  reports the head as unfetchable rather than turning the user's configuration
-  into an assumption about where the evidence came from.
-- `git_donkey.wheresat_payload` reads GitHub's decoded bodies. It is pure — no
-  session, no URL, no request — and split out so that the module which speaks
-  HTTP is about requests and their faults and this one is about the shape of
-  what came back. Its strict and lenient readers are separate functions on
-  purpose: a field that is absent is nothing, and a body that is not the shape
-  its endpoint promises is a question that went unanswered, and one tolerant
-  helper would read those two as the same thing.
-- `git_donkey.wheresat_github` is the `WheresatGitHub` port and its `github3.py`
-  adapter, and it asks the forge exactly four questions: what a pull request
-  merged as, what its body says, whether GitHub records it in a stack, and
-  which pull requests a bounded set of commits belongs to. Every question goes
-  through one primitive, so an answer that is not `200` becomes a
-  `WheresatGitHubError` there and nowhere else and a status the module has
-  never seen cannot reach a caller as data. That is INV-5 at this boundary: a
-  `404` from a credential that cannot see a private repository is a question
-  GitHub could not answer, not a parent that is not there. `github3.py` 4.0.1
-  does not model the `stack` field, so it is read through
-  `pull_request.as_dict()`, which returns the raw payload, and the
-  `GET /repos/{owner}/{repo}/stacks` call is made through the library's own
-  `requests.Session` so that `vcrpy` still intercepts it. The association
-  search is bounded by commits and by wall clock, and reports truncation rather
-  than returning the part it saw as the whole answer.
-- `git_donkey.wheresat_shared_record` owns the prose form a pull request body
-  may carry in place of a local record: a `Stack parent:` line and a
-  `Replay boundary (exclusive):` line, which travel to a clone the record never
-  reached. It parses that block and renders it back, and it is pure and
-  resolves nothing — a value outside the grammar, half a record, and a body
-  that supports several readings are each reported as they were found, because
-  what it returns is a claim the run then validates rather than an instruction
-  it obeys. Lines inside a fenced block are quoted material and are skipped,
-  while leading Markdown decoration is removed, so a record a body bullets or
-  quotes is a claim like any other.
-- `git_donkey.wheresat_ladder` is the ladder's vocabulary rather than its
-  policy: what a rung answers with, what it is handed to read through, and the
-  two recorders that make an answer and a fault. Every rung answers the same
-  way whichever question it put, and the module that asks them reads as the
-  order and the refusals it is.
-- `git_donkey.wheresat_parents` identifies the parent pull request the child is
-  stacked on, by asking five rungs in order: an explicit `--parent`, the pull
-  request the child's own stack record names, the stack GitHub records, the
-  shared record the child's pull request body carries, and last the pull
-  requests associated with the child's commits. Each rung is a weaker statement
-  than the one before it, and a run that answered a stronger question has no
-  business asking a weaker one. There is no forge client here — the ladder asks
-  the port questions — so one walk serves the live API and a recorded one, and
-  a run that was told not to touch the network has nothing to open. A question
-  that goes unanswered is a fault and stops the ladder rather than letting the
-  next rung's weaker answer be presented as the answer to the question that
-  failed, which is the reading ADR-005 forbids. The body's claim is read here
-  and handed on with the identification, because two phases read that record —
-  this ladder, for a parent it may name, and the collection phase, for the
-  boundary — and neither may read a different claim than the other.
-- `git_donkey.wheresat_heads` answers the question that follows that ladder:
-  which commit the parent's tip was, and which ref says so. Its three rungs are
-  the head the run already fetched, the tombstone `git plonk` wrote for the
-  parent branch, and that branch's remote-tracking ref — each a weaker
-  statement than the one before it. A rung that finds nothing falls through to
-  the next, and a rung that hits a fault stops the ladder and returns the
-  reason, because "no tombstone" and "the tombstone would not open" are
-  different answers (INV-5). The tombstone proposes no boundary of its own:
-  where the head was is a different question from where the child was cut.
-- `git_donkey.wheresat_collect` asks the evidence rungs in the procedure's
-  order: the stack record, the shared record the child's own pull request body
-  carries, the head the run fetched for the parent, the merge base, the fork
-  point, and the two deep comparisons behind `--deep`. A rung returns the
-  candidates it found, or a fault when it could not answer at all, because
-  "there is no evidence here" and "this question went unanswered" are different
-  answers and only one of them is a refusal. The shared record is read by the
-  ladder rather than here, so this rung asks no forge, and it is silent for a
-  claim the ladder already refused — one unusable claim is reported once, where
-  it was found. The parent head the gates ask about is the one `wheresat_heads`
-  recovered.
-- `git_donkey.wheresat_deep` is the content-comparison scan behind `--deep`,
-  and the one rung that answers a question of its own rather than reading
-  something recorded: has the work a child commit carries already landed on the
-  target, and as which commit? It runs two passes, cheapest first — a
-  whole-tree comparison, then a cumulative-patch comparison for the child
-  commits the first left unmatched — and the window it scans is bounded, so a
-  scan the window cut short is a caveat rather than a complete answer.
-- `git_donkey.wheresat_facts` asks every graph question the eight gates will
-  read, before any gate runs. The gates are then a pure function of a
-  `GraphFacts` value, which is what lets a property test hand the policy an
-  arbitrary graph. Nothing is asked speculatively: a run that recovered no
-  parent head pays for no question about one.
-- `git_donkey.wheresat_gates` owns the eight named gates, each with a
-  specified decision procedure and three answers. `ancestry_outcome()` decides
-  the "cannot tell is not no" rule once: an ancestry question Git could not
-  answer never becomes `FAILED`, so no refusal can rest on a question that was
-  never put.
-- `git_donkey.wheresat_policy` reads gate results into a verdict, and is pure:
-  no Git, filesystem, network, or process. `may_establish()` owns the
-  corroboration rule, and the module owns precedence — candidates at the
-  strongest tier a run found are the only ones that can serve, so a lone
-  derived candidate is not outranked by four inferred ones under it, and two
-  candidates left at the same tier are an ambiguity the run refuses rather than
-  a tie broken by source order. A record whose attested claim gate 8 refused is
-  demoted to derived evidence rather than discarded, so it can still support
-  the commit it names once another source agrees with it.
-- `git_donkey.wheresat_report` renders an assessment as text or as the
-  versioned JSON envelope. Nothing in it reads anything: both renderers are
-  projections of the assessment and the request, so they cannot disagree about
-  what a run found, and a snapshot test can pin an established boundary, a
-  refusal, and an environment that could not answer without a repository.
-- `git_donkey.wheresat_request` is what the run was asked and how it is
-  resolved: the options as the command line spells them, the two checks that
-  refuse an `--op-id` that could escape its namespace and an `--expected-old`
-  no record write would consult, and the resolution of the branch, the target,
-  and a parent the run named into immutable object IDs. Resolution is where a
-  run can fail before it has anything to report, so a name that does not
-  resolve is a usage error rather than an indeterminate result.
-- `git_donkey.wheresat` keeps the run itself: the exit status and the bounded
-  observations. `run_git_wheresat()` resolves what the run was asked to
-  something immutable, calls the modules above in the procedure's order, and
-  returns the exit code; `git_donkey.cli` exposes it as the `git-wheresat`
-  console script, from which Git discovers `git wheresat`.
-
-The report is deliberately wider than the verdict. A boundary that no durable
-ref reaches is retained under `refs/wheresat/boundary/<branch>` before it is
-reported, so a later `git gc` cannot take away an answer the report has already
-given, and the report warns when the worktree holding the branch would not
-accept the replay it prints. A warning is not evidence: an unreadable worktree
-is warned about rather than treated as a fault, because a run that warned about
-nothing would be read as a run with nothing to warn about, and a warning
-changes neither the verdict nor the exit status.
-
-The JSON envelope is spelled out key by key rather than produced by
-`dataclasses.asdict`. Renaming a field of the assessment is then a private
-refactor, and the wire format changes only when a key is deliberately added or
-retyped, which the schema string in the envelope records; `warnings` is always
-present, including when it is empty, so a consumer never has to tell a missing
-key from a run with nothing to say.
-
-The read-only guarantee is measured rather than asserted.
-`tests/integration/test_wheresat_read_only.py` runs an explicit matrix of
-argument vectors — the default run, each flag that only reads, a named branch,
-and the refusal and usage-error paths — against a real repository and compares
-refs, `HEAD`, the index, the working tree, `FETCH_HEAD`, the stash, and local
-configuration before and after. The fingerprint is exercised against a changed
-value so that an equality assertion cannot pass by measuring nothing, and
-evidence a run is entitled to write is classified as allowed rather than as a
-difference. `--record` is the one flag that writes a record, so it is measured
-by `tests/integration/test_wheresat_record.py` instead, which also pins that a
-run asked for no write builds no writer at all, and the run asked for one
-builds exactly one. `tests/integration/test_wheresat_end_to_end.py` runs the
-three commands in the order the feature exists for: `git donkey` cuts a child
-and records the boundary, `git plonk --hard` sweeps the merged parent and
-leaves a tombstone, and `git wheresat` has to answer for the child from what
-survived.
-
-`syrupy` pins the text report and the JSON envelope, and Hypothesis drives the
-pure policy over arbitrary gate corpora: `tests/unit/test_wheresat_report.py`,
-`tests/unit/test_wheresat_policy.py`, and
-`tests/unit/test_wheresat_properties.py`. `docs/man/git-wheresat.rst` is the
-man page source for the command, built and installed like the others and
-covered by `tests/unit/test_manpage_sources.py`.
+Module responsibilities and the repository's path layout are documented in the
+[repository layout guide](repository-layout.md), which is the canonical
+location for the git-fafo, git-plonk, git-wheresat, and git-incoming and
+git-outgoing module maps.
 
 ## git-incoming and git-outgoing module boundaries
 
@@ -657,15 +536,18 @@ through `extra`, so callers can route records into structured logging later:
 
 ## Dead-code detection
 
-`make lint` runs Skylos `4.33.2` as its final check, after the checks
-enumerated under [Lint workflow](#lint-workflow). Skylos scans only
-`git_donkey`, explicitly excludes `tests`, reports only dead-code findings,
-does not upload results or collect provenance, and blocks local linting and
-continuous integration on unexplained code. Skylos parses source with its own
-runtime Abstract Syntax Tree (AST), so its command-only CLI macro pins Python
-3.14. The pin prevents newer Python syntax from producing phantom dead-code
-findings. The separate `$(SKYLOS)` macro adds scan-only options such as
-`--config-file` for the lint target.
+`make lint` runs the installed `df12-skylos` command from
+[df12-python-lints](https://github.com/leynos/df12-python-lints) as its final
+check, after the checks enumerated under [Lint workflow](#lint-workflow). The
+command's `skylos` extra carries the one Skylos pin, and `$(SKYLOS)` provisions
+it at the commit in `DF12_SKYLOS_SHA`. It scans the production roots in
+`[tool.df12_skylos]` (`git_donkey`), excludes the paths in
+`[tool.skylos] exclude` (`tests`), reports only dead-code findings, does not
+upload results or collect provenance, and blocks local linting and continuous
+integration on unexplained code. Skylos parses source with its own runtime
+Abstract Syntax Tree (AST), so the tool environment pins Python 3.14. The pin
+prevents newer Python syntax from producing phantom dead-code findings. CI also
+runs the shared-actions `df12-skylos` action.
 
 Treat every finding as dead code until its caller is verified. Remove genuine
 dead code. For a framework callback, protocol implementation, or another
@@ -677,27 +559,28 @@ reason. Only when no entry-point rule can model a verified false positive, run:
 make skylos-allow SYMBOL=symbol REASON="Verified runtime caller"
 ```
 
-The helper requires both values to contain non-whitespace text, invokes
-`skylos whitelist` before its reason, and records the symbol and explanation in
+The target hands both values to `df12-skylos allow`, which requires them to
+contain non-whitespace text and records the symbol and explanation in
 `[tool.skylos.whitelist]` in `pyproject.toml`. It rejects a missing or
 whitespace-only value with exit status 2. Use `SYMBOL`, not `NAME`: Windows
 Subsystem for Linux (WSL) injects `NAME` with the hostname. Do not add
-speculative, bulk, or unexplained allow-list entries. The helper holds the
-ignored repository-local `.skylos-whitelist.lock` with `flock` while Skylos
-performs its read-modify-write update, preventing concurrent contributors from
-losing a verified exception.
+speculative, bulk, or unexplained allow-list entries. The command holds the
+ignored repository-local `.pyproject.toml.df12.lock` while it performs its
+read-modify-write update, preventing concurrent contributors from losing a
+verified exception.
 
-`tests/unit/test_skylos_lint_contract.py` parses the Makefile with Makeutil and
-checks the Skylos and continuous-integration boundaries. `make test` verifies
-that `makeutil` is present before invoking the suite. Before running the full
-test suite locally, install the same pinned parser used by CI:
+`tests/unit/test_makeutil_ci_contract.py` parses the Makefile with Makeutil and
+checks the continuous-integration boundaries. `make test` verifies that
+`makeutil` is present before invoking the suite. Before running the full test
+suite locally, install `makeutil` as CI does. CI uses the shared
+`install-makeutil` action, which downloads a prebuilt release and checks it
+against a pinned digest and the release's own `.sha256` file. Locally, download
+`makeutil-x86_64-unknown-linux-musl` (or the `aarch64` build) from the release
+the `install-makeutil` action defaults to, listed at
+<https://github.com/leynos/makeutil/releases>, verify it against the matching
+`.sha256` file, and put it on `PATH` as `makeutil`. Then run:
 
 ```shell
-rustup toolchain install nightly-2026-05-28 --profile minimal
-RUSTFLAGS="-Zpolonius=next" cargo +nightly-2026-05-28 install \
-  --git https://github.com/leynos/makeutil \
-  --rev 29fc5a1634ffbaa18a773eed9dff1b2838a45d9c \
-  --locked --force makeutil
 make test
 ```
 
@@ -720,32 +603,47 @@ development dependency and as a continuous integration tool, so keep
 `RUFF_VERSION`, the `ruff==` entry in `pyproject.toml`, and the
 `uv tool install ruff==` step in `.github/workflows/ci.yml` in sync.
 
-The `typecheck` target adds `scripts` to the type checker's module search path,
-because that directory holds PEP 723 single-file helpers that import each other
-by module name. Keep the path scoped to the target rather than changing
-application import paths.
+The `Install uv` step in `.github/workflows/ci.yml` and
+`.github/workflows/coverage-main.yml` pins uv too. `make build` fills
+`.uv-cache` with that uv, and the packaging tests in
+`tests/integration/test_manpage_packaging.py` check that cache offline with the
+uv that the `generate-coverage` shared action puts first on `PATH`. That
+fixture warms the cache with one online build when it cannot resolve the
+backends, so a mismatch no longer fails the tests; it costs an avoidable
+download. uv releases that use different cache layouts (for example
+`simple-v27` against `simple-v25`) cannot read each other's entries. Keep the
+pin equal to the `version` input of the `setup-uv` step nested inside the pinned
+`generate-coverage` action, and check that nested pin whenever the
+shared-actions commit changes.
+
+The `typecheck` target runs `ty check --python .venv`, naming the project
+environment so ty resolves the repository's own `git_donkey` and `scripts`
+modules. It adds no separate search path: a module that ty cannot resolve in
+the project environment is a real resolution problem, not a missing option.
 
 ## Lint workflow
 
-`make lint` runs seven checks in order. The `lint` target invokes them as:
+`make lint` first runs its `yamllint` and `actionlint` prerequisites (see
+[YAML lint](#yaml-lint)), then seven checks in order. The `lint` recipe invokes
+those seven as:
 
 ```make
 $(RUFF) check
-$(UV_ENV) uv run interrogate --fail-under 100 git_donkey
+$(MAKE) --no-print-directory interrogate
 pyscn check git_donkey tests --skip-clones
 $(PYLINT_BUILTIN) $(PYLINT_TARGETS)
 $(PYLINT_DF12) $(PYLINT_TARGETS)
 $(UV_ENV) uv run ambrleaks tests
-$(SKYLOS) $(SKYLOS_PRODUCTION_TARGETS) --exclude $(SKYLOS_EXCLUDE_FOLDERS) \
-	--category dead_code --gate --format concise \
-	--no-upload --no-provenance --no-grep-verify
+$(SKYLOS) check --repository .
 ```
 
 Taking each in turn:
 
 - **Ruff** expands to `uv tool run ruff@$(RUFF_VERSION) check`, and is
   configured by `[tool.ruff]` in `pyproject.toml`.
-- **interrogate** enforces 100% docstring coverage across the package.
+- **interrogate** runs through the `interrogate` target: `--fail-under 100`
+  over `INTERROGATE_TARGETS` (the package, `scripts`, `tests`, and
+  `conftest.py`), and a failure if the report holds a `MISSED` row.
 - **pyscn** runs complexity and dead-code analysis. It is a `PATH` tool that
   continuous integration installs with `uv tool install pyscn`; it is not a
   development dependency.
@@ -761,22 +659,60 @@ Taking each in turn:
   configuration and exception policy.
 
 The two Pylint passes share `PYLINT_TARGETS`, which defaults to
-`git_donkey scripts tests`, so both always analyse the same files. It is
+`git_donkey tests scripts`, so both always analyse the same files. It is
 declared with `?=` and can be overridden on the command line. `PYLINT_JOBS` is
 a tenth of the machine's cores with a floor of two, keeping the pass parallel
 on small continuous integration runners while leaving headroom on large shared
 machines.
 
-Running `make lint` requires `uv` and `pyscn` on `PATH`; the Makefile's `TOOLS`
-list and `ensure_tool` check fail early with a clear message if `uv` is missing.
-`pyscn` is the one lint tool `uv` does not provide, so continuous integration
-installs it with `uv tool install pyscn`. Everything else needs no separate
-installation: Ruff and Skylos run via `uv tool run` at pinned versions, while
-interrogate, both Pylint passes, and ambrleaks run via `uv run` from the
-project virtual environment. The project requires Python 3.13 or newer, but
-`uv` provisions a suitable CPython interpreter for the virtual environment, so
-contributors need no matching system Python. No Node.js tooling is needed for
-`make lint`; that belongs to the separate `markdownlint` and `nixie` targets.
+Running `make lint` requires `uv`, `pyscn`, `yamllint` and `actionlint` on
+`PATH`; the Makefile's `TOOLS` list and `ensure_tool` check fail early with a
+clear message if `uv` is missing. `pyscn` is the one Python lint tool `uv` does
+not provide, so continuous integration installs it with
+`uv tool install pyscn`; continuous integration installs `yamllint` and
+`actionlint` with the `install-yaml-lint` action, and locally they need
+installing as described in [YAML lint](#yaml-lint). Every other tool needs no
+separate installation: Ruff and `df12-skylos` run via `uv tool run` at pinned
+versions, while interrogate, both Pylint passes, and ambrleaks run via `uv run`
+from the project virtual environment. The project requires Python 3.13 or
+newer, but `uv` provisions a suitable CPython interpreter for the virtual
+environment, so contributors need no matching system Python. No Node.js tooling
+is needed for `make lint`; that belongs to the separate `markdownlint` and
+`nixie` targets.
+
+### Snapshot tests
+
+Syrupy pins user-facing output that is too long or too detailed to restate
+usefully inside a test body. The `snapshot` fixture compares the whole string
+exactly, so a missing artefact fails the test and so does any difference in
+wording, wrapping, or trailing whitespace. Artefacts live beside their tests in
+`__snapshots__/<module>.ambr`.
+
+Regenerate one module's snapshots serially:
+
+```sh
+uv run pytest tests/unit/test_fafo_error_messages.py --snapshot-update
+```
+
+Do not pass `-n` or `-k` to that command. Each artefact must be written once,
+and an update run must cover every test in the module so unrelated snapshots
+are neither refreshed nor silently pruned. Read the resulting `.ambr` diff
+before committing it: the snapshot is the specification. Then run the module
+again without `--snapshot-update` to prove the committed artefact matches, and
+run `uv run ambrleaks tests` to confirm no absolute path, hex string, UUID, or
+e-mail address leaked into the recording.
+
+Application-owned output is asserted exactly, including its final newline. Only
+a diagnostic produced by a third-party tool, such as Git's own fetch error, may
+be normalized, and only through a trailing placeholder that matches the
+newline-terminated remainder of the stream. The remainder must carry more than
+whitespace, so a missing final newline and a bare newline both fail. When that
+diagnostic follows application progress output, assert the complete stream with
+`require_stream()`, or assert the diagnostic alone with `require_terminal()`,
+which matches the literal template from a line boundary to the end of the
+stream. Do not strip, lower-case, or substring-match application output to make
+an assertion pass; narrow the snapshot, assert the whole line, or add a
+placeholder instead.
 
 ### Development dependencies
 
@@ -815,14 +751,21 @@ The root `conftest.py` provides GitHub API stubs shared by unit and integration
 tests. Integration-specific Git repository helpers live in
 `tests/integration/conftest.py`.
 
-The same file registers two Hypothesis profiles, `default` (fifty examples) and
-`nightly` (five hundred), and selects one with `HYPOTHESIS_PROFILE`. Both
-disable the deadline and suppress the `too_slow` health check, because every
-property here builds a repository or runs a Git command: a deadline would fail
-on a slow machine rather than on a defect. A property test that pins its own
-example budget, as the record lifecycle's state machine does, overrides the
-profile's count on purpose — one generated step of that machine is a dozen Git
-subprocesses.
+`tests/release_workflow.py` reads a workflow's `run` bodies and executes them
+under Bash in a scratch directory, so the release tests assert what the
+checked-in steps do rather than restating them. `tests/release_fake_tools.py`
+stands in for `gh` and `curl`, holding the release's assets, PyPI's files, and
+the attestation store in directories. The release step tests require Linux and
+Bash.
+
+The root `conftest.py` also registers two Hypothesis profiles, `default` (fifty
+examples) and `nightly` (five hundred), and selects one with
+`HYPOTHESIS_PROFILE`. Both disable the deadline and suppress the `too_slow`
+health check, because every property here builds a repository or runs a Git
+command: a deadline would fail on a slow machine rather than on a defect. A
+property test that pins its own example budget, as the record lifecycle's state
+machine does, overrides the profile's count on purpose — one generated step of
+that machine is a dozen Git subprocesses.
 
 `tests/git_repo_helpers.py` provides shared builders that create real
 repositories: `configure_repo()`, `seed_repo()`, and
@@ -860,7 +803,11 @@ through `vcrpy` in its `none` record mode: because no interaction is recorded,
 any HTTP request raises inside the code under test instead of reaching the
 network. The worktree commands reach their remote over the Git protocol, which
 the temporary bare repositories stand in for, so a scenario run under the
-fixture proves that `git donkey` and `git plonk` never consult the GitHub API.
+fixture proves that `git donkey` never consults the GitHub REST API, and that
+`git plonk` does not reach it either: its GitHub tier runs the `gh` CLI, which
+the suite stubs separately. `git plonk` consults that tier only when the
+principal remote is GitHub, `gh` is installed, and `--no-github` is not set;
+local-remote plonk scenarios record the stub and assert it was never invoked.
 `wheresat_parent_metadata_cassette` and `wheresat_rate_limited_cassette` replay
 the traffic `git wheresat` reads its parent evidence from. Record a real
 cassette only for a command that is meant to call the API, and never edit a
@@ -938,6 +885,16 @@ committed cassette in the default `none` record mode, so the cases keep passing
 once the live stack moves on or the preview ends, and they fail only when the
 reader starts asking a question the recording cannot answer.
 
+The `github_cli_stub` autouse fixture in `tests/integration/conftest.py`
+installs a recording `gh` executable first on `PATH` for every
+`test_git_plonk*` module. The stub appends each argument line to `gh-calls.log`
+and exits non-zero unless a payload file exists, so an accidental lookup in a
+local-remote scenario fails closed and leaves evidence. A scenario that expects
+the fallback calls `GitHubCliStub.stub_merged_pull_request()` with a
+`StubbedPullRequest`, which writes the matching `gh pr list --json` payload, or
+`stub_failure()` to remove it. `GitHubCliStub.calls()` returns the recorded
+invocations, and `clear()` removes both the log and the payload.
+
 The behaviours the
 [worktree-management skill](../skill/git-donkey-worktrees/SKILL.md) documents
 are pinned by behavioural suites that build ephemeral repositories and real
@@ -959,6 +916,18 @@ the absence of GitHub API calls) and completion-marker semantics.
 `test_git_plonk_outcomes_bdd.py` cover the path-based worktree scope, remote
 branches surviving hard mode, soft mode's reach, missing directories, skipped
 previews, refused branch deletions, and exit statuses.
+`tests/integration/test_git_plonk_github_bdd.py` binds
+`features/git_plonk_github.feature`: a matching merged pull request, a failed
+lookup, a base mismatch, and a reused branch name whose recorded head commit
+differs. `tests/integration/test_git_plonk_upstream_bdd.py` binds
+`features/git_plonk_upstream.feature`: gone, present, and never-configured
+upstreams. The matching unit suites are `tests/unit/test_plonk_github.py` for
+URL parsing, payload interpretation, and the lookup boundary;
+`tests/unit/test_plonk_policy.py` for the branch grammars, history matchers,
+evidence priority, and generated properties;
+`tests/unit/test_plonk_fallbacks.py` for tier ordering, caching, and unverified
+reporting; and `tests/unit/test_plonk_upstream_adapter.py` for the upstream
+query's configuration rules, deadline, and observations.
 
 `tests/integration/_fafo_adoption_stubs.py` builds local bare remotes with
 specific histories for adoption tests. Use these helpers when adding new
@@ -966,8 +935,46 @@ existing-repository scenarios, so the tests stay focused on behaviour rather
 than Git setup.
 
 `tests/unit/test_fafo_error_messages.py` pins complete user-facing error
-messages. Add new cases there when a new `git-fafo` conflict or credential
-failure path is introduced.
+messages as syrupy snapshots in
+`tests/unit/__snapshots__/test_fafo_error_messages.ambr`. Add a case there, and
+generate its artefact, when a new `git-fafo` conflict or credential failure
+path is introduced.
+
+`tests/output_assertions.py` holds the exact-output helpers the integration
+suites share. `stream()` builds a newline-terminated expectation,
+`require_stream()` compares a whole stream and accepts only a trailing
+`{git_error}` placeholder, with or without the stream's final newline after it,
+standing in for a diagnostic Git itself produced; `require_line()` finds one
+complete line inside a longer report; and `require_terminal()` matches a
+`{git_error}` template from a line boundary to the end of the stream when
+application progress output precedes it. Reach for the narrowest of these that
+still specifies the behaviour, and never a substring check;
+`tests/unit/test_output_assertions.py` pins their failure behaviour as well as
+their success behaviour.
+
+`tests/integration/manpage_backend_cache.py` prepares the uv build-backend
+cache the packaging tests need. `run_uv()` runs uv offline by default, and
+`run_measured_build()` names the packaging commands that must stay offline.
+`environment(root, cache)` is the single source of `UV_CACHE_DIR`, and
+`warm_backend_cache()` probes a minimal project written by
+`write_backend_probe()` from the requirements returned by
+`build_requirements()`. `reports_cache_miss()` recognizes uv's offline
+cache-miss messages, and `BuildCacheError` carries the command output for every
+other failure. `CacheWarmUpTools` injects the uv runner and file lock for
+tests. A cold cache warms once online under an exclusive lock in the cache
+directory, so pytest-xdist workers serialize; once cached, the probe and every
+measured build stay offline.
+
+Whole-stream assertions are preferred wherever a run emits only the text under
+test. Where a run emits progress output first — a `Using remote:` line, a plonk
+summary header — assert the complete line with `require_line()`, or the
+diagnostic with `require_terminal()` when it ends in third-party text. Tests
+that need several entries in a report derive their order from the repository
+itself, for example `git worktree list --porcelain` for plonk recounting, so
+the expectation describes production behaviour rather than test-run order.
+`tests/integration/plonk_helpers.py` records the exit code and both captured
+streams for every plonk invocation; assert against those rather than rendering
+a summary inside the test.
 
 The `git-plonk` test modules are split the same way as the production modules
 they verify. `tests/integration/test_git_plonk_bdd.py` binds the scenarios in
@@ -982,8 +989,14 @@ invoking worktree. `tests/integration/plonk_helpers.py` holds the repository
 builders both suites compose: `PlonkScenario`, `commit_completion_marker()`,
 `commit_ignore_rule()`, `create_git_donkey_worktree()`, `edit_tracked_file()`,
 `stage_tracked_change()`, and the `TRACKED_FILE`, `MODIFIED_CONTENT`, and
-`STAGED_CONTENT` constants. On the unit side, `tests/unit/test_plonk.py` keeps
-summary rendering, `tests/unit/test_plonk_selection.py` covers selection,
+`STAGED_CONTENT` constants. The stack-record shapes the cleanup policy's
+boundary rules are pinned against — `PlonkStackScenario`,
+`stacked_completed_worktree()`, `trunk_completed_worktree()`, the two orphan
+routes, and `aged_tombstone()` — live apart in
+`tests/integration/plonk_stack_helpers.py`, which imports the generic seeders
+and adds only what a record and a tombstone need. On the unit side,
+`tests/unit/test_plonk.py` keeps summary rendering,
+`tests/unit/test_plonk_selection.py` covers selection,
 `tests/unit/test_plonk_cleanup.py` the completed cleanup workflow,
 `tests/unit/test_plonk_record_lifecycle.py` the record lifecycle each finished
 branch leaves behind, and `tests/unit/test_plonk_worktree_adapter.py` the
@@ -1050,20 +1063,45 @@ uv build --wheel
 man -l docs/man/git-donkey.1
 ```
 
-Build both distributions to check the source boundary; the `build-release`
-target invokes the same build backend:
+Build both distributions to check the source boundary with the same hash-pinned
+environment as the release workflow's build action:
 
 ```shell
-uv build
+make build-release
 ```
 
 Run the focused manual tests:
 
 ```shell
 uv run pytest tests/unit/test_manpage_sources.py \
-  tests/integration/test_manpage_packaging.py
+  tests/integration/test_manpage_packaging.py \
+  tests/integration/test_manpage_backend_cache.py
 ```
 
-The packaging tests drive `uv` offline, so `make build` must run first to
-populate the cache they reuse. `make test` depends on `make build` and runs
-both manual test files as well.
+The packaging tests drive `uv` offline. They reuse the cache `make build`
+populates, and a session fixture warms that cache with one online build when a
+fresh checkout has not, using the helper described under
+[Test infrastructure](#test-infrastructure). `make test` depends on
+`make build` and runs all three manual test files as well.
+
+## YAML lint
+
+`make lint` runs `make yamllint` and `make actionlint` as prerequisites.
+`make yamllint` runs `yamllint --strict` over every tracked `.yml` and `.yaml`
+file, reading `.yamllint.yml`, which extends the estate base
+`.yamllint-estate.yml` (a verbatim copy of the concordat canon; do not edit
+it). The base ignores Helm chart templates (`**/charts/**/templates/`), so a
+tracked file there is passed to yamllint but not checked, and a local `ignore`
+in `.yamllint.yml` replaces that entry rather than adding to it. Run it from
+the repository root, because yamllint resolves `extends` against the current
+directory. `make actionlint` checks the GitHub Actions workflows, accepting the
+runner labels in `.github/actionlint.yaml`, and runs ShellCheck over their
+`run:` scripts when it is on `PATH`.
+
+Install the tools locally at the versions CI uses:
+`uv tool install yamllint==1.38.0`, and the `actionlint` 1.7.12 and
+`shellcheck` 0.11.0 release binaries (a package manager's builds can differ and
+change what the lint reports). CI installs the same pinned versions with the
+`install-yaml-lint` action of `leynos/shared-actions` before it runs
+`make lint`. The `YAMLLINT` and `ACTIONLINT` variables name the commands when
+they are not on `PATH`.

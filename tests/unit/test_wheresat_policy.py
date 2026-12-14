@@ -3,14 +3,14 @@
 The gate table itself — one row per gate that answered, one per gate that went
 unanswered — is pinned in ``test_wheresat_gates``. What is here is what a run
 does with the gates it collected: the tiers and exit statuses the decision
-record fixes, what may establish a boundary and what may not, which of two
-candidates that could both serve is preferred over the other, and that the
-evidence a run reports partitions the child's history.
+record fixes, what may establish a boundary and what may not, and which of two
+candidates that could both serve is preferred over the other. What a result
+then says about the evidence it judged — the partition, its completeness, the
+support, and the boundary it names — is pinned in
+``test_wheresat_reporting``.
 """
 
 from __future__ import annotations
-
-import pytest
 
 from git_donkey.wheresat_policy import may_establish
 from git_donkey.wheresat_records import (
@@ -19,7 +19,6 @@ from git_donkey.wheresat_records import (
     TIERS,
     DerivedCandidate,
     Established,
-    Establishing,
     EvidenceKind,
     EvidenceTier,
     GateName,
@@ -41,14 +40,9 @@ from tests.unit.wheresat_candidates import (
 )
 from tests.unit.wheresat_helpers import (
     CHILD_BELOW,
-    CHILD_HISTORY,
-    CHILD_WORK,
-    INHERITED,
     OLD_BASE,
     OTHER_BASE,
     REQUIRED_SOURCES,
-    TARGET,
-    TRUNK,
     assessment_of,
     failed_gates,
     permissive,
@@ -62,8 +56,6 @@ from tests.unit.wheresat_variants import (
     range_never_compared_with_the_landed_content,
     record_superseded,
     short,
-    truncated_history,
-    truncated_replay_range,
     unconsulted_parent,
     with_candidates,
     without_landed,
@@ -490,7 +482,7 @@ def test_a_record_outranks_computed_evidence_naming_another_commit() -> None:
     — corroborated by the fork point, so a genuine rival rather than a lone
     derived candidate — names the commit the parent itself started from. Both
     clear every gate the run can ask locally, and the record is the precedent
-    ADR-005 ranks first, so the boundary is the record's commit rather than a
+    ADR-006 ranks first, so the boundary is the record's commit rather than a
     refusal the user cannot act on.
     """
     case = with_candidates(
@@ -654,96 +646,4 @@ def test_one_commit_named_by_content_comparison_states_no_distinction() -> None:
     assert len(assessment.reasons) == len(candidates), (
         f"neither candidate's shortfall is a distinction between candidates: "
         f"{assessment.reasons}"
-    )
-
-
-def test_an_established_result_partitions_the_childs_history() -> None:
-    """INV-6: the two halves are the child's history, cut at the boundary."""
-    assessment = assessment_of(permissive())
-
-    assert isinstance(assessment, Established), (
-        "an all-passing run establishes the boundary"
-    )
-    assert assessment.included == CHILD_WORK, (
-        "the included commits are the child's work above the boundary"
-    )
-    assert assessment.excluded == (INHERITED, TRUNK), (
-        "the excluded commits are the rest of the child's history"
-    )
-    assert set(assessment.included) | set(assessment.excluded) == set(CHILD_HISTORY), (
-        "the halves partition the history the run read, with nothing lost"
-    )
-    assert not assessment.included_truncated, "the run listed the whole range"
-    assert not assessment.excluded_truncated, "and the whole history"
-
-
-def test_a_range_cut_short_says_so() -> None:
-    """A partition the run could not see the end of is not reported as whole."""
-    assessment = assessment_of(truncated_replay_range())
-
-    assert isinstance(assessment, Established), (
-        "a range cut short is still a range that names the child's work"
-    )
-    assert assessment.included == CHILD_WORK, (
-        "the included side is the child's work above the boundary, cut short or not"
-    )
-    assert assessment.included_truncated, "the included side was cut short"
-
-
-def test_a_history_cut_short_says_so() -> None:
-    """The excluded side carries its own completeness, separately."""
-    assessment = assessment_of(truncated_history())
-
-    assert isinstance(assessment, Established), (
-        "a history cut short still names a boundary and still establishes"
-    )
-    assert assessment.excluded_truncated, "the excluded side was cut short"
-
-
-@pytest.mark.parametrize(
-    "support",
-    [
-        (attested(OLD_BASE),),
-        (
-            derived(OLD_BASE, EvidenceKind.MERGE_BASE),
-            derived(OLD_BASE, EvidenceKind.FORK_POINT, source=FORK_POINT_SOURCE),
-        ),
-    ],
-    ids=["attested", "two-derived-sources"],
-)
-def test_assess_reports_the_support_it_judged(
-    support: tuple[Establishing, ...],
-) -> None:
-    """The support a result reports is the evidence that carried it."""
-    case = with_candidates(permissive(), *support)
-
-    assessment = assessment_of(case)
-
-    assert isinstance(assessment, Established), (
-        f"support {support!r} should establish the boundary it names"
-    )
-    assert set(assessment.support) == set(support), (
-        "the result reports the candidates whose clearance carried it, in the "
-        "canonical order that keeps the verdict independent of the order they "
-        "were collected in"
-    )
-    assert assessment.support[0].commit == OLD_BASE, (
-        "the canonical order starts at the commit the boundary is"
-    )
-
-
-def test_assess_reports_the_boundary_the_evidence_names() -> None:
-    """The boundary is the commit the evidence names, not the child's tip."""
-    assessment = assessment_of(permissive())
-
-    assert isinstance(assessment, Established), (
-        "the corpus establishes, so the boundary can be read"
-    )
-    assert assessment.old_base == OLD_BASE != TARGET, (
-        "the boundary is the old base the evidence names, never the target the "
-        "child is replayed onto"
-    )
-    assert assessment.durable_ref is None, (
-        "the assessment does not know which ref the run will retain, so the "
-        "command fills that in once the ref exists"
     )

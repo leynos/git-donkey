@@ -25,6 +25,7 @@ from git_donkey import plonk, stack_store
 from tests.unit.plonk_cleanup_helpers import (
     RECORDED_TIP,
     WORKTREE_BRANCH,
+    CleanupRunOptions,
     EntombFirstAdapter,
     RecordingGitAdapter,
     RecordingStackStore,
@@ -401,7 +402,7 @@ def test_an_orphan_name_the_store_cannot_read_stops_the_run(
             [completed],
             cleanup_surfaces(adapter, records),
             plonk._PlonkMode.HARD,
-            dry_run=dry_run,
+            options=CleanupRunOptions(dry_run=dry_run),
         )
 
     assert excinfo.value.code == _FAILURE_EXIT_CODE, (

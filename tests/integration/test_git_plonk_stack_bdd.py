@@ -24,10 +24,10 @@ import typing as typ
 from pytest_bdd import given, scenarios, then, when
 
 from git_donkey import plonk, stack_records, stack_store
-from tests.integration.plonk_helpers import (
+from tests.integration.plonk_helpers import create_stacked_git_donkey_worktree
+from tests.integration.plonk_stack_helpers import (
     PlonkStackScenario,
     aged_tombstone,
-    create_stacked_git_donkey_worktree,
     orphan_by_branch_deletion,
     orphan_by_ref_deletion,
     stacked_completed_worktree,

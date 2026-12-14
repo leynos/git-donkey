@@ -28,7 +28,7 @@ Two things about failure are decided here rather than at the boundary. A
 question that goes unanswered is a fault, and a fault stops the ladder. The
 next rung answers a weaker question, so reading it after a stronger question
 failed would present a fallback as the answer the run was looking for, which is
-the one reading ADR-005 forbids; a credential this command cannot find is
+the one reading ADR-006 forbids; a credential this command cannot find is
 therefore a fault of the run and not a quieter walk. A body whose record cannot
 be read, and one whose record supports several readings, are faults of that
 same kind: the claim was made and this run cannot take it up, so walking on

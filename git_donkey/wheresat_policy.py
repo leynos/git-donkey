@@ -13,7 +13,7 @@ independent derived sources, where a source is the kind of evidence and not the
 question a rung happened to ask. Of the commits that could serve, the ones at the
 strongest rank present are the only candidates left: a commit a deliberate
 statement names outranks one computed from surviving history, which is the
-precedence ADR-005 ranks the evidence sources by and not a preference for the
+precedence ADR-006 ranks the evidence sources by and not a preference for the
 first candidate read. One commit left is the answer; two at the same rank are an
 ambiguity, which is a refusal rather than a coin toss; and none is a refusal
 when every candidate was answered and a "could not tell" when one that could
@@ -275,7 +275,7 @@ def _rank(supporters: cabc.Sequence[_Checked]) -> int:
     """Return how strongly the evidence names the commit its supporters cover.
 
     A commit one deliberate statement names outranks a commit computed from
-    surviving history, which is the precedence ADR-005 orders the evidence
+    surviving history, which is the precedence ADR-006 orders the evidence
     sources by: the record was written at branch birth, while a merge base is
     computed from history that may since have been rewritten. A record whose
     attested claim gate 8 demoted carries its commit as derived evidence, and so

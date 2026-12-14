@@ -5,30 +5,59 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Runs the build the release publishes, so a missing or incomplete source
+  # distribution fails the pull request rather than the tag.
+  build-dist:
+    runs-on: ubuntu-latest
+    permissions:
+      # Least privilege: this job only reads repository contents.
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          persist-credentials: false
+      - name: Build distributions
+        uses: ./.github/actions/pure-python-wheel
+        with:
+          python-version: '3.13'
+          artifact-name: wheels-pure
+
   lint-test:
     runs-on: ubuntu-latest
     permissions:
-      # Least privilege: this job only reads repository contents. Coverage
-      # uploads authenticate with CS_ACCESS_TOKEN, not the workflow token.
+      # Least privilege: this job only reads repository contents.
       contents: read
-    env:
-      # Surface the secret as an env var so the CodeScene gate can test it:
-      # GitHub Actions does not allow `secrets.*` in step-level `if:`.
-      CS_ACCESS_TOKEN: ${{ secrets.CS_ACCESS_TOKEN }}
-      MAKEUTIL_REVISION: '29fc5a1634ffbaa18a773eed9dff1b2838a45d9c'
-      MAKEUTIL_TOOLCHAIN: 'nightly-2026-05-28'
     steps:
       - name: Check out repository
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
 
+      # The action installs its own (latest) uv, so it runs before the pinned
+      # install below, which then owns PATH for every later step.
+      - name: Dead-code gate
+        uses: leynos/shared-actions/.github/actions/df12-skylos@a0519a1476ab769ca7b8badfa794f3751213f1ea
+
       - name: Install uv
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # Keep this equal to the `version` input of the setup-uv step nested in
+          # leynos/shared-actions' generate-coverage action. `make build` fills .uv-cache with
+          # this uv, and the offline packaging tests read that cache with the
+          # action's uv; uv versions that disagree on the cache layout (for example
+          # simple-v27 against simple-v25) cannot read each other's entries.
+          version: '0.12.19'
 
       - name: Install CLI tools
         run: |
@@ -41,27 +70,27 @@ jobs:
       - name: Install mdtablefix
         # `make check-fmt` runs `mdtablefix --check --git`; 0.6.0 is the
         # first release with `--check` and `--git`.
-        uses: leynos/shared-actions/.github/actions/install-mdtablefix@c5a54701c8603a0fa756a6b34c49bc2af75a6c11
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@7d751eded578e48dacf43ab173d5820e6437c474
         with:
-          version: "0.6.0"
+          version: "0.6.1"
 
-      - name: Cache Makefile parser
-        id: makeutil-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: ~/.cargo/bin/makeutil
-          key: makeutil-${{ runner.os }}-${{ runner.arch }}-${{ env.MAKEUTIL_TOOLCHAIN }}-${{ env.MAKEUTIL_REVISION }}
+      - name: Install makeutil
+        id: makeutil
+        # A digest-verified prebuilt release, cached by the action itself,
+        # rather than a from-source build.
+        uses: leynos/shared-actions/.github/actions/install-makeutil@ebe2f3105334283441f4c915eb979a0f4b9f2c04
 
-      - name: Install Makefile parser
-        if: steps.makeutil-cache.outputs.cache-hit != 'true'
+      - name: Verify makeutil
+        # Prove the installed binary runs, matches the release the action
+        # reports, and reads this repository's Makefile completely.
+        shell: bash
+        env:
+          INSTALLED_VERSION: ${{ steps.makeutil.outputs.version }}
         run: |
-          rustup toolchain install "${MAKEUTIL_TOOLCHAIN}" --profile minimal
-          RUSTFLAGS="-Zpolonius=next" cargo +"${MAKEUTIL_TOOLCHAIN}" install \
-            --git https://github.com/leynos/makeutil \
-            --rev "${MAKEUTIL_REVISION}" \
-            --locked \
-            --force \
-            makeutil
+          set -euo pipefail
+          test "$(makeutil --version)" = "makeutil ${INSTALLED_VERSION}"
+          makeutil parse Makefile | python3 -c \
+            'import json, sys; assert json.load(sys.stdin)["parse"]["status"] == "complete"'
 
       - name: Validate Makefile
         run: mbake validate Makefile
@@ -79,30 +108,40 @@ jobs:
         # pin alongside the other actions. It reads .markdownlint-cli2.jsonc
         # from the workspace, so the rules and ignores match `make
         # markdownlint`. Spelling stays in `make spelling` below.
-        uses: DavidAnson/markdownlint-cli2-action@4580e1612f6407034edd6c0e4e316d725920867b  # v24.2.0
+        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7  # v25.1.0
         with:
           globs: '**/*.md'
 
       - name: Check spelling
         run: make spelling
 
-      - name: Run lint and dead-code detection
+      - name: Install the YAML lint tools
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@a108423efa7fb83565089449f2647d34286a48a4
+      - name: Run lint gates
         run: make lint
 
       - name: Run typechecker
         run: make typecheck
 
+      - name: Check the CV-005 contracts
+        run: make test-workflow-contracts
+
+      # Coverage runs on pull requests only, ratcheting against the
+      # baseline coverage-main.yml writes on pushes to main; that workflow
+      # is also the only one that uploads to CodeScene. Nothing here
+      # publishes the report.
       - name: Run tests with coverage
-        uses: leynos/shared-actions/.github/actions/generate-coverage@6b5cdc2d4c0bb72cafd5a66d24d248ac25827db9
+        if: github.event_name == 'pull_request'
+        uses: leynos/shared-actions/.github/actions/generate-coverage@759da19f0379b6d2d7ddef93b7ad4c3b98154e41
+        # Pinned to the interpreter setup-python installs, in both lanes:
+        # the action builds its coverage environment with whatever
+        # interpreter uv finds first, which an earlier step's managed
+        # download can change, and a baseline measured on one Python is
+        # not comparable with a lane measured on another.
+        env:
+          UV_PYTHON: '3.13'
         with:
           output-path: coverage.xml
           format: cobertura
-
-      - name: Upload coverage to CodeScene
-        if: env.CS_ACCESS_TOKEN != ''
-        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@6b5cdc2d4c0bb72cafd5a66d24d248ac25827db9
-        with:
-          path: coverage.xml
-          format: cobertura
-          access-token: ${{ secrets.CS_ACCESS_TOKEN }}
-          installer-checksum: ${{ vars.CODESCENE_CLI_SHA256 }}
+          with-ratchet: 'true'
+          publish-artefact: 'false'

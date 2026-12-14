@@ -1,12 +1,11 @@
 """Property tests for the ``git-plonk`` completed-cleanup batch rules.
 
-``test_plonk_cleanup.py`` and ``test_plonk_record_lifecycle.py`` pin the cleanup
-contract with readable examples; the rules themselves are about a *batch*, so
-these tests generalise them over generated batches: every candidate is
-classified on its own, a skip or a refusal never shortens the sweep or reorders
-the rest, hard mode deletes a branch only once its worktree is gone, a refused
-deletion is neither a skip nor a removed branch, and a dry run reports the plan
-without mutating anything.
+``test_plonk_cleanup.py`` pins the cleanup contract with readable examples; the
+rules themselves are about a *batch*, so these tests generalise them over
+generated batches: every candidate is classified on its own, a skip or a refusal
+never shortens the sweep or reorders the rest, hard mode deletes a branch only
+once its worktree is gone, a refused deletion is neither a skip nor a removed
+branch, and a dry run reports the plan without mutating anything.
 
 Each example draws one state per candidate, feeds the matching doubles, and
 compares the run against a reference model of what those states should produce:
@@ -23,16 +22,16 @@ from hypothesis import strategies as st
 
 from git_donkey import plonk, plonk_records
 from tests.unit.plonk_cleanup_helpers import (
+    AdapterBehaviour,
+    CleanupRunOptions,
     RecordingGitAdapter,
     RecordingStackStore,
     candidate,
-    cleanup_surfaces,
     marker_for,
     run_cleanup,
 )
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     from pathlib import Path
 
 # The state each candidate is generated in. ``CLEAN`` and ``DELETION_FAILURE``
@@ -83,16 +82,7 @@ class _Model:
     deleted: list[str]
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class _BranchPlan:
-    """What the run's branch stage does with one candidate's branch."""
-
-    entombed: bool
-    removed: bool
-    refused: bool
-
-
-def _cases(states: cabc.Sequence[str]) -> list[_Case]:
+def _cases(states: typ.Sequence[str]) -> list[_Case]:
     """Return one candidate per state, with unique branch names and paths.
 
     Parameters
@@ -115,7 +105,7 @@ def _cases(states: cabc.Sequence[str]) -> list[_Case]:
     ]
 
 
-def _adapter(cases: cabc.Iterable[_Case]) -> RecordingGitAdapter:
+def _adapter(cases: typ.Iterable[_Case]) -> RecordingGitAdapter:
     """Return an adapter double matching the states in ``cases``.
 
     Trunk history carries every marker but the incomplete candidate's, and each
@@ -139,21 +129,23 @@ def _adapter(cases: cabc.Iterable[_Case]) -> RecordingGitAdapter:
             for case in case_list
             if case.state is not _INCOMPLETE
         ],
-        skip_reasons={
-            case.candidate.worktree_path: _PREFLIGHT_SKIPS[case.state]
-            for case in case_list
-            if case.state in _PREFLIGHT_SKIPS
-        },
-        removal_failures=[
-            case.candidate.worktree_path
-            for case in case_list
-            if case.state is _REMOVAL_FAILURE
-        ],
-        deletion_failures=[
-            case.candidate.branch_name
-            for case in case_list
-            if case.state is _DELETION_FAILURE
-        ],
+        behaviour=AdapterBehaviour(
+            skip_reasons={
+                case.candidate.worktree_path: _PREFLIGHT_SKIPS[case.state]
+                for case in case_list
+                if case.state in _PREFLIGHT_SKIPS
+            },
+            removal_failures=frozenset(
+                case.candidate.worktree_path
+                for case in case_list
+                if case.state is _REMOVAL_FAILURE
+            ),
+            deletion_failures=frozenset(
+                case.candidate.branch_name
+                for case in case_list
+                if case.state is _DELETION_FAILURE
+            ),
+        ),
     )
 
 
@@ -246,51 +238,110 @@ def _refuses_branch_deletion(
     )
 
 
-def _branch_plan(
+@dataclasses.dataclass(frozen=True, slots=True)
+class _CaseOutcome:
+    """What the reference model expects one candidate to contribute."""
+
+    skip_reason: plonk_records._SkipReason | None = None
+    unverified: bool = False
+    removed: bool = False
+    branch_removed: bool = False
+    branch_failed: bool = False
+
+
+def _classify_case(
     case: _Case,
     *,
     mode: plonk._PlonkMode,
     dry_run: bool,
-) -> _BranchPlan:
-    """Return what the run's branch stage does with ``case``.
-
-    Parameters
-    ----------
-    case : _Case
-        Candidate and the state it is in.
-    mode : plonk._PlonkMode
-        Cleanup mode the sweep runs in; only hard mode reaches the branch.
-    dry_run : bool
-        Whether the sweep plans the work without mutating Git.
-
-    Returns
-    -------
-    _BranchPlan
-        Whether the branch is entombed, reported as removed, or reported as a
-        deletion Git refused.
-
-    """
-    if mode is not plonk._PlonkMode.HARD:
-        return _BranchPlan(entombed=False, removed=False, refused=False)
-    return _BranchPlan(
-        entombed=True,
-        removed=_plans_branch_removal(case, mode=mode, dry_run=dry_run),
-        refused=_refuses_branch_deletion(case, mode=mode, dry_run=dry_run),
+) -> _CaseOutcome:
+    """Return the model's outcome for one candidate."""
+    if case.state is _INCOMPLETE:
+        return _CaseOutcome(unverified=True)
+    skip_reason = _skip_reason_for(case, dry_run=dry_run)
+    if skip_reason is not None:
+        return _CaseOutcome(skip_reason=skip_reason)
+    return _CaseOutcome(
+        removed=True,
+        branch_removed=_plans_branch_removal(case, mode=mode, dry_run=dry_run),
+        branch_failed=_refuses_branch_deletion(case, mode=mode, dry_run=dry_run),
     )
 
 
+@dataclasses.dataclass(slots=True)
+class _ModelTally:
+    """Accumulated expectations for one generated batch."""
+
+    removed_worktrees: list[Path] = dataclasses.field(default_factory=list)
+    removal_evidence: list[plonk_records._RemovalEvidence] = dataclasses.field(
+        default_factory=list
+    )
+    removed_branches: list[str] = dataclasses.field(default_factory=list)
+    skipped_worktrees: list[plonk_records._SkippedWorktree] = dataclasses.field(
+        default_factory=list
+    )
+    unverified_worktrees: list[plonk._UnverifiedWorktree] = dataclasses.field(
+        default_factory=list
+    )
+    failed_branch_deletions: list[str] = dataclasses.field(default_factory=list)
+    entombed_branches: list[str] = dataclasses.field(default_factory=list)
+    removed: list[Path] = dataclasses.field(default_factory=list)
+    deleted: list[str] = dataclasses.field(default_factory=list)
+
+
+def _record_outcome(
+    tally: _ModelTally,
+    case: _Case,
+    outcome: _CaseOutcome,
+    *,
+    dry_run: bool,
+) -> None:
+    """Record one classified candidate in the model's tally."""
+    candidate = case.candidate
+    if outcome.unverified:
+        tally.unverified_worktrees.append(
+            plonk._UnverifiedWorktree(
+                candidate.worktree_path,
+                plonk_records._UnverifiedReason.NO_SIGNAL,
+            )
+        )
+        return
+    if outcome.skip_reason is not None:
+        tally.skipped_worktrees.append(
+            plonk_records._SkippedWorktree(
+                candidate.worktree_path,
+                outcome.skip_reason,
+            )
+        )
+        return
+
+    tally.removed_worktrees.append(candidate.worktree_path)
+    tally.removal_evidence.append(
+        plonk_records._RemovalEvidence(
+            candidate.worktree_path,
+            plonk_records._CompletionEvidence("marker", candidate.marker or ""),
+        )
+    )
+    if not dry_run:
+        tally.removed.append(candidate.worktree_path)
+    if outcome.branch_removed or outcome.branch_failed:
+        tally.entombed_branches.append(candidate.branch_name)
+    if outcome.branch_removed:
+        tally.removed_branches.append(candidate.branch_name)
+        if not dry_run:
+            tally.deleted.append(candidate.branch_name)
+    elif outcome.branch_failed:
+        tally.failed_branch_deletions.append(candidate.branch_name)
+
+
 def _model(
-    cases: cabc.Sequence[_Case],
+    cases: typ.Sequence[_Case],
     *,
     mode: plonk._PlonkMode,
     dry_run: bool,
     expire: str,
 ) -> _Model:
     """Return what the cleanup workflow should report and ask Git to do.
-
-    Every branch a hard run reaches is entombed before it is deleted, and the
-    double's ``branch_tip`` always finds one, so a branch that reaches the
-    branch stage of the model is a branch whose tip was preserved.
 
     Parameters
     ----------
@@ -310,48 +361,31 @@ def _model(
         adapter double should record.
 
     """
-    removed_worktrees: list[Path] = []
-    removed_branches: list[str] = []
-    skipped_worktrees: list[plonk_records._SkippedWorktree] = []
-    failed_branch_deletions: list[str] = []
-    entombed_branches: list[str] = []
-
+    tally = _ModelTally()
     for case in cases:
-        candidate_ = case.candidate
-        if case.state is _INCOMPLETE:
-            continue
-        skip_reason = _skip_reason_for(case, dry_run=dry_run)
-        if skip_reason is not None:
-            skipped_worktrees.append(
-                plonk_records._SkippedWorktree(candidate_.worktree_path, skip_reason)
-            )
-            continue
-
-        removed_worktrees.append(candidate_.worktree_path)
-        plan = _branch_plan(case, mode=mode, dry_run=dry_run)
-        if plan.entombed:
-            entombed_branches.append(candidate_.branch_name)
-        if plan.removed:
-            removed_branches.append(candidate_.branch_name)
-        elif plan.refused:
-            failed_branch_deletions.append(candidate_.branch_name)
+        _record_outcome(
+            tally,
+            case,
+            _classify_case(case, mode=mode, dry_run=dry_run),
+            dry_run=dry_run,
+        )
 
     return _Model(
         result=plonk._PlonkResult(
             mode=mode,
             is_dry_run=dry_run,
             inspected_worktrees=len(cases),
-            removed_worktrees=tuple(removed_worktrees),
-            removed_branches=tuple(removed_branches),
-            skipped_worktrees=tuple(skipped_worktrees),
-            failed_branch_deletions=tuple(failed_branch_deletions),
-            entombed_branches=tuple(entombed_branches),
+            removed_worktrees=tuple(tally.removed_worktrees),
+            removal_evidence=tuple(tally.removal_evidence),
+            removed_branches=tuple(tally.removed_branches),
+            skipped_worktrees=tuple(tally.skipped_worktrees),
+            unverified_worktrees=tuple(tally.unverified_worktrees),
+            failed_branch_deletions=tuple(tally.failed_branch_deletions),
+            entombed_branches=tuple(tally.entombed_branches),
             tombstone_expire=expire,
         ),
-        # A dry run mutates neither surface, and both recorded lists mirror the
-        # reported ones: a branch is deleted exactly when it is reported removed.
-        removed=[] if dry_run else list(removed_worktrees),
-        deleted=[] if dry_run else list(removed_branches),
+        removed=tally.removed,
+        deleted=tally.deleted,
     )
 
 
@@ -370,9 +404,9 @@ def test_every_candidate_is_classified_independently(
 
     result = run_cleanup(
         [case.candidate for case in cases],
-        cleanup_surfaces(adapter, records),
-        mode,
-        dry_run=dry_run,
+        adapter,
+        mode=mode,
+        options=CleanupRunOptions(dry_run=dry_run, records=records),
     )
 
     assert result == expected.result, (

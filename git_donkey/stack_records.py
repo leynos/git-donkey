@@ -21,7 +21,7 @@ reachability, and the one case where they disagree is reported rather than
 resolved.
 
 See ``docs/stack-records.md`` for the contract these functions implement, and
-``docs/adr-004-shared-stack-records.md`` for why it is one shared record rather
+``docs/adrs/adr-0005-shared-stack-records.md`` for why it is one shared record rather
 than a private format per command.
 """
 

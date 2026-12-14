@@ -9,7 +9,7 @@ both are read before the search is walked, the local record first because it is
 already in hand.
 
 A rung the ladder cannot take up is a fault rather than a reason to walk on
-(ADR-005, INV-5), and the two rungs differ in what that means. A broken record
+(ADR-006, INV-5), and the two rungs differ in what that means. A broken record
 in the clone is reported by the collection phase, which reads the same branch
 for its own evidence, so the ladder reports it once, in the phase that owns it.
 A claim the ladder itself cannot take up — a body this run cannot read, or one

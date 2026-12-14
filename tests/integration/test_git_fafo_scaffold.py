@@ -12,6 +12,7 @@ import os
 import typing as typ
 
 from git_donkey import fafo
+from tests.output_assertions import require_stream, stream
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -36,6 +37,7 @@ def test_git_fafo_existing_repo_early_return(
     called: dict[str, bool] = {}
 
     def _fake_run_fafo_commands(*_: object, **__: object) -> None:
+        """Record that the command sequence ran."""
         called["ran"] = True
 
     monkeypatch.setattr(fafo.helpers, "_require_command", lambda *_: None)
@@ -46,8 +48,12 @@ def test_git_fafo_existing_repo_early_return(
 
     assert exit_code == 1, "expected git-fafo to return error for existing path"
     assert not called, "expected no git-fafo commands to run"
-    assert "You did that one already!" in capsys.readouterr().err, (
-        "expected early-return message on stderr"
+    captured = capsys.readouterr()
+    assert not captured.out, "an early return prints nothing on stdout"
+    require_stream(
+        captured.err,
+        stream("You did that one already!"),
+        context="git-fafo stderr",
     )
 
 
@@ -63,6 +69,7 @@ def test_git_fafo_runs_expected_commands(
     stub_github = github_stubs[1]
 
     def _fake_login(*, token: str | None = None) -> object:
+        """Record the token (empty when ``None``) and return the GitHub stub."""
         created["token"] = token or ""
         return stub_github("example", created)
 
@@ -102,6 +109,7 @@ def test_git_fafo_trusts_copier_template_when_requested(
     stub_github = github_stubs[1]
 
     def _fake_login(*, token: str | None = None) -> object:
+        """Record the token (empty when ``None``) and return the GitHub stub."""
         created["token"] = token or ""
         return stub_github("example", created)
 
@@ -141,12 +149,14 @@ def test_git_fafo_without_language_creates_empty_repo(
     stub_github = github_stubs[1]
 
     def _fake_login(*, token: str | None = None) -> object:
+        """Record the token (empty when ``None``) and return the GitHub stub."""
         created["token"] = token or ""
         return stub_github("example", created)
 
     required_commands: list[str] = []
 
     def _fake_require_command(command: str, _: str) -> None:
+        """Record which command was required."""
         required_commands.append(command)
 
     monkeypatch.setenv(

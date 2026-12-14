@@ -713,6 +713,7 @@ def test_only_a_record_run_builds_the_commands_writer(
     original = wheresat_refs.GitWheresatRefWriter
 
     def counting(repo: Repo) -> wheresat_refs.GitWheresatRefWriter:
+        """Record the repository, then build the writer the run asked for."""
         built.append(repo)
         return original(repo)
 

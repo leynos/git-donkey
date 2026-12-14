@@ -14,6 +14,10 @@ on:
         type: number
         required: true
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_target' }}
+
 jobs:
   automerge:
     permissions:
@@ -28,6 +32,6 @@ jobs:
       # The token is not used for any external cloud auth.
       id-token: write
     if: ${{ github.event_name == 'workflow_dispatch' || github.actor == 'dependabot[bot]' }}
-    uses: leynos/shared-actions/.github/workflows/dependabot-automerge.yml@6b5cdc2d4c0bb72cafd5a66d24d248ac25827db9
+    uses: leynos/shared-actions/.github/workflows/dependabot-automerge.yml@0606ca899ce2995a0c4bc78e660e80832e6e8855
     with:
       pull-request-number: ${{ inputs.pull-request-number || github.event.pull_request.number }}

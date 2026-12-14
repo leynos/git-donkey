@@ -16,6 +16,7 @@ with the generated batches in ``test_plonk_cleanup_properties.py`` live in
 
 from __future__ import annotations
 
+import dataclasses
 import typing as typ
 from pathlib import Path
 
@@ -26,11 +27,12 @@ from tests.unit.plonk_cleanup_helpers import (
     PLANNED_ORPHAN,
     PLANNED_STALE_TOMBSTONE,
     WORKTREE_BRANCH,
+    AdapterBehaviour,
+    CleanupRunOptions,
     FailingGitAdapter,
     FailingStackStore,
     RecordingGitAdapter,
     candidate,
-    cleanup_surfaces,
     marker_for,
     run_cleanup,
 )
@@ -50,13 +52,15 @@ def test_dirty_candidate_does_not_abandon_its_clean_siblings() -> None:
     clean = candidate("issue-123-clean", 123)
     adapter = RecordingGitAdapter(
         [marker_for(dirty), marker_for(clean)],
-        skip_reasons={dirty.worktree_path: plonk_records._SkipReason.DIRTY},
+        behaviour=AdapterBehaviour(
+            skip_reasons={dirty.worktree_path: plonk_records._SkipReason.DIRTY},
+        ),
     )
 
     result = run_cleanup(
         [dirty, clean],
-        cleanup_surfaces(adapter),
-        plonk._PlonkMode.DEFAULT,
+        adapter,
+        mode=plonk._PlonkMode.DEFAULT,
     )
 
     assert result.removed_worktrees == (clean.worktree_path,), (
@@ -78,12 +82,12 @@ def test_hard_mode_keeps_the_branch_of_a_skipped_worktree() -> None:
     dirty = candidate("issue-456-dirty", 456)
     adapter = RecordingGitAdapter(
         [marker_for(clean), marker_for(dirty)],
-        skip_reasons={dirty.worktree_path: plonk_records._SkipReason.DIRTY},
+        behaviour=AdapterBehaviour(
+            skip_reasons={dirty.worktree_path: plonk_records._SkipReason.DIRTY},
+        ),
     )
 
-    result = run_cleanup(
-        [clean, dirty], cleanup_surfaces(adapter), plonk._PlonkMode.HARD
-    )
+    result = run_cleanup([clean, dirty], adapter, mode=plonk._PlonkMode.HARD)
 
     assert result.removed_branches == (clean.branch_name,), (
         "only the branch whose worktree was actually removed is deleted"
@@ -99,14 +103,16 @@ def test_dry_run_reports_skips_without_mutating() -> None:
     gone = candidate("issue-456-gone", 456)
     adapter = RecordingGitAdapter(
         [marker_for(clean), marker_for(gone)],
-        skip_reasons={gone.worktree_path: plonk_records._SkipReason.UNAVAILABLE},
+        behaviour=AdapterBehaviour(
+            skip_reasons={gone.worktree_path: plonk_records._SkipReason.UNAVAILABLE},
+        ),
     )
 
     result = run_cleanup(
         [clean, gone],
-        cleanup_surfaces(adapter),
-        plonk._PlonkMode.HARD,
-        dry_run=True,
+        adapter,
+        mode=plonk._PlonkMode.HARD,
+        options=CleanupRunOptions(dry_run=True),
     )
 
     assert result.is_dry_run, "expected dry-run result marker"
@@ -125,18 +131,102 @@ def test_dry_run_reports_skips_without_mutating() -> None:
     assert not adapter.deleted, "a dry run deletes no branch"
 
 
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "real-run"])
+def test_locked_candidate_is_skipped_in_both_modes(*, dry_run: bool) -> None:
+    """A locked worktree is a skip, not a removal the real run cannot perform."""
+    locked = dataclasses.replace(candidate("issue-123-locked", 123), is_locked=True)
+    adapter = RecordingGitAdapter([marker_for(locked)])
+
+    result = run_cleanup(
+        [locked],
+        adapter,
+        mode=plonk._PlonkMode.HARD,
+        options=CleanupRunOptions(dry_run=dry_run),
+    )
+
+    assert result.skipped_worktrees == (
+        plonk_records._SkippedWorktree(
+            locked.worktree_path, plonk_records._SkipReason.LOCKED
+        ),
+    ), "expected the locked registration to be reported as the skip reason"
+    assert not result.removed_worktrees, "a locked worktree is never removed"
+    assert not result.removed_branches, "its branch is never planned for deletion"
+    assert not adapter.removed, "the adapter is never asked to remove it"
+
+
+def test_two_worktrees_on_one_branch_report_one_deletion() -> None:
+    """Hard mode deletes a shared branch once and records it once."""
+    first = candidate("issue-123-shared", 123)
+    second = dataclasses.replace(
+        first,
+        worktree_path=Path("/repo.worktrees/issue-123-second"),
+    )
+    adapter = RecordingGitAdapter([marker_for(first)])
+
+    result = run_cleanup([first, second], adapter, mode=plonk._PlonkMode.HARD)
+
+    assert result.removed_branches == ("issue-123-shared",), (
+        "expected the shared branch to be listed once"
+    )
+    assert adapter.deleted == ["issue-123-shared"], (
+        "expected the second worktree not to repeat the deletion"
+    )
+
+
+def test_sweep_passes_recorded_identity_to_the_adapter() -> None:
+    """The guards only work if the sweep supplies the recorded identity."""
+    recorded = "a" * 40
+    completed = dataclasses.replace(
+        candidate("issue-123-fix", 123),
+        commit_id=recorded,
+    )
+    adapter = RecordingGitAdapter([marker_for(completed)])
+
+    run_cleanup([completed], adapter, mode=plonk._PlonkMode.HARD)
+
+    assert adapter.preflight_identities == [("issue-123-fix", recorded)], (
+        "expected the preflight to receive the recorded branch and commit"
+    )
+    assert adapter.deletion_commits == [recorded], (
+        "expected the conditional deletion to receive the recorded commit"
+    )
+
+
+def test_branch_that_moved_during_the_sweep_is_skipped() -> None:
+    """A branch advanced after selection must keep its worktree and branch."""
+    recorded = "a" * 40
+    completed = dataclasses.replace(
+        candidate("issue-123-fix", 123),
+        commit_id=recorded,
+    )
+    adapter = RecordingGitAdapter(
+        [marker_for(completed)],
+        behaviour=AdapterBehaviour(current_commits={"issue-123-fix": "b" * 40}),
+    )
+
+    result = run_cleanup([completed], adapter, mode=plonk._PlonkMode.HARD)
+
+    assert result.skipped_worktrees == (
+        plonk_records._SkippedWorktree(
+            completed.worktree_path, plonk_records._SkipReason.CHANGED
+        ),
+    ), "expected the moved branch to be reported as changed"
+    assert not result.removed_worktrees, "the worktree must survive"
+    assert not result.removed_branches, "the branch must survive"
+
+
 def test_failed_removal_is_skipped_and_the_batch_continues() -> None:
     """A removal Git refuses should report a skip, not abandon the sweep."""
     stubborn = candidate("issue-456-stubborn", 456)
     clean = candidate("issue-123-clean", 123)
     adapter = RecordingGitAdapter(
         [marker_for(stubborn), marker_for(clean)],
-        removal_failures=[stubborn.worktree_path],
+        behaviour=AdapterBehaviour(
+            removal_failures=frozenset({stubborn.worktree_path})
+        ),
     )
 
-    result = run_cleanup(
-        [stubborn, clean], cleanup_surfaces(adapter), plonk._PlonkMode.HARD
-    )
+    result = run_cleanup([stubborn, clean], adapter, mode=plonk._PlonkMode.HARD)
 
     assert result.removed_worktrees == (clean.worktree_path,), (
         "the following clean candidate is still removed"
@@ -167,9 +257,9 @@ def test_dry_run_completed_mode_reports_plans_without_mutating(
 
     result = run_cleanup(
         [completed],
-        cleanup_surfaces(FailingGitAdapter(), FailingStackStore()),
-        mode,
-        dry_run=True,
+        FailingGitAdapter(),
+        mode=mode,
+        options=CleanupRunOptions(dry_run=True, records=FailingStackStore()),
     )
 
     assert result.mode is mode, "expected completed dry-run mode to be preserved"
@@ -203,12 +293,10 @@ def test_failed_branch_deletion_is_reported_and_the_batch_continues() -> None:
     clean = candidate("issue-123-clean", 123)
     adapter = RecordingGitAdapter(
         [marker_for(stubborn), marker_for(clean)],
-        deletion_failures=[stubborn.branch_name],
+        behaviour=AdapterBehaviour(deletion_failures=frozenset({stubborn.branch_name})),
     )
 
-    result = run_cleanup(
-        [stubborn, clean], cleanup_surfaces(adapter), plonk._PlonkMode.HARD
-    )
+    result = run_cleanup([stubborn, clean], adapter, mode=plonk._PlonkMode.HARD)
 
     assert result.removed_worktrees == (stubborn.worktree_path, clean.worktree_path), (
         "both worktrees are still removed"
@@ -234,10 +322,12 @@ def test_skipped_candidate_records_its_bounded_reason(
     dirty = candidate("issue-456-dirty", 456)
     adapter = RecordingGitAdapter(
         [marker_for(dirty)],
-        skip_reasons={dirty.worktree_path: plonk_records._SkipReason.DIRTY},
+        behaviour=AdapterBehaviour(
+            skip_reasons={dirty.worktree_path: plonk_records._SkipReason.DIRTY},
+        ),
     )
 
-    run_cleanup([dirty], cleanup_surfaces(adapter), plonk._PlonkMode.DEFAULT)
+    run_cleanup([dirty], adapter, mode=plonk._PlonkMode.DEFAULT)
 
     assert len(recording_recorder.observations) == 1, (
         "a skipped candidate records the preflight and nothing else"
@@ -260,13 +350,13 @@ def test_refused_removal_and_deletion_record_bounded_failures(
     branchless = candidate("issue-789-branchless", 789)
     adapter = RecordingGitAdapter(
         [marker_for(stubborn), marker_for(branchless)],
-        removal_failures=[stubborn.worktree_path],
-        deletion_failures=[branchless.branch_name],
+        behaviour=AdapterBehaviour(
+            removal_failures=frozenset({stubborn.worktree_path}),
+            deletion_failures=frozenset({branchless.branch_name}),
+        ),
     )
 
-    run_cleanup(
-        [stubborn, branchless], cleanup_surfaces(adapter), plonk._PlonkMode.HARD
-    )
+    run_cleanup([stubborn, branchless], adapter, mode=plonk._PlonkMode.HARD)
 
     assert recording_recorder.outcomes("worktree_removal") == ["failure", "success"], (
         "the refused removal is recorded before the removal that succeeded"
@@ -328,4 +418,27 @@ def test_run_git_plonk_reports_partial_sweeps(
     )
     assert ("Failed entombments:" in summary) is bool(failed_entombments), (
         "the summary names the branch whose tip could not be preserved, and only then"
+    )
+
+
+def test_removal_observation_carries_the_completion_signal(
+    recording_recorder: RecordingRecorder,
+) -> None:
+    """A real removal should record the signal that justified it."""
+    clean = candidate("issue-123-clean", 123)
+
+    run_cleanup(
+        [clean],
+        RecordingGitAdapter([marker_for(clean)]),
+        mode=plonk._PlonkMode.DEFAULT,
+    )
+
+    signals = [
+        observation.signal
+        for observation in recording_recorder.observations
+        if observation.operation == "worktree_removal"
+        and observation.outcome == "success"
+    ]
+    assert signals == ["marker"], (
+        "expected the removal observation to carry the marker signal"
     )

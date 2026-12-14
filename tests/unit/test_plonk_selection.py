@@ -20,7 +20,14 @@ from git import Repo
 from hypothesis import given
 from hypothesis import strategies as st
 
-from git_donkey import plonk, plonk_policy, plonk_records, plonk_selection
+from git_donkey import (
+    helpers,
+    layout,
+    plonk,
+    plonk_policy,
+    plonk_records,
+    plonk_selection,
+)
 from tests import git_repo_helpers
 
 if typ.TYPE_CHECKING:
@@ -137,6 +144,7 @@ def test_unrecognized_branch_has_no_completion_marker() -> None:
 def test_detached_head_stanza_yields_no_branch_or_candidate(tmp_path: Path) -> None:
     """A detached worktree should carry no branch, so it is never a candidate."""
     worktrees_root = tmp_path / _WORKTREES_ROOT_NAME
+    anchor = _stanza(tmp_path, "main")
     stanza: dict[str, object] = {
         "worktree": (worktrees_root / "issue-123-fix").as_posix(),
         "detached": True,
@@ -146,25 +154,26 @@ def test_detached_head_stanza_yields_no_branch_or_candidate(tmp_path: Path) -> N
     assert plonk_selection._branch_name_from_stanza(stanza) is None, (
         "a detached worktree names no local branch"
     )
-    assert not plonk_selection._donkey_worktree_candidates([stanza], worktrees_root), (
-        "a worktree with no branch cannot be judged complete"
-    )
+    assert not plonk_selection._donkey_worktree_candidates(
+        [anchor, stanza], worktrees_root, tmp_path
+    ), "a worktree with no branch cannot be judged complete"
 
 
 def test_stanza_without_a_worktree_field_is_ignored(tmp_path: Path) -> None:
     """A stanza naming no path should not become a candidate or a path."""
     worktrees_root = tmp_path / _WORKTREES_ROOT_NAME
+    anchor = _stanza(tmp_path, "main")
     stanza: dict[str, object] = {"branch": "refs/heads/issue-123-fix"}
 
     assert plonk_selection._worktree_path_from_stanza(stanza) is None, (
         "a stanza with no worktree field yields no path"
     )
-    assert not plonk_selection._donkey_worktree_paths([stanza], worktrees_root), (
-        "the path filter skips the stanza rather than inventing a location"
-    )
-    assert not plonk_selection._donkey_worktree_candidates([stanza], worktrees_root), (
-        "a pathless stanza cannot be cleaned up"
-    )
+    assert not plonk_selection._donkey_worktree_paths(
+        [anchor, stanza], worktrees_root, tmp_path
+    ), "the path filter skips the stanza rather than inventing a location"
+    assert not plonk_selection._donkey_worktree_candidates(
+        [anchor, stanza], worktrees_root, tmp_path
+    ), "a pathless stanza cannot be cleaned up"
 
 
 def test_worktree_path_is_expanded_and_resolved() -> None:
@@ -214,33 +223,141 @@ def test_donkey_worktree_paths_keep_only_worktrees_under_the_root(
         _stanza(outside, "issue-124-fix"),
     ]
 
-    assert plonk_selection._donkey_worktree_paths(stanzas, worktrees_root) == [
-        inside.resolve()
-    ], "only the linked worktree under the donkey root is a cleanup target"
+    assert plonk_selection._donkey_worktree_paths(
+        stanzas, worktrees_root, tmp_path
+    ) == [inside.resolve()], (
+        "only the linked worktree under the donkey root is a cleanup target"
+    )
 
 
-def test_donkey_worktree_candidates_filter_unrecognized_branches(
+def test_donkey_worktree_candidates_retain_every_branched_worktree(
     tmp_path: Path,
 ) -> None:
-    """Candidate selection should keep recognized branches inside the root."""
+    """Candidate selection should keep every in-root branch, recognized or not."""
     worktrees_root = tmp_path / _WORKTREES_ROOT_NAME
     stanzas = [
+        _stanza(tmp_path, "main"),
         _stanza(worktrees_root / "feature-work", "feature/unstructured"),
         _stanza(worktrees_root / "road-1-2-3a-4-task", "road-1-2-3a-4-task"),
         _stanza(tmp_path / "elsewhere" / "issue-124-fix", "issue-124-fix"),
         _stanza(worktrees_root / "issue-123-fix", "issue-123-fix"),
     ]
 
-    candidates = plonk_selection._donkey_worktree_candidates(stanzas, worktrees_root)
+    candidates = plonk_selection._donkey_worktree_candidates(
+        stanzas, worktrees_root, tmp_path
+    )
 
     assert [candidate.branch_name for candidate in candidates] == [
+        "feature/unstructured",
         "road-1-2-3a-4-task",
         "issue-123-fix",
-    ], "unrecognized branches and worktrees outside the root are not candidates"
+    ], "worktrees outside the root are excluded; unrecognized branches are kept"
     assert [candidate.marker for candidate in candidates] == [
+        None,
         "(road.1.2.3a.4)",
         "(#123)",
-    ], "each candidate carries the marker its branch encodes"
+    ], "each candidate carries the marker its branch encodes, if any"
+    assert [candidate.issue_number for candidate in candidates] == [
+        None,
+        None,
+        123,
+    ], "only an issue branch exposes an issue number for the history matchers"
+
+
+def test_candidates_carry_the_checked_out_commit_and_lock_state(
+    tmp_path: Path,
+) -> None:
+    """Selection should preserve the details the later tiers rely on."""
+    worktrees_root = tmp_path / _WORKTREES_ROOT_NAME
+    commit_id = "a" * 40
+    stanzas: list[dict[str, object]] = [
+        {
+            "worktree": (worktrees_root / "issue-123-fix").as_posix(),
+            "HEAD": commit_id,
+            "branch": "refs/heads/issue-123-fix",
+            "locked": True,
+        },
+        _stanza(worktrees_root / "issue-456-fix", "issue-456-fix"),
+    ]
+
+    candidates = plonk_selection._donkey_worktree_candidates(
+        stanzas, worktrees_root, tmp_path
+    )
+
+    assert [candidate.commit_id for candidate in candidates] == [commit_id, None], (
+        "each candidate carries the checked-out commit, when Git reported one"
+    )
+    assert [candidate.is_locked for candidate in candidates] == [True, False], (
+        "each candidate carries the registration's lock state"
+    )
+
+
+def test_anchor_stanza_is_never_a_cleanup_target(tmp_path: Path) -> None:
+    """The main checkout stays out of scope even when a root contains it."""
+    worktrees_root = tmp_path / "root"
+    anchor = worktrees_root / "main-checkout"
+    linked = worktrees_root / "issue-123-fix"
+    stanzas = [
+        _stanza(anchor, "road-1-2-3a-4-task"),
+        _stanza(linked, "issue-123-fix"),
+    ]
+
+    assert plonk_selection._donkey_worktree_paths(stanzas, worktrees_root, anchor) == [
+        linked.resolve()
+    ], "the anchor must not be selected for soft cleanup"
+    assert [
+        candidate.branch_name
+        for candidate in plonk_selection._donkey_worktree_candidates(
+            stanzas, worktrees_root, anchor
+        )
+    ] == ["issue-123-fix"], (
+        "the anchor must not become a completed-cleanup candidate, even when its "
+        "branch carries a marker"
+    )
+
+
+def test_stanzas_without_the_anchor_remain_cleanup_targets(tmp_path: Path) -> None:
+    """Every stanza stays eligible when the listing omits the anchor."""
+    worktrees_root = tmp_path / _WORKTREES_ROOT_NAME
+    stanzas = [_stanza(worktrees_root / "issue-123-fix", "issue-123-fix")]
+
+    assert plonk_selection._donkey_worktree_paths(
+        stanzas, worktrees_root, tmp_path / "repo"
+    ) == [(worktrees_root / "issue-123-fix").resolve()], (
+        "exclusion is by identity, so omitting the anchor does not drop a candidate"
+    )
+
+
+def test_symlinked_configured_root_scopes_cleanup_to_the_real_directory(
+    tmp_path: Path,
+) -> None:
+    """Cleanup follows the resolved root, not its lexical collapse."""
+    repo, _remote = git_repo_helpers.repo_with_remote_default(
+        tmp_path / "repo", tmp_path / "remote.git"
+    )
+    shared_subdir = tmp_path / "shared" / "subdir"
+    shared_subdir.mkdir(parents=True)
+    intended_root = tmp_path / "shared" / "trees"
+    intended_root.mkdir()
+    link = tmp_path / "repo" / "link"
+    link.symlink_to(shared_subdir, target_is_directory=True)
+    repo.git.config(layout.WORKTREES_ROOT_CONFIG_KEY, "link/../trees")
+
+    resolved = layout.resolve_layout(repo, helpers._parse_worktree_porcelain(repo))
+    stanzas: list[dict[str, object]] = [
+        _stanza(tmp_path / "repo", "main"),
+        _stanza(intended_root / "issue-123-fix", "issue-123-fix"),
+        _stanza(tmp_path / "repo" / "trees" / "issue-456-fix", "issue-456-fix"),
+    ]
+
+    paths = plonk_selection._donkey_worktree_paths(
+        stanzas, resolved.worktrees_root, resolved.anchor_dir
+    )
+
+    assert paths == [(intended_root / "issue-123-fix").resolve()], (
+        "the resolved root must scope cleanup; a worktree under the lexical "
+        "collapse of the same configuration is out of scope"
+    )
 
 
 def test_completed_candidates_use_history_markers() -> None:
@@ -250,6 +367,7 @@ def test_completed_candidates_use_history_markers() -> None:
             branch_name="issue-123-fix",
             worktree_path=Path("/repo.worktrees/issue-123-fix"),
             marker="(#123)",
+            issue_number=123,
         ),
         plonk_records._PlonkCandidate(
             branch_name="road-1-2-3a-4-task",
@@ -260,6 +378,7 @@ def test_completed_candidates_use_history_markers() -> None:
             branch_name="issue-456-open",
             worktree_path=Path("/repo.worktrees/issue-456-open"),
             marker="(#456)",
+            issue_number=456,
         ),
     ]
 
@@ -268,10 +387,14 @@ def test_completed_candidates_use_history_markers() -> None:
         ["Merge pull request (#123)", "Roadmap complete (road.1.2.3a.4.)"],
     )
 
-    assert [candidate.branch_name for candidate in completed] == [
+    assert [candidate.branch_name for candidate, _ in completed] == [
         "issue-123-fix",
         "road-1-2-3a-4-task",
     ], "expected only candidates with matching history markers"
+    assert [evidence.signal for _, evidence in completed] == [
+        "marker",
+        "marker",
+    ], "expected the marker tier to supply the evidence"
 
 
 def test_completed_candidates_streams_history_until_markers_match() -> None:
@@ -281,17 +404,20 @@ def test_completed_candidates_streams_history_until_markers_match() -> None:
             branch_name="issue-123-fix",
             worktree_path=Path("/repo.worktrees/issue-123-fix"),
             marker="(#123)",
+            issue_number=123,
         ),
         plonk_records._PlonkCandidate(
             branch_name="issue-456-fix",
             worktree_path=Path("/repo.worktrees/issue-456-fix"),
             marker="(#456)",
+            issue_number=456,
         ),
     ]
 
     consumed_messages = 0
 
     def messages() -> cabc.Iterator[str]:
+        """Yield trunk messages, counting how many the consumer pulls."""
         nonlocal consumed_messages
         consumed_messages += 1
         yield "Merge pull request (#123)"
@@ -302,7 +428,7 @@ def test_completed_candidates_streams_history_until_markers_match() -> None:
 
     completed = plonk_policy.completed_candidates(candidates, messages())
 
-    assert [candidate.branch_name for candidate in completed] == [
+    assert [candidate.branch_name for candidate, _ in completed] == [
         "issue-123-fix",
         "issue-456-fix",
     ], "expected streaming scan to stop after all markers match"
@@ -322,7 +448,7 @@ def test_fetched_trunk_ref_ignores_a_stale_remote_head_alias(
     repo.remote("origin").fetch()
     repo.git.symbolic_ref("refs/remotes/origin/HEAD", "refs/remotes/origin/legacy")
 
-    trunk_ref = plonk._fetch_canonical_trunk_ref(repo)
+    trunk_ref = plonk._resolve_trunk(repo)[2]
 
     assert (
         repo.git.symbolic_ref("refs/remotes/origin/HEAD")
@@ -330,6 +456,30 @@ def test_fetched_trunk_ref_ignores_a_stale_remote_head_alias(
     ), "the fixture leaves a local alias naming a branch the remote does not default to"
     assert trunk_ref == "refs/remotes/origin/main", (
         "the advertised default wins over the stale local alias"
+    )
+
+
+def test_configured_remote_url_uses_the_first_fetch_url(tmp_path: Path) -> None:
+    """Git fetches from the first configured URL, so the fallback parses it."""
+    repo = git_repo_helpers.seed_repo(tmp_path / "repo")
+    repo.create_remote("origin", "git@github.com:leynos/first.git")
+    repo.git.config(
+        "--add",
+        "remote.origin.url",
+        "git@github.com:leynos/second.git",
+    )
+
+    assert plonk._configured_remote_url(repo, "origin") == (
+        "git@github.com:leynos/first.git"
+    ), "expected the first raw URL, matching Git's fetch behaviour"
+
+
+def test_configured_remote_url_is_empty_when_unset(tmp_path: Path) -> None:
+    """A repository without the remote URL should not guess a fallback."""
+    repo = git_repo_helpers.seed_repo(tmp_path / "repo")
+
+    assert not plonk._configured_remote_url(repo, "origin"), (
+        "expected an unset remote URL to disable the GitHub fallback"
     )
 
 
@@ -359,7 +509,7 @@ def test_fetched_trunk_ref_follows_the_advertised_default_name(
         tmp_path / "local", tmp_path / "remote.git", default_branch="trunk"
     )
 
-    trunk_ref = plonk._fetch_canonical_trunk_ref(repo)
+    trunk_ref = plonk._resolve_trunk(repo)[2]
 
     assert repo.active_branch.name == "main", (
         "the fixture keeps the local branch discovery must ignore"

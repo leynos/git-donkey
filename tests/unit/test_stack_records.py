@@ -137,7 +137,7 @@ def test_a_number_with_a_leading_zero_is_still_a_number() -> None:
     """A leading zero is part of the decimal form, so ``001`` is the count one.
 
     ``int`` reads the form that way, and rendering is what writes a number
-    back, so a hand-written ``#001`` is a number this grammar accepts and one
+    back, so a handwritten ``#001`` is a number this grammar accepts and one
     a later render normalizes to ``#1``.
     """
     assert stack_records.parse_parent("v1:pr:owner/repository#001") == (

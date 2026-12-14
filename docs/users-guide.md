@@ -36,6 +36,36 @@ environment:
 uv tool install git-donkey
 ```
 
+Released versions are published to PyPI and, with identical bytes, to the tag's
+GitHub Release. To verify a downloaded wheel, use GitHub CLI 2.102.0 or newer.
+This example uses the stable `v1.2.3` tag. A pre-release tag may produce a
+differently spelled wheel filename, so verify the file the download actually
+produced:
+
+```shell
+gh release download v1.2.3 --repo leynos/git-donkey --pattern 'git_donkey-*'
+gh release download v1.2.3 --repo leynos/git-donkey --pattern '*.attestations.jsonl'
+gh attestation verify git_donkey-1.2.3-py3-none-any.whl \
+  --repo leynos/git-donkey \
+  --signer-workflow leynos/git-donkey/.github/workflows/release.yml
+```
+
+The command verifies the file against the repository's attestation store. The
+release also carries a combined attestation bundle covering every published
+file. For an offline check, download the trusted roots while still online,
+transfer them with the bundle, and pass both to the verifier:
+
+```shell
+gh attestation trusted-root > trusted_root.jsonl
+for bundle in git-donkey-v1.2.3-*.attestations.jsonl; do
+  gh attestation verify git_donkey-1.2.3-py3-none-any.whl \
+    --repo leynos/git-donkey \
+    --signer-workflow leynos/git-donkey/.github/workflows/release.yml \
+    --bundle "${bundle}" \
+    --custom-trusted-root trusted_root.jsonl && break
+done
+```
+
 For an unreleased source checkout, run `uv tool install .` from the repository
 root instead. The wheel includes a section-one manual for every console script:
 `git-donkey(1)`, `git-track(1)`, `git-fafo(1)`, `git-plonk(1)`,
@@ -109,12 +139,12 @@ Contributor build and validation details appear in the
 
 ## git donkey
 
-Create a linked worktree at `../{repo}.worktrees/{branch}`. When no base is
-specified, the command discovers the default branch advertised by the principal
-remote and creates the new branch from its fetched remote commit. The principal
-remote is the first configured remote, preserving the existing selection rule.
-The default branch need not be named `main`, and the remote need not be named
-`origin`.
+Create a linked worktree at `../{repo}.worktrees/{branch}`, a sibling of the
+main worktree. When no base is specified, the command discovers the default
+branch advertised by the principal remote and creates the new branch from its
+fetched remote commit. The principal remote is the first configured remote,
+preserving the existing selection rule. The default branch need not be named
+`main`, and the remote need not be named `origin`.
 
 The command fetches remote references but does not pull, rebase, or prompt to
 update a local base by default. Unpublished local commits and uncommitted
@@ -128,6 +158,34 @@ Existing local or remote feature branches are reused with their existing
 tracking rules; the base is used only when creating a new branch. If the
 worktree path already exists or the branch is already checked out elsewhere,
 the command exits with a ⚔️ conflict message.
+
+### Bare repositories and the worktree root
+
+`git donkey` also runs in a bare repository whose checkouts are all linked
+worktrees, such as a collection that keeps `bare.git` beside a `worktrees`
+directory. It can be invoked from any linked worktree or from the bare
+directory itself. With no main worktree to sit beside, new worktrees are
+created at `<bare-name>.worktrees/{branch}` beside the bare repository, with a
+trailing `.git` dropped from the name: `demo.git` uses `demo.worktrees`, and
+`bare.git` uses `bare.worktrees`. A directory another tool fills with its own
+worktrees is never used, so `git plonk` cannot reach those worktrees.
+
+Set `donkey.worktreesRoot` to choose a different directory in either kind of
+repository. A relative value is resolved against the main worktree, or against
+the bare repository when there is no main worktree:
+
+```shell
+git config donkey.worktreesRoot ../donkeys
+```
+
+`git plonk` cleans the same directory, so choose one that holds only worktrees
+`git plonk` may remove. Changing the value does not move existing worktrees.
+
+The principal remote must have a fetch refspec, which `git clone --bare` does
+not configure. Without one `git donkey` exits with code `2` and prints the
+`git config` command that adds it, because remote branches could not otherwise
+be found and reused. The [worktree layout design](worktree-layouts.md) records
+the reasoning.
 
 ```shell
 # Create from the principal remote's default branch without updating checkouts
@@ -404,9 +462,12 @@ git fafo demo-repo python --trust
 ## git plonk
 
 Clean up worktrees created by `git donkey`. The command must be run inside a
-Git repository. It discovers the main worktree, derives the
-`../{repo}.worktrees` directory used by `git donkey`, and only operates on
-linked worktrees listed by Git under that directory.
+Git repository. It resolves the worktree root `git donkey` uses, which is the
+`../{repo}.worktrees` sibling of the main worktree, the `<bare-name>.worktrees`
+sibling of a bare repository, or the directory named by `donkey.worktreesRoot`.
+It only operates on linked worktrees listed by Git under that directory. In a
+bare repository collection, worktrees another tool keeps elsewhere, such as
+session worktrees, are never removed or cleaned.
 
 ```shell
 # Remove completed git-donkey worktrees
@@ -414,24 +475,70 @@ linked worktrees listed by Git under that directory.
 git plonk
 ```
 
-Default mode removes worktrees whose branch name has a recognized completion
-marker and whose marker appears in canonical trunk history. Issue branches
-named like `issue-123-short-title` match commits containing `(#123)`. Roadmap
-branches named like `road-1-2-3a-4-short-title` match commits containing
-`(road.1.2.3a.4)` or `(road.1.2.3a.4.)`. Branches with unrecognized names or no
-matching trunk history marker are left alone.
+Default mode removes worktrees when a completion tier resolves the branch and
+the worktree is clean. Three branch-name shapes are recognized offline:
+
+- `issue-123-short-title` completes on `(#123)` in trunk history;
+- df12-build roadmap branches such as `roadmap-2-2-1` and
+  `roadmap-2-2-1-addendum` complete on the un-namespaced dotted id `(2.2.1)`,
+  which may have two to four components; and
+- legacy roadmap branches such as `road-1-2-3a-4-short-title` complete on
+  `(road.1.2.3a.4)`. A task id may end the name, so `road-1-2-3a-4` works too.
+
+An issue branch also accepts the signals GitHub writes into commit messages: a
+closing keyword such as `Closes #123`, with `Fixes` and `Resolves` and their
+inflections, a required separator (whitespace, or a colon with optional
+surrounding whitespace), and no owner or repository prefix; a classic merge
+commit such as `Merge pull request #45 from owner/issue-123-short-title` in the
+subject of a real merge commit, whose branch segment matches exactly, whatever
+its pull-request number; and the branch name appearing verbatim in a bounded
+context.
+
+### GitHub fallback
+
+When no offline signal resolves a branch, `git plonk` asks GitHub whether a
+merged pull request exists for it. The fallback is enabled by default when the
+principal remote is GitHub and `gh` is installed. The query is read-only, and a
+result is accepted only when its head branch, base branch (the advertised
+trunk), head owner, and head commit match the request. The commit check keeps a
+reused branch name from completing new work on the strength of an earlier
+merge. A failed, timed-out, malformed, or mismatched response counts as
+unknown, never merged. Pass `--no-github` to disable the fallback. A missing
+`gh` is reported once as a notice and also disables it.
+
+### Upstream-gone check
+
+The opt-in `--upstream-gone` check treats a branch whose configured upstream no
+longer exists as completed. It reads `branch.<name>.remote` and
+`branch.<name>.merge` and asks
+`git ls-remote --exit-code --heads <remote> refs/heads/<branch>`. Only a
+deleted branch completes a candidate: an upstream that still exists, was never
+configured, or cannot be queried leaves it unverified. The signal is opt-in
+because a deleted branch cannot distinguish a merged change from an abandoned
+one. A remote configured to hide refs with `uploadpack.hideRefs` can make an
+existing upstream look deleted, so the check cannot prove absence in that case.
+The check reads shared repository configuration; with
+`extensions.worktreeConfig` enabled it reports unknown rather than guess at a
+per-worktree override. Neither `--no-github` nor `--upstream-gone` is valid with
+`--soft`, which does not judge completion.
+
+### Trunk and cleanup rules
 
 The trunk is the default branch the principal remote advertises, discovered with
 `git ls-remote --symref <remote> HEAD` and fetched explicitly, exactly as
 `git donkey` selects an implicit base. A stale `<remote>/HEAD` alias is never
 consulted, and there is no fallback to local `main`.
 
-Cleanup never discards work. A completed worktree holding modified, staged, or
-untracked files is skipped and reported, and the sweep continues with the
-remaining worktrees, so one dirty candidate cannot strand its clean siblings.
-Files ignored by `.gitignore` are the exception, because Git's own removal rule
-ignores them too. There is no option that forces removal, so a skipped worktree
-stays on disk with its branch intact.
+Cleanup never discards uncommitted worktree files. A completed worktree holding
+modified, staged, or untracked files is skipped and reported, and the sweep
+continues with the remaining worktrees, so one dirty candidate cannot strand
+its clean siblings. Files ignored by `.gitignore` are the exception, because
+Git's own removal rule ignores them too. A worktree whose branch or commit
+changed after the sweep selected it is skipped as
+`worktree changed during the sweep`. A worktree with a locked registration is
+skipped as `worktree is locked`, including in a dry run, because Git refuses to
+remove it. There is no option that forces removal, so a skipped worktree stays
+on disk with its branch intact.
 
 In hard mode, if Git refuses to delete a local branch, the command reports it
 under a `Failed branch deletions:` heading and continues with the remaining
@@ -455,15 +562,25 @@ Hard mode removes completed worktrees and deletes their matching local branches:
 git plonk --hard
 ```
 
-Hard mode uses the same history-marker check and the same cleanliness preflight
-as default mode. The branch is deleted only after its worktree is removed, so a
+Hard mode uses the same completion tiers and the same cleanliness preflight as
+default mode. The branch is deleted only after its worktree is removed, so a
 skipped worktree keeps its branch. It deletes local branches only; it never
 forces a removal and never deletes remote branches.
 
+Hard mode force-deletes each matching branch, but only while it still points at
+the commit the sweep recorded and no other worktree still checks it out. A
+commit made to the branch during the sweep keeps the branch and is reported as
+a failed deletion, and the deleted branch's tracking configuration is removed.
+A merged pull request matched by name does not prove that every local commit on
+the branch was merged, and a commit made after the merge can lose its branch
+reference when the branch goes. Inspect each branch tip with `git log` before
+running `git plonk --hard`.
+
 Dry-run mode prints the actions `git plonk` would take and exits without
-removing generated paths, worktrees, or branches. Skips appear in the preview
-too, because a preview that hid them would misrepresent the run it previews. It
-can be combined with the default, soft, or hard cleanup mode:
+removing generated paths, worktrees, or branches. Skips and unverified
+worktrees appear in the preview too, because a preview that hid them would
+misrepresent the run it previews. It can be combined with the default, soft, or
+hard cleanup mode:
 
 ```shell
 git plonk --dry-run
@@ -471,25 +588,32 @@ git plonk --soft --dry-run
 git plonk --hard --dry-run
 ```
 
-Every run ends with a summary. Removals are listed under their own headings,
-and each skipped worktree is listed with the reason it was left alone:
+Every run ends with a summary. Each removal names the signal that justified it,
+each skipped worktree names why it was left alone, and a candidate no tier
+resolved is listed as unverified with one of the fixed reasons
+`no completion signal found`, `GitHub completion lookup failed`,
+`no upstream branch configured`, `upstream branch still exists`, or
+`upstream state unknown`:
 
 ```plaintext
 git-plonk: mode=hard
 Removed worktrees:
-- /home/user/demo.worktrees/issue-123-fix
-- /home/user/demo.worktrees/issue-321-old
+- /home/user/demo.worktrees/issue-123-fix (completed by marker (#123))
+- /home/user/demo.worktrees/fix-markdown-gates (completed by merged pull request #61)
 Removed branches:
 - issue-123-fix
+- fix-markdown-gates
 Failed branch deletions:
 - issue-321-old (branch deletion failed)
 Skipped worktrees:
 - /home/user/demo.worktrees/issue-456-dirty (uncommitted changes)
-- /home/user/demo.worktrees/issue-789-gone (worktree directory is missing)
+Unverified worktrees:
+- /home/user/demo.worktrees/adopt-whitaker (no completion signal found)
 ```
 
 A run in which every candidate is skipped reports the skips rather than
-claiming that no matching worktrees were found.
+claiming that no matching worktrees were found. Unverified worktrees are never
+removed, and, like a skip, they leave the exit status at 0.
 
 Hard mode also owns the end of a stack record's life. A branch that
 `git donkey` created from another branch carries a
@@ -716,11 +840,12 @@ ordinary editing in a checkout already selected for a task.
 
 The skill requires Git plus `git-donkey` and `git-plonk` on `PATH`. It expects
 `git donkey` to support remote-default bases, `--no-pull`, `--pull-ff`, and
-`--pull-rebase`, and `git plonk` to support `--soft`, `--hard`, and
-`--dry-run`, whose help text describes skipping worktrees that hold uncommitted
-or untracked files rather than forcing their removal, as older releases did.
-The skill tells the agent to check `git donkey --help` and `git plonk --help`
-before relying on these behaviours.
+`--pull-rebase`, and `git plonk` to support `--soft`, `--hard`, `--dry-run`,
+`--no-github`, and `--upstream-gone`, whose help text describes the offline,
+GitHub, and upstream completion tiers, and skipping worktrees that hold
+uncommitted or untracked files rather than forcing their removal, as older
+releases did. The skill tells the agent to check `git donkey --help` and
+`git plonk --help` before relying on these behaviours.
 
 ### When it activates
 

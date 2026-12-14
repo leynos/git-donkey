@@ -42,7 +42,7 @@ Three properties are maintained here rather than left to the callers.
   live and deleted (INV-10).
 
 See ``docs/stack-records.md`` for the contract these methods implement, and
-``docs/adr-004-shared-stack-records.md`` for why the record is shared.
+``docs/adrs/adr-0005-shared-stack-records.md`` for why the record is shared.
 
 Notes
 -----

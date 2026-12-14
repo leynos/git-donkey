@@ -55,7 +55,7 @@ class ParentIdentification:
         What the run could not ask or could not be told, in the operator's
         words. A fault is not a refusal to answer but the reason an answer could
         not be given, and a run that reports one is indeterminate rather than
-        refused (ADR-005).
+        refused (ADR-006).
     error_kind : observability.ErrorKind | None
         The bounded class of that failure, for the run's observation.
     shared_record : wheresat_shared_record.SharedRecordResult

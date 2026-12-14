@@ -27,7 +27,7 @@ down into the command's own cache ref (:mod:`git_donkey.wheresat_writes`). A
 question the ladder could not put, and a head it could not fetch, are carried as
 faults and the run answers that it could not tell: the gates about a parent are
 the gates that could have refused the boundary, so an unanswered one may not be
-read as a boundary that stands (ADR-005).
+read as a boundary that stands (ADR-006).
 
 Until a boundary is known to be one that no durable ref reaches, everything
 here that touches the repository is a read. The three writes a run may make —

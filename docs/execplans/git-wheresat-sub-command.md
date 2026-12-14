@@ -4082,6 +4082,140 @@ Stop and escalate rather than improvising when any of these is reached.
     every diagram; and `cs delta origin/main` reported no issues. This entry,
     including this bullet, is Markdown written once those numbers were known,
     so the Markdown gates are re-run over it.
+  - Integration: the pull request had become `CONFLICTING` against an
+    `origin/main` that had moved 76 commits ahead, and the conflict is not
+    textual drift but a second restructuring of `git-plonk` that landed after
+    this branch split the same module. `origin/main` moved the completion tiers
+    into `git_donkey/plonk_completion.py`, the Git and filesystem boundaries
+    into `git_donkey/plonk_adapters.py`, the options and structured logs into
+    `git_donkey/plonk_workflow.py`, and added `plonk_github.py` and
+    `plonk_remote.py`; this branch had split the deleted `plonk.py` into
+    `plonk_cleanup.py`, `plonk_logging.py`, and `plonk_worktree_adapter.py` and
+    added the record lifecycle. Taking either side wholesale would have lost
+    work, so the merge adopts `origin/main`'s module structure and ports the
+    record lifecycle onto it. The two modules this branch added that main's
+    structure subsumes — `plonk_worktree_adapter.py` and `plonk_logging.py` —
+    are deleted; their bodies moved, unchanged in behaviour, into
+    `plonk_adapters.py` and `plonk_workflow.py`.
+  - The port is small and sits in three places. `_SweepState` gained a
+    `records` field holding the `StackRecordWriter` the lifecycle writes
+    through, so the sweep and the per-candidate steps read one store rather
+    than reaching for one. `plonk_cleanup._delete_candidate_branch` preserves
+    the tip before the conditional deletion, clears the live record after it,
+    and refuses to delete a branch whose tip it could not preserve, exactly as
+    the pre-merge module did; the conditional deletion main added is kept, so a
+    branch that advanced during the sweep is still refused. The repository-wide
+    half — the retention window, the orphan sweep, and the tombstone prune —
+    runs in `plonk_cleanup._sweep_records`, called from `plonk.py`'s
+    `_run_completed_cleanup` before the first candidate is selected, so a
+    window that cannot be read still stops the run while the candidates are
+    whole.
+  - The composition root keeps main's question-of-tiers shape and gains the
+    surfaces the lifecycle needs. `_run_completed_cleanup` accepts a
+    `_CleanupSurfaces` pairing an adapter with a record store, a bare adapter,
+    or nothing; a bare adapter is paired with the repository's own store, so a
+    test driving the sweep with a Git double can still supply the record double
+    it asserts against. `_PlonkResult.is_incomplete()` reads both the failed
+    branch deletions and the failed entombments, so a run that could not
+    preserve a tip exits `1` without pretending a deletion failed.
+  - The record-lifecycle summary sections and their four exact-output
+    assertions are the one behaviour the merge had to reconcile by hand.
+    `Entombed branches:`, `Planned branch entombments:`, the two sweep
+    sections, and the pruned-tombstone heading now render beside main's
+    `Unverified worktrees:` section, and the four BDD steps that assert a whole
+    stdout stream — in `test_git_plonk_bdd.py`, `test_git_plonk_outcomes_bdd.py`
+    twice, and `test_git_plonk_bare_bdd.py` — name the entombment the hard run
+    now plans or performs. Each is a behaviour the branch already had before
+    the merge; what the merge changed is where in the stream it appears.
+  - Two test-helper shapes were reconciled rather than picked. The cleanup
+    helper module serves both `run_cleanup(candidates, adapter, mode=...)`
+    (main's suites) and `run_cleanup(candidates, surfaces, mode, dry_run=...)`
+    (this branch's record-lifecycle suite), so its `run_cleanup` accepts either
+    a bare adapter or a `_CleanupSurfaces` and a `dry_run` keyword that
+    overrides the option field; `cleanup_surfaces()` is restored for the
+    lifecycle suite, and `CleanupRunOptions` gained a `records` field. The
+    stack-record scenario in `tests/integration/plonk_helpers.py` is a
+    dataclass of its own rather than a frozen subclass of main's mutable
+    `PlonkScenario`, because a frozen dataclass cannot inherit one.
+  - One defect surfaced by the integrated tree and not by either side alone.
+    `tests/integration/test_wheresat_deep_comparison.py`'s `_CountingGraph`
+    subclasses the frozen, slotted `GitWheresatGraph` and called zero-argument
+    `super()`, which raised `TypeError: obj is not an instance of type` on the
+    interpreter CPython 3.13.13 ships. `dataclass(slots=True)` rebuilds a
+    subclass as a new class object, and the zero-argument form's `__class__`
+    closure keeps naming the discarded one. The explicit
+    `super(_CountingGraph, self)` form names the class that survives the
+    rebuild, and the seven tests pass.
+  - `docs/contents.md`, the two design-record ADRs, and the module-boundary
+    documentation followed main's reorganizations. The ADRs moved into
+    `docs/adrs/` and took the numbers main's release-pipeline record left free:
+    this branch's shared-record ADR is now ADR-005 and its evidence-precedence
+    ADR is ADR-006, with every `ADR-00n` reference in `docs/` and
+    `git_donkey/` repointed. Main moved the module maps from the developer
+    guide into `docs/repository-layout.md`, so this branch's `git-wheresat`
+    boundary map and its note on the shared credential reader moved there too,
+    and the developer guide links to the layout guide instead of repeating it.
+  - `tests/unit/test_skylos_lint_contract.py` is deleted by `origin/main`, which
+    moved the dead-code gate onto the installed `df12-skylos` command and kept
+    only its Makeutil and CI halves as `tests/unit/test_makeutil_ci_contract.py`.
+    This branch had widened that file's conscientiously-approved exception set
+    for the wheresat names, so its version conflicted as a modify/delete; the
+    deletion wins, and the exceptions themselves live on in
+    `[tool.skylos.whitelist.documented]`, which is where the gate now reads
+    them. The plan's earlier entries that cite the file as the place the set is
+    pinned describe what was true before the merge; the gate that enforces the
+    set is now the shared command, not a repository test.
+  - The lint chain then found what the merge had left behind. `interrogate`
+    read 99.9%, because four definitions the integration introduced had no
+    docstring — the `ScriptedForge.__init__`, two nested test doubles, and the
+    counting writer a record suite monkeypatches — and each gained a
+    one-line summary. `pylint` refused the two-argument `super()` the deep
+    comparison's `_CountingGraph` needs, so the delegation names
+    `GitWheresatGraph.history` directly: the explicit base call sidesteps both
+    the CPython 3.13.13 `dataclass(slots=True)` rebuild that breaks the
+    zero-argument form and the rule that asks for it. And
+    `tests/integration/plonk_helpers.py` reached 1,071 lines against pylint's
+    800-line cap, so the stack-record builders moved to
+    `tests/integration/plonk_stack_helpers.py` along the seam between building
+    a repository and describing what survived in one; the generic seeders stay
+    put and the new module imports them, so the dependency runs one way.
+  - One gate needed a scoped exception rather than a repair. The estate YAML
+    baseline `origin/main` introduced holds every YAML file to a 120-column
+    line limit, and the two vcrpy cassettes carry recorded response bodies far
+    past it. `docs/developers-guide.md` forbids editing a recording by hand, so
+    `.yamllint.yml` adds the one `ignore:` its own comment permits, scoped to
+    `tests/integration/cassettes/`; every other YAML file is still held to the
+    baseline. The alternative — reflowing a recorded body — would have been a
+    hand edit to a cassette under a gate's name.
+  - The gates are then taken over the integrated tree, in one sequential pass,
+    and all are green: `build` syncs the environment; `check-fmt` leaves 247
+    files formatted with mdtablefix's 32 unchanged; `lint` reaches the end of
+    its chain, with ruff passing, interrogate holding 100.0%, pyscn passing,
+    both pylint passes at 10.00/10, yamllint and actionlint passing, ambrleaks
+    raising nothing, and the shared `df12-skylos` gate reporting
+    `skylos gate passed`; `typecheck` passes at ty 0.0.79; `test` passes 1646
+    tests with 26 snapshots; `spelling` passes with the regenerated `typos.toml`
+    committed as generator output (its one-line change is a reordering the
+    generator itself made); `markdownlint` lints 33 files with 0 errors; and
+    `nixie` validates every diagram. The two spellings the spelling gate caught
+    in text this branch wrote — the hyphenated form in the plan and in
+    `tests/unit/test_stack_records.py` — now carry the closed form
+    `origin/main`'s phrase table requires. This entry, including this bullet,
+    is Markdown written once those numbers were known, so the Markdown gates
+    are re-run over it.
+  - Code health, measured by `cs delta origin/main` before the review is
+    asked for, found two regressions and both are cleared. `git_donkey/plonk.py`
+    read 9.60, its `_run_completed_cleanup` at 70 lines against a threshold of
+    70; assembling the result moved to `_result_from`, which takes the tally,
+    the record sweep, and the run's mode rather than the eleven loose values the
+    body had threaded, so the function is the sweep it performs and the result
+    it returns. `tests/unit/test_wheresat_policy.py` read 8.03 on Low Cohesion —
+    "at least 31 different responsibilities amongst its 31 functions" — which is
+    the same pattern recorded under Surprises for the cleanup suites: thirty-one
+    independent tests connect through nothing. The four that pin what a result
+    reports, rather than what may establish it, moved to
+    `tests/unit/test_wheresat_reporting.py`; both modules read 10.00 with the
+    collected count unchanged.
 
 ## Surprises & discoveries
 
@@ -4388,15 +4522,15 @@ Stop and escalate rather than improvising when any of these is reached.
   env={"GIT_COMMITTER_DATE": "2020-01-01T00:00:00 +0000"})`
   produces a tombstone whose reflog reads
   `stack-tombstones/probe@{1577836800}`, which `git reflog show --date=unix`
-  confirms. The alternative was a real sleep or a hand-written reflog file,
-  both of which test the fixture rather than the code. Impact: the
-  expired-tombstone scenario builds a tombstone older than any window the suite
-  configures in milliseconds, and the assertion cannot drift with the clock
-  because the instant is a named constant in the fixture
-  (`_TOMBSTONE_WRITTEN_ON`). This is the one place a test reaches into Git's
-  reflog plumbing on purpose, and the Given step asserts the result through the
-  production `expired()` before the scenario runs, so a fixture that stopped
-  working would fail loudly rather than pass vacuously.
+  confirms. The alternative was a real sleep or a handwritten reflog file, both
+  of which test the fixture rather than the code. Impact: the expired-tombstone
+  scenario builds a tombstone older than any window the suite configures in
+  milliseconds, and the assertion cannot drift with the clock because the
+  instant is a named constant in the fixture (`_TOMBSTONE_WRITTEN_ON`). This is
+  the one place a test reaches into Git's reflog plumbing on purpose, and the
+  Given step asserts the result through the production `expired()` before the
+  scenario runs, so a fixture that stopped working would fail loudly rather
+  than pass vacuously.
 - Observation: the store's reads were half-implemented on the writer, and no
   unit test could see it. Evidence: `rescuable`, `expired`, and `expiry` are
   declared on `GitStackRecordReader`, but the private helpers they call
@@ -5002,6 +5136,24 @@ Stop and escalate rather than improvising when any of these is reached.
   flagged. Impact: the lever is a split at a recognizable seam, taken early
   enough that the hosted check never reads the flag, since the pull request's
   CodeScene result cannot be argued down after the fact.
+
+- Observation: the same module can be restructured twice between a branch and
+  its base, and the second restructuring is invisible to a plan that names
+  files rather than responsibilities. Evidence: this branch split the pre-split
+  `git_donkey/plonk.py` into `plonk_cleanup.py`, `plonk_logging.py`, and
+  `plonk_worktree_adapter.py`, and `origin/main` meanwhile split the same file
+  into `plonk_cleanup.py`, `plonk_completion.py`, `plonk_adapters.py`, and
+  `plonk_workflow.py`; the branch was 147 commits ahead and 76 behind, and the
+  pull request had been `CONFLICTING` since the last merge. Both sides had a
+  `plonk_cleanup.py`, so Git offered an add/add conflict over a file whose two
+  versions shared a name and almost nothing else. Impact: the record lifecycle
+  was ported onto main's structure by reading both `plonk_cleanup.py` files in
+  full and placing each of this branch's helpers against the module main had
+  made responsible for its subject; the two modules main's structure subsumes
+  were deleted, not merged. A plan that says "split `plonk.py` along a seam"
+  and a base that splits the same file along another seam produce a conflict no
+  textual merge can resolve, and the only safe resolution starts from which
+  responsibilities each side's modules own.
 
 ## Decision log
 

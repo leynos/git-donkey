@@ -130,6 +130,7 @@ class ScriptedForge(wheresat_github.WheresatGitHub):
     """
 
     def __init__(self, pull: ParentPullRequest) -> None:
+        """Hold the one pull request every question is answered from."""
         self.pull = pull
 
     @typ.override

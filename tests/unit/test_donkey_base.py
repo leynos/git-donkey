@@ -200,6 +200,7 @@ def test_a_trunk_the_repository_will_not_resolve_is_not_a_trunk(
     context.repo_home.git.update_ref("refs/remotes/origin/main", head)
 
     def unresolvable(_rev: str) -> typ.NoReturn:
+        """Make the trunk read raise the way GitPython reports an unknown ref."""
         msg = "unknown revision or path not in the working tree"
         raise BadName(msg)
 
