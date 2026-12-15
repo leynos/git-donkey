@@ -69,6 +69,26 @@ class ParentHead:
     ref: str | None
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _ParentIdentity:
+    """How a child's record names the parent the lower rungs search by.
+
+    Parameters
+    ----------
+    spelling : str
+        The name the rungs search by: a local branch's own name, or the full
+        ref path a record stored for a remote-tracking ref.
+    is_remote_tracking : bool
+        Whether ``spelling`` is a remote-tracking ref path rather than a local
+        branch's name, which is what decides whether the tombstone rung is
+        skipped.
+
+    """
+
+    spelling: str
+    is_remote_tracking: bool
+
+
 def parent_head(
     graph: WheresatGraph,
     records: stack_store.StackRecordReader,
@@ -99,19 +119,19 @@ def parent_head(
     """
     if fetched is not None:
         return fetched, None
-    recorded = _recorded_parent(record)
-    if recorded is None:
+    identity = _parent_identity(record)
+    if identity is None:
         return None, None
-    if recorded.startswith(_REMOTE_TRACKING_PREFIX):
+    if identity.is_remote_tracking:
         # The record named the remote-tracking ref itself, so that ref is the
         # parent's head and stays the answer below the fetched rung: no local
         # branch of that name is implied, and the tombstone keyed by one
         # describes a different branch's death.
-        return _remote_tracked_head(graph, recorded)
-    head, reason = _tombstoned_head(records, _branch_identity(recorded))
+        return _remote_tracked_head(graph, identity.spelling)
+    head, reason = _tombstoned_head(records, identity.spelling)
     if head is not None or reason is not None:
         return head, reason
-    return _remote_tracked_head(graph, _branch_identity(recorded))
+    return _remote_tracked_head(graph, identity.spelling)
 
 
 def _tombstoned_head(
@@ -176,16 +196,22 @@ def _remote_tracked_head(
     return ParentHead(commit, ref), None
 
 
-def parent_branch(record: stack_records.RecordResult) -> str | None:
-    """Return the local parent branch the child's record names, when it names one.
+def _parent_identity(record: stack_records.RecordResult) -> _ParentIdentity | None:
+    """Return how the child's record names its parent, when it names one.
 
     A record written after the parent was opened names a pull request instead,
     and a pull request is not a ref: nothing local says where that parent's tip
     was, so such a run has no parent head to offer the gates.
 
-    A record that named a remote-tracking ref is answered with ``None`` too: the
-    value names no local branch, and the ladder reads the ref it does name
-    through :func:`_recorded_parent` rather than through this local name.
+    A record written from a qualified base stores that ref spelling, because the
+    value is the base **as it resolved**. The tombstone and the remote-tracking
+    ref are both keyed by the branch's own name, so the ``refs/heads/`` prefix
+    is stripped before either is looked up: without it, a parent recorded as
+    ``refs/heads/topic`` would look under
+    ``refs/stack-tombstones/refs/heads/topic`` and miss the tip ``git plonk``
+    preserved for ``topic``. A ``refs/remotes/`` value keeps its full spelling,
+    because it is the ref the parent's tip is read from rather than a local
+    branch's name.
 
     Parameters
     ----------
@@ -194,62 +220,18 @@ def parent_branch(record: stack_records.RecordResult) -> str | None:
 
     Returns
     -------
-    str | None
-        The parent branch name, or ``None`` when the record names none.
-
-    """
-    recorded = _recorded_parent(record)
-    if recorded is None or recorded.startswith(_REMOTE_TRACKING_PREFIX):
-        return None
-    return _branch_identity(recorded)
-
-
-def _recorded_parent(record: stack_records.RecordResult) -> str | None:
-    """Return the parent ref value the child's record stores, if it names one.
-
-    The value is returned as it was stored, because a ``refs/remotes/``
-    spelling names the remote-tracking ref the parent's tip is read from and
-    must not be reduced to a local branch name first.
-
-    Parameters
-    ----------
-    record : stack_records.RecordResult
-        The child's record, as it was read.
-
-    Returns
-    -------
-    str | None
-        The stored parent ref, or ``None`` when the record names no branch.
+    _ParentIdentity | None
+        The spelling to search by and whether it names a remote-tracking ref, or
+        ``None`` when the record names no parent branch.
 
     """
     match record:
         case stack_records.StackRecord(
             parent=stack_records.StackParent(branch=str() as branch)
         ):
-            return branch
-    return None
-
-
-def _branch_identity(parent: str) -> str:
-    """Return the local branch name a record's stored parent ref names.
-
-    A record written from a qualified base stores that ref spelling, because
-    the value is the base **as it resolved**. The tombstone and the
-    remote-tracking ref are both keyed by the branch's own name, so the
-    ``refs/heads/`` prefix is stripped before either is looked up: without it,
-    a parent recorded as ``refs/heads/topic`` would look under
-    ``refs/stack-tombstones/refs/heads/topic`` and miss the tip ``git plonk``
-    preserved for ``topic``.
-
-    A ``refs/remotes/`` value is not a local branch, and a caller that reaches
-    this with one is asking about a branch the value does not describe; the
-    ladder reads such a value as the ref it names instead.
-
-    Returns
-    -------
-    str
-        The branch's own name, or the value unchanged when it names no local
-        branch.
-
-    """
-    return parent.removeprefix("refs/heads/")
+            pass
+        case _:
+            return None
+    if branch.startswith(_REMOTE_TRACKING_PREFIX):
+        return _ParentIdentity(branch, is_remote_tracking=True)
+    return _ParentIdentity(branch.removeprefix("refs/heads/"), is_remote_tracking=False)

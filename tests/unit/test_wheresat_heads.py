@@ -62,17 +62,41 @@ class _Graph:
 class _Records:
     """A record reader that knows only the tombstones it was given.
 
+    ``StackRecordReader`` is a protocol of six reads, and the ladder's tombstone
+    rung puts one of them. The others are reached only through the cast at the
+    call site, which is what makes the omissions a deliberate answer rather than
+    a double grown until it stopped complaining.
+
     Parameters
     ----------
     tombstones : dict[str, str]
         One preserved tip per local branch, keyed by the branch's own name.
+    fault : str | None
+        The fault the tombstone read raises, or ``None`` to answer.
 
     """
 
     tombstones: dict[str, str]
+    fault: str | None = None
 
     def tombstone(self, branch: str) -> str | None:
-        """Return the tip preserved for ``branch``, if one was."""
+        """Return the tip preserved for ``branch``, or report the configured fault.
+
+        Returns
+        -------
+        str | None
+            The preserved tip, or ``None`` when this double has none for the
+            branch.
+
+        Raises
+        ------
+        stack_store.StackRecordError
+            If a fault was configured, which is how a case pins what the ladder
+            does with a tombstone it could not read.
+
+        """
+        if self.fault is not None:
+            raise stack_store.StackRecordError(self.fault)
         return self.tombstones.get(branch)
 
 
@@ -101,8 +125,8 @@ def _head(
     )
 
 
-def test_a_qualified_parent_ref_names_the_branch_it_qualifies() -> None:
-    """A record storing ``refs/heads/topic`` names the branch ``topic``.
+def test_a_qualified_parent_ref_searches_by_the_branch_it_qualifies() -> None:
+    """A record storing ``refs/heads/topic`` searches as the branch ``topic``.
 
     The tombstone and the remote-tracking ref are keyed by the branch's own
     name, so a record that stored a qualified spelling would look under
@@ -110,29 +134,41 @@ def test_a_qualified_parent_ref_names_the_branch_it_qualifies() -> None:
     preserved for ``topic``. The stored spelling is kept; only the identity the
     ladder searches by is derived from it.
     """
-    assert wheresat_heads.parent_branch(_record("refs/heads/topic")) == "topic", (
-        "the branch identity is what the tombstone and the ref are keyed by"
-    )
+    tip = "6" * 40
+
+    head, _ = _head(_Graph({}), _Records({"topic": tip}), "refs/heads/topic")
+
+    assert head == wheresat_heads.ParentHead(
+        tip, stack_records.tombstone_ref_path("topic")
+    ), "the tip is found under the branch's own name, not the qualified one"
 
 
-def test_a_plain_parent_ref_is_returned_unchanged() -> None:
-    """A record naming a bare branch is not rewritten."""
-    assert wheresat_heads.parent_branch(_record("topic")) == "topic", (
-        "a bare branch name is already the identity and is returned as given"
-    )
+def test_a_plain_parent_ref_searches_by_itself() -> None:
+    """A record naming a bare branch is not rewritten before it is searched."""
+    tip = "7" * 40
+
+    head, _ = _head(_Graph({}), _Records({"topic": tip}), "topic")
+
+    assert head == wheresat_heads.ParentHead(
+        tip, stack_records.tombstone_ref_path("topic")
+    ), "a bare branch name is already the identity"
 
 
-def test_a_remote_qualified_parent_names_no_local_branch() -> None:
-    """A remote-qualified parent must not select an unrelated local branch.
+def test_a_remote_qualified_parent_does_not_select_an_unrelated_local_branch() -> None:
+    """A remote-qualified parent must not resolve to a same-named local branch.
 
     ``refs/remotes/origin/topic`` names a remote-tracking ref, not the local
-    branch ``topic``. Decoding the ``refs/heads/`` prefix only is what keeps a
-    remote-qualified record from resolving to a same-named local branch's
-    tombstone.
+    branch ``topic``, so the tombstone kept for a local branch of that name
+    describes some other branch's death and is not the record's parent.
     """
-    assert wheresat_heads.parent_branch(_record("refs/remotes/origin/topic")) is None, (
-        "a remote-tracking parent is not a local branch's identity"
+    unrelated = "8" * 40
+
+    head, reason = _head(
+        _Graph({}), _Records({"topic": unrelated}), "refs/remotes/origin/topic"
     )
+
+    assert head is None, "the local branch's tombstone is not this record's parent"
+    assert reason is None, "and skipping it is an absence rather than a fault"
 
 
 def test_a_recorded_remote_tracking_parent_supplies_its_own_tip() -> None:
@@ -208,6 +244,30 @@ def test_a_recorded_remote_tracking_parent_that_cannot_be_read_is_a_fault() -> N
     assert reason is not None, "a fault is reported rather than swallowed"
     assert recorded in reason, (
         f"and the reason names the ref that could not be read, got: {reason!r}"
+    )
+
+
+def test_a_tombstone_that_cannot_be_read_stops_the_ladder() -> None:
+    """A tombstone read that faults is reported rather than fallen through.
+
+    "No tombstone" and "the tombstone would not open" are different answers
+    (INV-5): the first falls through to the remote-tracking rung, and the second
+    must not, because a ref that could not be read is a question this run could
+    not put rather than an absence it can report.
+    """
+    local = "refs/heads/topic"
+    remote_tip = "5" * 40
+
+    head, reason = _head(
+        _Graph({"refs/remotes/origin/topic": remote_tip}),
+        _Records({}, fault="the tombstone would not open"),
+        local,
+    )
+
+    assert head is None, "a fault offers no head, even when a lower rung could"
+    assert reason is not None, "and the fault is reported"
+    assert "the tombstone would not open" in reason, (
+        f"the reason carries Git's own explanation, got: {reason!r}"
     )
 
 
