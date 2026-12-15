@@ -37,7 +37,7 @@ import typing as typ
 
 from git import Repo
 
-from git_donkey import observability, wheresat_refs, wheresat_writes
+from git_donkey import observability, stack_records, wheresat_refs, wheresat_writes
 from tests import git_repo_helpers
 from tests.unit.wheresat_helpers import (
     PR_IDENTITY,
@@ -372,6 +372,64 @@ def test_a_head_no_ref_holds_reports_every_attempt(
     )
     assert recording_recorder.error_kinds(_FETCH) == ["git_command_error"], (
         "a refused fetch is a Git failure rather than an API one"
+    )
+
+
+def test_the_branch_rung_answers_when_the_pull_ref_names_another_commit(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A successful fetch of the wrong commit is not the answer.
+
+    A fork repository that carries its own pull request of the same number
+    serves a ``refs/pull/<N>/head`` that points at an unrelated commit. The
+    pull ref fetches successfully, so a run that accepted the first fetch
+    would refuse the head as moved and never try the branch the docstring names
+    as the fallback for exactly this repository. The rung whose commit matches
+    the payload is the one that answers.
+    """
+    origin = _origin(tmp_path)
+    head = _published(origin, _BRANCH_REF)
+    _published(origin, _PULL_REF)
+    repo = _checkout(tmp_path)
+
+    fetched = _fetch(repo, _parent(head_sha=head))
+
+    assert fetched.fault is None, "the head branch holds the head, so the run answers"
+    assert fetched.parent is not None, "a fetch that answered has the payload"
+    assert _cache_ref(repo) == head, (
+        "the cache should hold the reported head, not the pull ref's other commit"
+    )
+
+
+def test_a_parent_in_a_dot_prefixed_repository_is_a_fault_not_a_crash(
+    tmp_path: pathlib.Path, recording_recorder: RecordingRecorder
+) -> None:
+    """``owner/.github`` is a valid GitHub repository but no ref path component.
+
+    GitHub allows a repository whose name begins with a dot, and a ref
+    component may not. So the cache ref cannot be built for such a parent, and
+    the run has no head to reason from: reporting that as a fetch fault exits
+    with the indeterminate status the rest of the run's unanswered questions
+    carry, where letting the ``ValueError`` escape would abort the command
+    without a report at all.
+    """
+    origin = _origin(tmp_path)
+    head = _published(origin, _PULL_REF)
+    repo = _checkout(tmp_path, url="https://github.com/acme/.github")
+    identity = stack_records.PullRequestIdentity(repository="acme/.github", number=7)
+
+    fetched = _fetch(
+        repo,
+        _parent(identity=identity, head_sha=head, head_repository="acme/.github"),
+    )
+
+    assert fetched.parent is None, "a ref that cannot be built yields no head"
+    assert fetched.fault is not None, "and the run says so"
+    assert "acme/.github" in fetched.fault, (
+        f"the refusal should name the parent repository; it says {fetched.fault!r}"
+    )
+    assert recording_recorder.outcomes(_FETCH) == ["failure"], (
+        "the run should record that the fetch produced no head"
     )
 
 

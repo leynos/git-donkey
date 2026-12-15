@@ -96,6 +96,14 @@ _NO_HEAD: typ.Final = (
 )
 """Why the head could not be fetched from the repository that holds it."""
 
+_NO_HEAD_REF: typ.Final = (
+    "the parent's head was not fetched: the cache ref for a parent in "
+    "{repository} cannot be built, because GitHub allows a repository name "
+    "that begins with a dot and Git allows no ref component that does, so the "
+    "run has no evidence of where the parent's work begins"
+)
+"""Why a parent whose repository cannot name a cache ref has no head."""
+
 _MOVED_HEAD: typ.Final = (
     "the parent's head was not used: {identity} reports its head as {reported} "
     "but fetching it produced {fetched}, so the head moved while the run was "
@@ -468,7 +476,9 @@ def fetch_parent_head(
         no head to reason from.
 
     """
-    destination = wheresat_refs.parent_head_ref(parent.identity)
+    destination = _cache_destination(parent)
+    if destination is None:
+        return _unnamed_head(parent)
     writer = wheresat_refs.GitWheresatRefWriter(repo)
     if writer.commit_at(destination) == parent.head_sha:
         _observe(_FETCH_OPERATION, "success")
@@ -482,6 +492,25 @@ def fetch_parent_head(
         return ParentHeadFetch(
             fault=_NO_REMOTE.format(repository=parent.head_repository)
         )
+    return _fetch_from(writer, parent, remote, destination)
+
+
+def _fetch_from(
+    writer: wheresat_refs.GitWheresatRefWriter,
+    parent: wheresat_records.ParentPullRequest,
+    remote: str,
+    destination: wheresat_refs.EvidenceRef,
+) -> ParentHeadFetch:
+    """Return the result of fetching the head from the remote that holds it.
+
+    Returns
+    -------
+    ParentHeadFetch
+        The payload when a rung fetched the reported head, or the reason none
+        did — every rung's refusal, or the first commit a rung fetched that the
+        payload does not name.
+
+    """
     commit, failures = _fetched_commit(writer, parent, remote, destination)
     if commit is None:
         return _fetch_failed(parent, remote, failures)
@@ -516,6 +545,17 @@ def _fetched_commit(
     is held to, so the second attempt widens where the head may be found
     without widening what the head may be.
 
+    A rung that fetches a commit the payload does not name does not end the
+    search: a fork that carries its own pull request of the same number serves
+    a ``refs/pull/<N>/head`` pointing at an unrelated commit, and accepting it
+    would refuse a head the branch rung could have found. The first
+    mismatching commit is kept, so a head that really moved is still reported
+    as moved when no rung agrees with the payload.
+
+    ``fetch_evidence`` deletes a destination that holds a different commit, so
+    a second attempt starts from a clean cache rather than from the first
+    rung's wrong answer.
+
     Parameters
     ----------
     writer : wheresat_refs.GitWheresatRefWriter
@@ -530,8 +570,9 @@ def _fetched_commit(
     Returns
     -------
     tuple[str | None, tuple[str, ...]]
-        The fetched commit, or ``None`` with one refusal per ref that was
-        tried.
+        The commit a rung fetched that matches the payload, or the first
+        commit fetched that does not when none does; and one refusal or
+        mismatch per ref that was tried.
 
     """
     identity = parent.identity
@@ -540,6 +581,7 @@ def _fetched_commit(
         f"refs/heads/{parent.head_ref}",
     )
     failures: list[str] = []
+    mismatched: str | None = None
     for source_ref in source_refs:
         try:
             commit = writer.fetch_evidence(
@@ -548,8 +590,53 @@ def _fetched_commit(
         except (wheresat_refs.WheresatRefError, ValueError) as exc:
             failures.append(f"{source_ref}: {exc}")
             continue
-        return commit, tuple(failures)
-    return None, tuple(failures)
+        if commit == parent.head_sha:
+            return commit, tuple(failures)
+        mismatched = mismatched or commit
+        failures.append(f"{source_ref}: fetched {commit}, not the reported head")
+    return mismatched, tuple(failures)
+
+
+def _cache_destination(
+    parent: wheresat_records.ParentPullRequest,
+) -> wheresat_refs.EvidenceRef | None:
+    """Return the cache ref the head is fetched into, or ``None`` when none may be.
+
+    The ref is built from the pull request's identity, and a component of that
+    identity may not name a ref path component: GitHub allows a repository
+    called ``.github``, and Git does not allow a ref component that begins with
+    a dot. Such a parent is one the run cannot cache a head for, which is a
+    fault about the fetch rather than a crash on the way to it.
+
+    Returns
+    -------
+    wheresat_refs.EvidenceRef | None
+        The destination ref, or ``None`` when the parent's identity cannot name
+        one.
+
+    """
+    try:
+        return wheresat_refs.parent_head_ref(parent.identity)
+    except ValueError:
+        return None
+
+
+def _unnamed_head(parent: wheresat_records.ParentPullRequest) -> ParentHeadFetch:
+    """Return the fetch result of a parent whose cache ref cannot be built.
+
+    The identity is reported as it is, so an operator can see which repository
+    name Git would not store. It is a fault of the fetch, with the class a Git
+    refusal carries, because the run has no head to reason from in either case.
+
+    Returns
+    -------
+    ParentHeadFetch
+        The refusal, naming the repository whose ref could not be built.
+
+    """
+    _observe(_FETCH_OPERATION, "failure", error_kind="git_command_error")
+    reason = _NO_HEAD_REF.format(repository=parent.head_repository)
+    return ParentHeadFetch(fault=reason, error_kind="git_command_error")
 
 
 def _fetch_failed(
