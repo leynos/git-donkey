@@ -19,8 +19,14 @@ Run this module directly with pytest::
 
 from __future__ import annotations
 
+from git_donkey.wheresat_faults import Fault
 from git_donkey.wheresat_policy import apply_collection_faults
-from git_donkey.wheresat_records import Established, Indeterminate, Unresolved
+from git_donkey.wheresat_records import (
+    Established,
+    EvidenceTier,
+    Indeterminate,
+    Unresolved,
+)
 from tests.unit.wheresat_helpers import assessment_of, permissive
 from tests.unit.wheresat_variants import with_candidates
 
@@ -50,16 +56,63 @@ def test_a_collection_fault_turns_a_refusal_into_could_not_tell() -> None:
     assert forced.gates == refused.gates, "and so are the gates it was judged by"
 
 
-def test_a_collection_fault_leaves_an_established_boundary_alone() -> None:
-    """An established boundary survives: its gates were all answered."""
+def test_a_weaker_source_fault_leaves_an_established_boundary_alone() -> None:
+    """A fault in a source that could only name a weaker boundary changes nothing.
+
+    The corpus establishes from a stack record, which is attested evidence: a
+    source that could at most have named inferred or derived evidence cannot
+    outrank the boundary, so its silence says nothing the answer rested on.
+    """
+    established = assessment_of(permissive())
+    assert isinstance(established, Established), "the corpus starts established"
+
+    for tier in (EvidenceTier.INFERRED, EvidenceTier.DERIVED):
+        fault = Fault(
+            f"the {tier.value} source could not be read", "git_command_error", tier=tier
+        )
+        forced = apply_collection_faults(established, (fault,))
+
+        assert forced is established, (
+            f"a fault at {tier.value} tier cannot outrank an attested boundary"
+        )
+
+
+def test_a_same_rank_source_fault_forces_could_not_tell() -> None:
+    """A fault that could name an equal boundary overturns an establishment.
+
+    The unread source could have carried an attested boundary of its own, which
+    would either answer the same commit or make the answer an ambiguity. The
+    run has not earned its answer while that source is unread.
+    """
+    established = assessment_of(permissive())
+    assert isinstance(established, Established), "the corpus starts established"
+
+    fault = Fault(
+        "the record could not be read",
+        "stack_record_malformed",
+        tier=EvidenceTier.ATTESTED,
+    )
+    forced = apply_collection_faults(established, (fault,))
+
+    assert isinstance(forced, Indeterminate), (
+        "a fault at the selected support's tier can outrank it, so it cannot stand"
+    )
+    assert forced.reasons[0] == fault.reason, "the fault is what the report leads with"
+
+
+def test_an_unranked_fault_cannot_be_read_as_weaker() -> None:
+    """A fault this version cannot rank is treated as able to outrank.
+
+    A fault that does not say which tier it could have carried might have named
+    a stronger boundary, so the conservative reading is that it did.
+    """
     established = assessment_of(permissive())
     assert isinstance(established, Established), "the corpus starts established"
 
     forced = apply_collection_faults(established, ("another source was unreadable",))
 
-    assert forced is established, (
-        "the candidate that established the boundary passed every gate it "
-        "needed, and a fault in another source neither checked nor unchecked it"
+    assert isinstance(forced, Indeterminate), (
+        "an unranked fault might have outranked the boundary, so it cannot stand"
     )
 
 

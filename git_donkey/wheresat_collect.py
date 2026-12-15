@@ -54,6 +54,7 @@ from git_donkey import (
     wheresat_shared_record,
 )
 from git_donkey.wheresat_errors import ShallowHistoryError, WheresatGraphError
+from git_donkey.wheresat_faults import Fault
 from git_donkey.wheresat_records import (
     TIERS,
     BoundaryRequest,
@@ -84,19 +85,6 @@ _COLLECTION: typ.Final[observability.Operation] = "evidence_collection"
 
 _TARGET_MERGE_BASE: typ.Final = "merge base of the target and the child"
 _PARENT_MERGE_BASE: typ.Final = "merge base of the parent head and the child"
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class Fault:
-    """A question the repository could not answer, and its class of failure.
-
-    The reason is prose for the report; the class is a bounded label for the
-    recorder. They are kept together so a rung that fails returns one value
-    rather than two parallel lists that can drift apart.
-    """
-
-    reason: str
-    error_kind: observability.ErrorKind
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -178,17 +166,17 @@ class CollectionResult:
     ----------
     candidates : tuple[Candidate, ...], optional
         The candidates this rung found, in the order it found them.
-    indeterminate_reasons : tuple[str, ...], optional
-        Why the rung could not answer. A rung that answered with no candidates
-        reports nothing here: finding no evidence is an answer, and a fault is
-        not.
+    faults : tuple[Fault, ...], optional
+        Why the rung could not answer, each carrying the tier the rung could
+        have named. A rung that answered with no candidates reports nothing
+        here: finding no evidence is an answer, and a fault is not.
     error_kind : observability.ErrorKind | None, optional
         The bounded class of the failure, when there was one.
 
     """
 
     candidates: tuple[Candidate, ...] = ()
-    indeterminate_reasons: tuple[str, ...] = ()
+    faults: tuple[Fault, ...] = ()
     error_kind: observability.ErrorKind | None = None
 
 
@@ -224,7 +212,7 @@ class CollectedEvidence:
     candidates: tuple[Candidate, ...]
     parent_head: ParentHead | None
     recorded_from: str | None
-    faults: tuple[str, ...] = ()
+    faults: tuple[Fault, ...] = ()
     warnings: tuple[str, ...] = ()
     capped: bool = False
 
@@ -254,7 +242,8 @@ def _record_evidence(context: CollectionContext) -> CollectionResult:
                 f"the stack record for {context.request.branch} is unusable: {reason}"
             )
             return CollectionResult(
-                indeterminate_reasons=(reason,), error_kind="stack_record_malformed"
+                faults=(_record_fault(reason),),
+                error_kind="stack_record_malformed",
             )
     return CollectionResult()
 
@@ -524,10 +513,31 @@ def collect_evidence(
         candidates=kept,
         parent_head=prepared.parent_head,
         recorded_from=_recorded_from(prepared.record),
-        faults=faults + rung_faults + cap_faults,
+        faults=(
+            *_unranked(faults),
+            *rung_faults,
+            *_unranked(cap_faults),
+        ),
         warnings=prepared.scan.warnings,
         capped=capped,
     )
+
+
+def _unranked(faults: cabc.Sequence[str]) -> tuple[Fault, ...]:
+    """Return prose faults as faults with no tier this module can name.
+
+    The parent head and the candidate bound are not evidence rungs: they carry
+    no kind whose tier could say what a failure could have named. They are
+    tagged with no tier, which the policy reads as able to outrank anything —
+    the conservative answer for a source whose reach is unknown.
+
+    Returns
+    -------
+    tuple[Fault, ...]
+        One untiered fault per prose reason.
+
+    """
+    return tuple(Fault(reason, "git_command_error") for reason in faults)
 
 
 def _asked_for(
@@ -617,7 +627,7 @@ def _capped(
 def _rung_results(
     context: CollectionContext,
     sources: cabc.Sequence[tuple[EvidenceKind, EvidenceSource]],
-) -> tuple[tuple[Candidate, ...], tuple[str, ...]]:
+) -> tuple[tuple[Candidate, ...], tuple[Fault, ...]]:
     """Return every rung's candidates and every fault, recording as it goes.
 
     Parameters
@@ -629,17 +639,21 @@ def _rung_results(
 
     Returns
     -------
-    tuple[tuple[Candidate, ...], tuple[str, ...]]
-        The candidates every rung produced, and the reasons each rung could not
-        answer. One bounded observation is recorded per rung either way.
+    tuple[tuple[Candidate, ...], tuple[Fault, ...]]
+        The candidates every rung produced, and the faults each rung reported,
+        each tagged with the tier its kind could have named. One bounded
+        observation is recorded per rung either way.
 
     """
     candidates: list[Candidate] = []
-    faults: list[str] = []
+    faults: list[Fault] = []
     for kind, source in sources:
         result = source(context)
         candidates.extend(result.candidates)
-        faults.extend(result.indeterminate_reasons)
+        faults.extend(
+            dataclasses.replace(fault, tier=fault.tier or TIERS[kind])
+            for fault in result.faults
+        )
         _observe(kind, _outcome_of(result), error_kind=result.error_kind)
     return tuple(candidates), tuple(faults)
 
@@ -684,7 +698,8 @@ def _record_candidate(
             f"that value"
         )
         return CollectionResult(
-            indeterminate_reasons=(reason,), error_kind="stack_record_malformed"
+            faults=(_record_fault(reason),),
+            error_kind="stack_record_malformed",
         )
     source = stack_records.base_ref_path(context.request.branch)
     return CollectionResult((candidate_for(base, kind, source=source),))
@@ -738,17 +753,47 @@ def ask[Answer](
 def _result(
     candidates: cabc.Sequence[Candidate], faults: cabc.Sequence[Fault]
 ) -> CollectionResult:
-    """Return one rung's result, labelled with the class of failure it saw."""
+    """Return one rung's result, labelled with the class of failure it saw.
+
+    Each fault keeps the tier it arrived with, which is ``None`` for a rung
+    that did not tag one; the caller that knows the rung's kind fills it in.
+
+    Returns
+    -------
+    CollectionResult
+        The rung's candidates, its faults, and the class of the first one.
+
+    """
     return CollectionResult(
         candidates=tuple(candidates),
-        indeterminate_reasons=tuple(fault.reason for fault in faults),
+        faults=tuple(faults),
         error_kind=faults[0].error_kind if faults else None,
+    )
+
+
+def _record_fault(reason: str) -> Fault:
+    """Return a fault of the stack-record rung, tagged as the evidence it carries.
+
+    A record is attested evidence whether it was written at birth or refreshed,
+    so a record that cannot be read is a fault that could have named an attested
+    boundary: it must be able to overturn one.
+
+    Returns
+    -------
+    Fault
+        The fault, tagged as attested evidence.
+
+    """
+    return Fault(
+        reason,
+        "stack_record_malformed",
+        tier=TIERS[EvidenceKind.STACK_RECORD_BIRTH],
     )
 
 
 def _outcome_of(result: CollectionResult) -> observability.Outcome:
     """Return the bounded outcome one rung's result is recorded as."""
-    if result.indeterminate_reasons:
+    if result.faults:
         return "failure"
     return "success" if result.candidates else "empty"
 

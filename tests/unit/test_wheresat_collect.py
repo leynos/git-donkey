@@ -447,7 +447,7 @@ def test_a_rung_that_fills_the_bound_is_reported_as_a_cut_set(tmp_path: Path) ->
         "the rung offered more than the bound, so a cut is what was measured"
     )
     bound = str(wheresat_collect.MAX_CANDIDATES)
-    assert any(bound in fault for fault in collected.faults), (
+    assert any(bound in fault.reason for fault in collected.faults), (
         "the reason names the bound the set was cut at"
     )
 
