@@ -89,9 +89,9 @@ anchor and nothing more.
 A tombstone is the ref `refs/stack-tombstones/<encoded-branch>`, alone. It
 names the tip the branch had when it was deleted, and it carries no
 configuration of its own: `git plonk` writes the tombstone _before_ it deletes
-the branch, while the branch still names that tip, so the tombstone deliberately
-holds nothing but the commit and leaves the live record and its section to be
-cleared once the deletion has happened.
+the branch, while the branch still names that tip, so the tombstone
+deliberately holds nothing but the commit and leaves the live record and its
+section to be cleared once the deletion has happened.
 
 `<encoded-branch>` is the branch name percent-encoded into a single ref path
 component: `%` becomes `%25`, then `/` becomes `%2F`, so a branch named
@@ -115,7 +115,7 @@ object IDs are full, never abbreviated; a record that named an abbreviation
 would stop resolving as soon as an unrelated object shared the prefix.
 
 The branch name in a `v1:branch:` value is a ref name, not a branch short name.
-It is stored as the base resolved, after the one normalisation the resolver
+It is stored as the base resolved, after the one rewriting step the resolver
 applies: a qualified base such as `origin/main` whose remote-tracking ref
 exists is rewritten to its canonical form `refs/remotes/origin/main` before the
 record is written, while a `refs/` value, a local branch name such as `main`,
@@ -140,11 +140,11 @@ particular namespace.
   concurrent writer loses rather than silently overwriting.
 - **Death — `git plonk`.** Before deleting a branch it preserves that branch's
   tip by writing `refs/stack-tombstones/<encoded-branch>`, deletes the branch,
-  and clears the live record once the branch has gone. On every completed run
-  — every mode but `--soft`, which leaves Git state untouched — it sweeps
-  records orphaned by a plain `git branch -d`, and prunes tombstones older than
-  the retention window. Cleanup is already plonk's job; this makes it the
-  garbage collector for the stack namespace too.
+  and clears the live record once the branch has gone. On every completed run —
+  every mode but `--soft`, which leaves Git state untouched — it sweeps records
+  orphaned by a plain `git branch -d`, and prunes tombstones older than the
+  retention window. Cleanup is already plonk's job; this makes it the garbage
+  collector for the stack namespace too.
 
 A branch with no record of its own is still entombed. That is the common case,
 not an edge case: a parent created from the trunk is not itself stacked, so it

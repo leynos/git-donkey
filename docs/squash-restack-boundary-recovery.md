@@ -178,16 +178,15 @@ boundary under evaluation.
    tree `LANDED` carries and changes its own parent, because a commit that
    changes nothing replays nothing — an empty commit above the boundary can sit
    at `LANDED`'s tree without re-applying any of its work. The third check is
-   what answers a parent rewritten before
-   it was merged: the rewrite leaves the parent's old commits reached by
-   nothing, while the landed content survives in the range the child would
-   replay. `FAILED` when any check finds landed work inside the proposed replay
-   range; `INDETERMINATE` when `PARENT_HEAD` or `LANDED` is unknown, or when
-   the content comparison was never made. The gate is named for what it can
-   actually check: it cannot prove the suffix contains only child work, its
-   patch comparison is not injective, and a content match names a commit
-   without deciding that the commit is the boundary. That limitation is why it
-   is one gate among eight rather than the whole answer.
+   what answers a parent rewritten before it was merged: the rewrite leaves the
+   parent's old commits reached by nothing, while the landed content survives
+   in the range the child would replay. `FAILED` when any check finds landed
+   work inside the proposed replay range; `INDETERMINATE` when `PARENT_HEAD` or
+   `LANDED` is unknown, or when the content comparison was never made. The gate
+   is named for what it can actually check: it cannot prove the suffix contains
+   only child work, its patch comparison is not injective, and a content match
+   names a commit without deciding that the commit is the boundary. That
+   limitation is why it is one gate among eight rather than the whole answer.
 8. **`record-not-superseded`** — applies only to a stack-record candidate. The
    recorded child tip still exists and is an ancestor of the current
    `child_tip`, and no parent integration newer than the record is visible.
