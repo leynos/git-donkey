@@ -370,6 +370,7 @@ class _CandidateOutcome:
     branch_removed: bool = False
     entombed: bool = False
     entomb_failed: bool = False
+    record_cleared: bool = True
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -393,6 +394,7 @@ class _PlonkResult:
     failed_branch_deletions: tuple[str, ...] = ()
     entombed_branches: tuple[str, ...] = ()
     failed_entombments: tuple[str, ...] = ()
+    uncleared_records: tuple[str, ...] = ()
     swept_records: tuple[str, ...] = ()
     unrescuable_records: tuple[str, ...] = ()
     pruned_tombstones: tuple[str, ...] = ()
@@ -400,7 +402,11 @@ class _PlonkResult:
 
     def is_incomplete(self) -> bool:
         """Return whether an action the run was asked for did not happen."""
-        return bool(self.failed_branch_deletions or self.failed_entombments)
+        return bool(
+            self.failed_branch_deletions
+            or self.failed_entombments
+            or self.uncleared_records
+        )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

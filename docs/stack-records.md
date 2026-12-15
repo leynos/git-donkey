@@ -211,10 +211,10 @@ named, so the write the parent's record used to block now succeeds.
 
 The subset is still the invariant, and it is maintained by three mechanisms.
 The reader reports a record with no branch as orphaned and never uses it as
-evidence. `git plonk` sweeps orphans into tombstones on every run. And the
-writer still treats a Git refusal while creating an anchor as a conflict it
-reports rather than a crash, as a defensive check against a layout fault no
-encoding can cause.
+evidence. `git plonk` sweeps orphans into tombstones on every completed run —
+not `--soft`, which leaves Git state untouched. And the writer still treats a
+Git refusal while creating an anchor as a conflict it reports rather than a
+crash, as a defensive check against a layout fault no encoding can cause.
 
 ## Retention
 

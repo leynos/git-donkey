@@ -434,6 +434,7 @@ def _result_from(
         failed_branch_deletions=tuple(tally.failed_branch_deletions),
         entombed_branches=tuple(tally.entombed_branches),
         failed_entombments=tuple(tally.failed_entombments),
+        uncleared_records=tuple(tally.uncleared_records),
         swept_records=sweep.swept,
         unrescuable_records=sweep.unrescuable,
         pruned_tombstones=sweep.pruned,

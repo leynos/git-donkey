@@ -79,6 +79,9 @@ class _CleanupTally:
         Branches whose tip a tombstone preserved, before the deletion.
     failed_entombments : list[str]
         Branches whose tip could not be preserved, and which therefore survive.
+    uncleared_records : list[str]
+        Branches that were deleted while their live record could not be
+        cleared, leaving an orphan this run cannot repair.
     unverified_worktrees : list[_UnverifiedWorktree]
         Candidates no completion tier resolved. They are filled by the
         composition root rather than by the cleanup loop, because resolution
@@ -95,6 +98,7 @@ class _CleanupTally:
     failed_branch_deletions: list[str] = dataclasses.field(default_factory=list)
     entombed_branches: list[str] = dataclasses.field(default_factory=list)
     failed_entombments: list[str] = dataclasses.field(default_factory=list)
+    uncleared_records: list[str] = dataclasses.field(default_factory=list)
     unverified_worktrees: list[_UnverifiedWorktree] = dataclasses.field(
         default_factory=list
     )
@@ -220,7 +224,7 @@ def _preserve_tip(
 def _clear_record(
     removable: _RemovableCandidate,
     state: _SweepState,
-) -> None:
+) -> bool:
     """Clear the live record of a branch this run has just deleted.
 
     The deletion takes the branch's configuration with it, so what is left to
@@ -244,6 +248,12 @@ def _clear_record(
         Adapter, mode, options, and the record store the record is cleared
         through.
 
+    Returns
+    -------
+    bool
+        Whether the record was cleared. A ``False`` leaves an orphan whose
+        repair is owed by the run that made it.
+
     """
     branch_name = removable.candidate.branch_name
     try:
@@ -258,6 +268,8 @@ def _clear_record(
             f"{GIT_PLONK_PREFIX}: the record of '{branch_name}' could not be "
             f"cleared after its deletion: {exc}"
         )
+        return False
+    return True
 
 
 def _delete_candidate_branch(
@@ -321,8 +333,8 @@ def _delete_candidate_branch(
         return _CandidateOutcome(branch_deletion_failed=True, entombed=True)
     state.handled_branches.add(branch_name)
     _record_step("branch_deletion", "success", state.mode)
-    _clear_record(removable, state)
-    return _CandidateOutcome(branch_removed=True, entombed=True)
+    cleared = _clear_record(removable, state)
+    return _CandidateOutcome(branch_removed=True, entombed=True, record_cleared=cleared)
 
 
 def _clean_completed_candidate(
@@ -405,6 +417,8 @@ def _tally_candidate(
         _RemovalEvidence(pair.candidate.worktree_path, pair.evidence)
     )
     branch_name = pair.candidate.branch_name
+    if outcome.branch_removed and not outcome.record_cleared:
+        tally.uncleared_records.append(branch_name)
     if outcome.entombed and branch_name not in tally.entombed_branches:
         tally.entombed_branches.append(branch_name)
     if outcome.entomb_failed:

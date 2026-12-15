@@ -127,15 +127,16 @@ def test_a_record_that_cannot_be_cleared_is_reported_and_the_run_continues(
     capsys: pytest.CaptureFixture[str],
     recording_recorder: RecordingRecorder,
 ) -> None:
-    """A refused clear leaves an orphan for the sweep, so it is not fatal.
+    """A refused clear leaves an orphan, which makes the run incomplete.
 
     Clearing the record removes the anchor the deletion could not carry away,
-    and a refusal leaves a record with no branch — the INV-9 violation the next
-    run's sweep repairs. The run reports it and carries on: the branch this
-    candidate named is gone, so the work the run owes is done, and stopping
-    here would leave the rest of the candidates untouched. The refused clear is
-    recorded as a failure of the step that owns it rather than only logged, so
-    an operator sees it in the same place as every other refusal.
+    and a refusal leaves a record with no branch — the INV-9 violation the
+    sweep exists to repair. The run carries on rather than abandoning the
+    remaining candidates, but it does not report success: the sweep runs before
+    the removals, so this run cannot repair the orphan it just made and, on an
+    otherwise clean repository, no later run is scheduled to either. The branch
+    was deleted while its record survived, which is an action the run was asked
+    for and did not complete, so the status says so.
     """
     cleaned = candidate(WORKTREE_BRANCH, 123)
     records = RecordingStackStore(clear_failures=[cleaned.branch_name])
@@ -155,8 +156,9 @@ def test_a_record_that_cannot_be_cleared_is_reported_and_the_run_continues(
     assert result.entombed_branches == (cleaned.branch_name,), (
         "the tip is preserved and the branch is gone, so neither step failed"
     )
-    assert not result.is_incomplete(), (
-        "the leftover anchor is the sweep's to repair rather than a step owed"
+    assert result.is_incomplete(), (
+        "the branch was deleted while its record survived, which is a step the "
+        "run was asked for and did not complete"
     )
     require_stream(
         capsys.readouterr().err,
