@@ -323,6 +323,136 @@ def test_a_prune_that_cannot_delete_a_tombstone_reports_the_store_error(
     )
 
 
+def _interrupt_after_one_value(
+    store: stack_writes.GitStackRecordWriter,
+    record: stack_records.StackRecord,
+    values: dict[stack_records.RecordKey, str],
+) -> None:
+    """Write the record's first value through Git, then raise ``KeyboardInterrupt``.
+
+    Ctrl-C is not a store refusal: it is the person at the terminal stopping the
+    command, and it arrives between two Git commands rather than as one. The
+    first value is written for real so the state it leaves is the one an
+    interrupt after a partial write leaves: the anchor published and the
+    configuration incomplete.
+
+    Raises
+    ------
+    KeyboardInterrupt
+        Always, once the first value is written: this is the interrupt the
+        store is being asked to survive.
+
+    """
+    first = next(iter(values))
+    store.repo.git.config(
+        "--local", f"branch.{record.branch}.{first.value}", values[first]
+    )
+    raise KeyboardInterrupt
+
+
+def test_a_create_interrupted_part_way_removes_what_it_wrote(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ctrl-C after the anchor and one value must not leave half a record.
+
+    A ``KeyboardInterrupt`` bypasses the ``StackRecordError`` handlers, so
+    without a rollback of its own it would leave the anchor and a partial set of
+    values behind: a record a later create refuses and a later read reports as
+    malformed. The write is taken back as for any other failure, and the
+    interrupt is re-raised so the process still stops.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    monkeypatch.setattr(
+        stack_writes.GitStackRecordWriter,
+        "_write_configuration",
+        _interrupt_after_one_value,
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        make_writer(repo).create(make_record(CHILD, base))
+
+    assert anchor(repo, CHILD) is None, "the anchor this call created is gone"
+    assert not config_section(repo, CHILD), "and so is the value it wrote"
+    assert isinstance(
+        stack_store.GitStackRecordReader(repo).read(CHILD),
+        stack_records.RecordAbsent,
+    ), "so the branch reads back as having no record at all"
+
+
+def test_a_refresh_interrupted_part_way_restores_the_record_it_found(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ctrl-C during a refresh puts back the values and the anchor it replaced."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+    before = config_section(repo, CHILD)
+    moved = advance(repo)
+    monkeypatch.setattr(
+        stack_writes.GitStackRecordWriter,
+        "_write_configuration",
+        _interrupt_after_one_value,
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        store.refresh(make_record(CHILD, moved), expected_old=base)
+
+    assert anchor(repo, CHILD) == base, (
+        "the anchor is back at the commit the caller expected"
+    )
+    assert config_section(repo, CHILD) == before, (
+        "and the values the interrupted refresh replaced are back"
+    )
+    assert store.read(CHILD) == make_record(CHILD, base), (
+        "so the record reads back as the one the refresh found"
+    )
+
+
+def test_a_create_interrupted_while_retiring_a_tombstone_removes_what_it_wrote(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tombstone retirement is inside the create's commit boundary.
+
+    A tombstone is retired last because a live record beside it would describe
+    one branch as both live and deleted. An interrupt during that retirement is
+    therefore an uncommitted create: the anchor and the values go back, and the
+    tombstone that Git would not delete still describes the branch.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.preserve_tip(CHILD, base)
+
+    def interrupt_retirement(
+        _writer: stack_writes.GitStackRecordWriter, _: str
+    ) -> None:
+        """Stand in for a Ctrl-C during the tombstone's retirement."""
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        stack_writes.GitStackRecordWriter,
+        "_retire_tombstone",
+        interrupt_retirement,
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        store.create(make_record(CHILD, base))
+
+    assert anchor(repo, CHILD) is None, "the anchor this call created is gone"
+    assert not config_section(repo, CHILD), "and so are the values it wrote"
+    assert store.tombstone(CHILD) == base, (
+        "the tombstone the interrupted create could not retire still describes it"
+    )
+
+
 def test_a_create_that_cannot_retire_a_tombstone_removes_what_it_wrote(
     tmp_path: Path,
 ) -> None:

@@ -205,6 +205,11 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             branch is left as it was found rather than half recorded, and a
             create that cannot retire a tombstone leaves the branch described
             by that tombstone rather than by both it and a live record.
+        KeyboardInterrupt
+            If the process is interrupted after the anchor was published. The
+            same undo runs before the interrupt is re-raised, because Ctrl-C
+            arrives between two Git commands and would otherwise leave the
+            half-record the undo exists to prevent.
         ValueError
             If the record is not one this package's reader reads back, or the
             branch name would be unsafe in a ref path. Nothing has been
@@ -222,20 +227,16 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                 )
                 raise stack_store.StackRecordConflictError(msg)
         self._write_anchor(record, expected_old="")
+        # The anchor, the four values and the tombstone's retirement are one
+        # commit boundary. A partial set of keys reads back as a malformed
+        # record, the anchor is what makes the branch look recorded at all, and
+        # a live record beside a tombstone describes one branch as both live and
+        # deleted, so any failure among the three — including the Ctrl-C that
+        # bypasses the store's own errors — takes back what this call wrote.
         try:
             self._write_configuration(record, values)
-        except stack_store.StackRecordError:
-            # A partial set of keys reads back as a malformed record, and the
-            # anchor is what makes the branch look recorded at all, so both go.
-            self._undo_write(record, expected_old="", previous={})
-            raise
-        try:
             self._retire_tombstone(record.branch)
-        except stack_store.StackRecordError:
-            # A live record beside a tombstone describes one branch as both live
-            # and deleted, which is the state the create exists to end, so the
-            # create is taken back rather than left standing against a tombstone
-            # Git would not delete.
+        except (stack_store.StackRecordError, KeyboardInterrupt):
             self._undo_write(record, expected_old="", previous={})
             raise
 
@@ -264,6 +265,9 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             If a configuration value cannot be written. The values and the
             anchor are put back as this call found them, so a failed refresh
             leaves the record unrefreshed rather than half updated.
+        KeyboardInterrupt
+            If the process is interrupted after the anchor was moved. The same
+            repair runs before the interrupt is re-raised.
         ValueError
             If the record is not one this package's reader reads back, or the
             branch name would be unsafe in a ref path. Nothing has been
@@ -275,9 +279,11 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         self._write_anchor(record, expected_old=expected_old)
         try:
             self._write_configuration(record, values)
-        except stack_store.StackRecordError:
+        except (stack_store.StackRecordError, KeyboardInterrupt):
             # The record the caller found is put back rather than deleted, so a
-            # refresh that fails part way through changes nothing at all.
+            # refresh that fails part way through changes nothing at all. A
+            # Ctrl-C is undone the same way and then re-raised, because it is
+            # the process stopping rather than a refusal the caller can weigh.
             self._undo_write(record, expected_old=expected_old, previous=previous)
             raise
 
