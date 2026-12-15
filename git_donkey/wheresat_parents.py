@@ -425,10 +425,13 @@ def _walk(
     head ref is the child branch and whose head lives in the child's repository
     is the child's own, and GitHub is asked two
     more questions about it — whether it records the child in a stack, and, when
-    it records none, what the child's body claims — before the walk continues
-    past it. The first pull request that is not the child's own is the parent:
-    the commits above the boundary belong to the child's own pull request and
-    to nothing else, so a pull request that is not the child's own can only have
+    it records none, what the child's body claims. Every association is read
+    before one is reported, because the child can appear anywhere in the page;
+    reporting the first non-child association immediately would answer from an
+    inference while the stronger stack rung was still unasked. Only when no
+    stack and no body names a parent is the first pull request that is not the
+    child's own reported: the commits above the boundary belong to the child's
+    own pull request and to nothing else, so such a pull request can only have
     been reached through a commit the child inherited.
 
     A pull request associated with more than one of the child's commits is read
@@ -456,8 +459,15 @@ def _walk(
 
     """
     branch, repository = child
-    child_pull: ParentPullRequest | None = None
+    reads: list[ParentPullRequest] = []
     seen: set[stack_records.PullRequestIdentity] = set()
+    child_read = False
+    child_pull: ParentPullRequest | None = None
+    # Every association is read before any is reported, because the child's
+    # own pull request can appear anywhere in the page. Reporting the first
+    # non-child association as the parent would answer from an inference while
+    # the stronger rung — the stack GitHub records for the child — was still
+    # unasked, whenever the child was not the first association.
     for identity in _reported(page, commits):
         if identity in seen:
             continue
@@ -465,14 +475,16 @@ def _walk(
         read = _read(port, identity)
         if isinstance(read, ParentIdentification):
             return read
+        reads.append(read)
+        if not child_read and _is_the_child(read, branch=branch, repository=repository):
+            child_read = True
+            child_pull = read
+            beneath = _beneath_the_child(port, child_pull)
+            if beneath is not None:
+                return beneath
+    for read in reads:
         if not _is_the_child(read, branch=branch, repository=repository):
             return answered(read, "found")
-        if child_pull is not None:
-            continue
-        child_pull = read
-        beneath = _beneath_the_child(port, child_pull)
-        if beneath is not None:
-            return beneath
     return answered(None, "empty")
 
 

@@ -211,6 +211,45 @@ def test_a_native_stack_names_the_parent_before_the_walk_continues(
     assert not forge.bodies_read, "a stronger rung answered, so no body should be read"
 
 
+def test_a_stack_is_asked_before_a_non_child_association_is_reported(
+    recording_recorder: RecordingRecorder,
+) -> None:
+    """A stack GitHub records outranks an association reached through a commit.
+
+    The walk's stated order is strongest evidence first, and a stack is a
+    statement while an association is an inference from shared history. A
+    non-child pull request associated with the child's newest commit can be
+    reached before the child's own pull request appears, and reporting it as
+    the parent would answer from the weaker rung without ever asking the
+    stronger one. The child must therefore be found first, and its stack asked,
+    before any non-child association is reported.
+    """
+    forge = Forge(
+        payloads={
+            CHILD_IDENTITY: child_payload(stacked=True),
+            PARENT_IDENTITY: parent_payload(),
+            DECOY_IDENTITY: parent_pull_request(identity=DECOY_IDENTITY),
+        },
+        stacks={CHILD_IDENTITY: PARENT_IDENTITY},
+        page=association_page({
+            CHILD_TIP: (DECOY_IDENTITY,),
+            CHILD_BELOW: (CHILD_IDENTITY,),
+        }),
+    )
+    history = graph_over(CHILD_BELOW, CHILD_TIP)
+
+    identified = ask(
+        boundary_request(),
+        search_bounds(),
+        run=Run(history=history, opener=Opener(forge=forge)),
+    )
+
+    assert identified.parent is not None, "the stack should name the parent"
+    assert identified.parent.identity == PARENT_IDENTITY, (
+        "the stack answers before the decoy association is reported"
+    )
+
+
 def test_a_second_child_head_is_not_asked_for_a_stack(
     recording_recorder: RecordingRecorder,
 ) -> None:
