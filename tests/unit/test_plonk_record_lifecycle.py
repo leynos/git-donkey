@@ -26,6 +26,7 @@ from git_donkey import plonk, stack_store
 from tests.unit.plonk_cleanup_helpers import (
     RECORDED_TIP,
     WORKTREE_BRANCH,
+    AdapterBehaviour,
     CleanupRunOptions,
     EntombFirstAdapter,
     RecordingGitAdapter,
@@ -61,6 +62,29 @@ The name follows the issue convention, so the run selects it, and ends in a
 component Git reserves for its own lock files, which is the shape
 ``stack_records.validate_ref_component`` refuses with ``ValueError``.
 """
+
+
+def test_a_supplied_behaviour_is_merged_with_the_named_refusals() -> None:
+    """A caller may name refusals and supply a behaviour, and the two combine.
+
+    ``AdapterBehaviour`` already carries ``deletion_failures``, so a helper
+    that passed the keyword beside ``asdict(behaviour)`` would be the same
+    keyword twice and raise ``TypeError``. The two sources mean the union of
+    the branches refused, which is what a test that wants extra behaviour and
+    an extra refusal together expects.
+    """
+    elsewhere = marker_for(candidate(WORKTREE_BRANCH, 123))
+    adapter = EntombFirstAdapter(
+        [elsewhere],
+        RecordingStackStore(),
+        deletion_failures=["named-branch"],
+        behaviour=AdapterBehaviour(deletion_failures=frozenset({"from-behaviour"})),
+    )
+
+    assert adapter.behaviour.deletion_failures == frozenset({
+        "named-branch",
+        "from-behaviour",
+    }), "the named refusals and the supplied behaviour are combined"
 
 
 def test_a_refused_deletion_keeps_the_record_beside_the_branch() -> None:

@@ -296,13 +296,15 @@ class EntombFirstAdapter(RecordingGitAdapter):
     ) -> None:
         """Configure the markers, the record store, and any refusals."""
         self.records = records
-        super().__init__(
-            markers,
-            behaviour=AdapterBehaviour(
-                deletion_failures=frozenset(deletion_failures),
-                **(dataclasses.asdict(behaviour) if behaviour is not None else {}),
-            ),
+        # ``asdict`` already carries ``deletion_failures``, so passing the
+        # keyword beside it would be the same keyword twice. A caller that
+        # names branches to refuse and also supplies a behaviour means the
+        # union of the two, which is the reading a test wants.
+        configured = dataclasses.asdict(behaviour) if behaviour is not None else {}
+        configured["deletion_failures"] = frozenset(deletion_failures) | frozenset(
+            configured.get("deletion_failures", ())
         )
+        super().__init__(markers, behaviour=AdapterBehaviour(**configured))
 
     def delete_branch(
         self,

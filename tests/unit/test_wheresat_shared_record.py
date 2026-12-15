@@ -50,22 +50,7 @@ def _block(
     parent: str = stack_records.identity_text(_PARENT),
     boundary: str = _BOUNDARY,
 ) -> str:
-    """Return a body carrying both lines of a shared record.
-
-    Parameters
-    ----------
-    parent : str
-        The parent value the block names, as a body spells it.
-    boundary : str
-        The boundary value the block names, as a body spells it.
-
-    Returns
-    -------
-    str
-        The two lines a body would carry, with no decoration around them and
-        no trailing newline.
-
-    """
+    """Return the two-line body a shared record spells, with no decoration."""
     return f"{PARENT_LABEL}: {parent}\n{BOUNDARY_LABEL}: {boundary}"
 
 

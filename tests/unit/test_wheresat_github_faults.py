@@ -249,24 +249,16 @@ def _client(
 ) -> ApiWheresatGitHub:
     """Return an adapter whose transport is the stub passed in.
 
-    The cast is the one place this module says what its stub stands in for.
-    The adapter asks a session for exactly one thing, ``get``, and every other
+    The cast is the one place this module says what its stub stands in for:
+    the adapter asks a session for exactly one thing, ``get``, and every other
     attribute of ``requests.Session`` is surface this boundary never touches.
-
-    Parameters
-    ----------
-    session : _StubSession | _RoutedSession
-        Transport the adapter will make its requests through, either one that
-        answers every URL alike or one that answers each URL its own way.
-    clock : collections.abc.Callable[[], float], optional
-        Clock the association search measures its budget with, so a case can
-        run the budget out without waiting a minute.
+    The clock is the one an association search measures its budget with, so a
+    case can run the budget out without waiting a minute.
 
     Returns
     -------
     ApiWheresatGitHub
         The adapter under test.
-
     """
     return ApiWheresatGitHub(typ.cast("requests.Session", session), clock)
 
