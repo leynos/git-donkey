@@ -121,6 +121,7 @@ def test_a_staging_failure_is_a_graph_fault(
     graph = wheresat_graph.GitWheresatGraph(repo)
 
     def _full_disk(*_args: object, **_kwargs: object) -> typ.NoReturn:
+        """Raise the OSError a full disk reports when the patch is staged."""
         msg = "No space left on device"
         raise OSError(msg)
 
