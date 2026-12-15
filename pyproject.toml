@@ -431,6 +431,7 @@ names = []
 "_per_run_namespace" = "Called from per_run_ref and from GitWheresatRefWriter.release, which the durability suite drives as a pair: a boundary is fetched into refs/wheresat/op/<op-id>/<name> and the release is asserted to leave that namespace empty again, which is INV-8 and the only place it is covered. No console script reaches either, because the fetch this command performs writes the durable cache ref, so nothing a run does creates a per-run namespace"
 "per_run_ref" = "Called from the durability and fingerprint suites, which build the destination a transported boundary is fetched into and read the ref back from it; it names what _per_run_namespace names, and no console script reaches it for the same reason as that namespace"
 "render_shared_record" = "Called only from the shared-record suite, which pins the exact two lines the guide tells a reader to paste and the round trip parse_shared_record(render_shared_record(r)) == r for every record. No console script emits a shared record: git donkey writes a record into the clone that made it, and git wheresat reads one a person pasted into a pull request body, so the renderer has no production caller by design, and the interface spec records both the function and the fact that no command emits it"
+_predecessor = "Called only from ApiWheresatGitHub.stack_parent, which Skylos cannot reach for the reason given for _slug"
 
 [build-system]
 requires = ["hatchling", "hatch-build-scripts>=1.0.0,<2", "docutils>=0.23,<0.24"]
