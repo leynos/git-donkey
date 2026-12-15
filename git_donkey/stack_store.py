@@ -18,8 +18,10 @@ Two properties are maintained here rather than left to the callers.
 - **Orphans are reported before they are swept.** ``orphans`` names every
   record whose branch has gone, which is what lets the sweep clear each one and
   no more: ``refs/stack-bases/<branch>`` and ``refs/heads/<branch>`` are
-  created and destroyed together, and the flat layout cannot collide with a
-  nested branch name (INV-9).
+  created and destroyed together (INV-9). The branch in an anchor's path is
+  percent-encoded to one component, so a record for ``release`` cannot block
+  one for ``release/fix``; ``_refs_in`` decodes the component again, so every
+  caller still sees the branch's own name.
 - **The retention window is validated before it is applied.** ``expiry`` reads
   ``stack.tombstoneExpire`` and refuses one that is empty or that names no past
   instant, because Git's date grammar reads an expression it cannot parse as
@@ -512,6 +514,11 @@ class GitStackRecordReader:
         ``old<U+2028>topic`` would be read as ``old`` and the rest of the name
         lost, so its record would survive as an orphan the sweep never sees.
 
+        The component below ``namespace`` is percent-encoded, because the
+        branch's own slashes would otherwise mirror into the ref path and let
+        a ref and a ref directory collide. It is decoded here so every caller
+        sees the branch name the namespace was written for, not its encoding.
+
         Parameters
         ----------
         namespace : str
@@ -527,7 +534,7 @@ class GitStackRecordReader:
         output = self.repo.git.for_each_ref(REF_NAME_FORMAT, prefix)
         for line in output.split("\n"):
             if line.startswith(prefix):
-                yield line[len(prefix) :]
+                yield stack_records.decode_ref_component(line[len(prefix) :])
 
     def _ref_value(self, ref: str) -> str | None:
         """Return the commit the exact ref ``ref`` names, or ``None`` when absent.

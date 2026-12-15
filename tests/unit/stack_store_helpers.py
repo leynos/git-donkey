@@ -126,13 +126,32 @@ def commit_on(repo: Repo, branch: str) -> str:
 
 
 def branch_names_in(repo: Repo, namespace: str) -> set[str]:
-    """Return every branch named by a ref under ``namespace``."""
+    """Return every branch named by a ref under ``namespace``.
+
+    The component below ``namespace`` is percent-encoded, so it is decoded
+    here: the helper answers with branch names, which is what the store and
+    its callers speak in.
+
+    Parameters
+    ----------
+    repo : Repo
+        Repository to read.
+    namespace : str
+        Ref namespace whose branch names are wanted.
+
+    Returns
+    -------
+    set[str]
+        The branch name each ref under ``namespace`` encodes.
+    """
     prefix = f"{namespace}/"
     output = repo.git.for_each_ref("--format=%(refname)", prefix)
     # Split on LF alone: a ref name may hold U+2028, which ``splitlines`` would
     # also break on and thereby truncate the name.
     return {
-        line[len(prefix) :] for line in output.split("\n") if line.startswith(prefix)
+        stack_records.decode_ref_component(line[len(prefix) :])
+        for line in output.split("\n")
+        if line.startswith(prefix)
     }
 
 

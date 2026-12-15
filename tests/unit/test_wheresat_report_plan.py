@@ -55,6 +55,23 @@ def test_the_backup_command_keeps_the_refs_previous_value() -> None:
     )
 
 
+def test_a_hierarchical_branch_gets_a_single_component_backup_ref() -> None:
+    """A slashed branch must not make the backup ref a directory.
+
+    If the branch name kept its slashes, a backup for ``release`` and one for
+    ``release/fix`` would name a ref and a ref directory, and Git would refuse
+    the second. The encoded form is one component, so the two backups are
+    distinct refs.
+    """
+    parent = backup_ref("release")
+    child = backup_ref("release/fix")
+
+    assert child == "refs/wheresat-backup/release%2Ffix", (
+        "the slash is encoded rather than mirrored into the ref path"
+    )
+    assert not child.startswith(f"{parent}/"), "neither backup blocks the other"
+
+
 def test_a_branch_name_that_a_shell_would_expand_is_quoted() -> None:
     """A ref name may carry shell metacharacters, and the plan is pasted.
 

@@ -62,12 +62,6 @@ The same horizon as Git's own ``gc.reflogExpire``, so a tombstone lasts exactly
 as long as the reflog it stands in for would have.
 """
 
-_GITHUB_HOST: typ.Final = "github.com"
-"""Host a remote URL must name for its path to be read as a repository slug."""
-
-_GIT_SUFFIX: typ.Final = ".git"
-"""Suffix a remote URL may carry on the repository name, and which is not one."""
-
 
 class RecordKey(enum.StrEnum):
     """The per-branch configuration keys, without the ``branch.<name>.`` prefix.
@@ -291,8 +285,77 @@ def validate_ref_component(value: str) -> str:
     return value
 
 
+def encode_ref_component(branch: str) -> str:
+    """Return ``branch`` as one ref path component, validating it first.
+
+    Git cannot hold both ``refs/stack-bases/release`` and
+    ``refs/stack-bases/release/fix``: a ref and a ref directory cannot share a
+    path, so the nested write is refused once the parent's ref exists. A
+    branch name that mirrors its slashes into the namespace therefore makes a
+    hierarchical branch unremovable whenever a same-named parent has left a
+    record behind. Encoding the name into a single component removes the
+    possibility: no encoded name is a path prefix of another, whatever the
+    branch names are.
+
+    ``%`` is encoded first so the two substitutions cannot overlap, and ``/``
+    is encoded second; every other character is left as it was. The result is
+    a string this module alone turns back into a branch name, which is what
+    lets :func:`decode_ref_component` be a plain reverse substitution.
+
+    Parameters
+    ----------
+    branch : str
+        Branch whose ref path component is wanted.
+
+    Returns
+    -------
+    str
+        The branch name with ``%`` and ``/`` percent-encoded, and no ``/``.
+
+    Raises
+    ------
+    ValueError
+        If the branch name would be unsafe in a ref path.
+
+    Examples
+    --------
+    >>> encode_ref_component("feature/child")
+    'feature%2Fchild'
+
+    """
+    return validate_ref_component(branch).replace("%", "%25").replace("/", "%2F")
+
+
+def decode_ref_component(component: str) -> str:
+    """Return the branch name ``encode_ref_component`` encoded.
+
+    This is only ever applied to a string :func:`encode_ref_component` made:
+    the ref listing it is handed comes from a namespace this module writes
+    alone, and a ref a user made by hand under the same namespace is not a
+    record. It is a substitution rather than a general percent-decoder, so a
+    component holding a ``%`` that is not part of this encoding keeps it.
+
+    Parameters
+    ----------
+    component : str
+        Ref path component an encoded branch name was written as.
+
+    Returns
+    -------
+    str
+        The branch name that was encoded.
+
+    Examples
+    --------
+    >>> decode_ref_component("feature%2Fchild")
+    'feature/child'
+
+    """
+    return component.replace("%2F", "/").replace("%25", "%")
+
+
 def _ref_path(namespace: str, branch: str) -> str:
-    """Return ``namespace``'s ref for ``branch``, validating the branch name.
+    """Return ``namespace``'s ref for ``branch``, as one path component.
 
     Parameters
     ----------
@@ -312,11 +375,11 @@ def _ref_path(namespace: str, branch: str) -> str:
         If the branch name would be unsafe in a ref path.
 
     """
-    return f"{namespace}/{validate_ref_component(branch)}"
+    return f"{namespace}/{encode_ref_component(branch)}"
 
 
 def base_ref_path(branch: str) -> str:
-    """Return ``refs/stack-bases/<branch>``, validating the branch name.
+    """Return ``refs/stack-bases/<encoded-branch>`` for ``branch``.
 
     Parameters
     ----------
@@ -333,19 +396,26 @@ def base_ref_path(branch: str) -> str:
     ValueError
         If the branch name would be unsafe in a ref path.
 
+    Examples
+    --------
+    >>> base_ref_path("feature/child")
+    'refs/stack-bases/feature%2Fchild'
+
     """
     return _ref_path(BASE_NAMESPACE, branch)
 
 
 def tombstone_ref_path(branch: str) -> str:
-    """Return ``refs/stack-tombstones/<branch>``, validating the branch name.
+    """Return ``refs/stack-tombstones/<encoded-branch>`` for ``branch``.
 
     A tombstone is what a branch leaves behind when it is deleted: the anchor
     it was born at, still resolvable under a ref that outlives it. It is a
     separate namespace from the anchor rather than a second value inside it,
     so that a sweep can find every branch that has gone by listing one
     namespace, and so that the tip a deleted branch stood on stays reachable
-    for ``git wheresat`` long after the branch itself is gone.
+    for ``git wheresat`` long after the branch itself is gone. The branch name
+    is encoded to one path component, so a tombstone for ``release`` can never
+    block one for ``release/fix``.
 
     Parameters
     ----------
@@ -415,83 +485,6 @@ def is_repository_slug(owner: str, separator: str, name: str) -> bool:
     if not separator or not owner:
         return False
     return bool(name) and "/" not in name
-
-
-def repository_from_remote_url(url: str) -> str | None:
-    """Return the ``owner/name`` a remote URL names, when it names one here.
-
-    Git writes a GitHub remote URL in one of three spellings —
-    ``https://github.com/owner/name``, ``git@github.com:owner/name``, and
-    ``ssh://git@github.com/owner/name`` — and any of them may end in ``.git``.
-    All three are read, because a clone's spelling is the user's choice rather
-    than the tool's, and the answer is the slug alone: the scheme, the user,
-    and the port say nothing about which repository the remote holds. The host
-    is compared without regard to case, since a host name is case-insensitive
-    and a remote is configured by hand: ``https://GitHub.com/owner/name`` names
-    the same repository as the lower-case spelling does.
-
-    An answer of ``None`` is not a failure to parse. It is the refusal to
-    guess, because the caller is looking for the one remote that holds a
-    particular repository: a URL naming another host, or a path that is not an
-    ``owner/name`` pair, must not be read as a near miss for the repository it
-    was compared against.
-
-    Parameters
-    ----------
-    url : str
-        URL a remote is configured with, as Git stores it.
-
-    Returns
-    -------
-    str | None
-        The ``owner/name`` the URL names on GitHub, or ``None`` when it names
-        no repository there.
-
-    """
-    parts = _url_host_and_path(url)
-    if parts is None:
-        return None
-    host, path = parts
-    if host.lower() != _GITHUB_HOST:
-        return None
-    slug = path.removesuffix(_GIT_SUFFIX)
-    owner, slash, name = slug.partition("/")
-    if not is_repository_slug(owner, slash, name):
-        return None
-    return slug
-
-
-def _url_host_and_path(url: str) -> tuple[str, str] | None:
-    """Return the host and path a remote URL names, when it names both.
-
-    Both shapes Git writes are read here and told apart by separator: a URL
-    proper has a scheme, so its host follows ``://`` and its path follows the
-    first slash after it, while the scp-like form has no scheme and puts its
-    host after the ``@`` and its path after the colon. Anything else — a local
-    path, a bundle, a file URL — is answered with ``None`` rather than read as
-    whichever shape it most resembles.
-
-    Parameters
-    ----------
-    url : str
-        URL a remote is configured with.
-
-    Returns
-    -------
-    tuple[str, str] | None
-        The host and the path, or ``None`` when the URL names neither.
-
-    """
-    if "://" in url:
-        _, _, remainder = url.partition("://")
-        host, _, path = remainder.partition("/")
-        host = host.rpartition("@")[2].partition(":")[0]
-        return (host, path) if host and path else None
-    if "@" in url and ":" in url:
-        _, _, remainder = url.partition("@")
-        host, _, path = remainder.partition(":")
-        return (host, path) if host and path else None
-    return None
 
 
 def parse_pull_request_identity(text: str) -> PullRequestIdentity | None:

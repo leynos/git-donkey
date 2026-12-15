@@ -22,9 +22,12 @@ discards it, and the user finds out later.
 `git wheresat` derives the boundary from the strongest evidence available,
 validates it against a fixed set of gates, and prints the rebase command with
 full object IDs, a backup ref, and the child tip the answer was computed
-against. When the evidence cannot establish a boundary, it says so, prints the
-surviving candidates and the gate that stopped it, and exits without proposing
-a command. It never guesses.
+against. The backup ref is `refs/wheresat-backup/<encoded-branch>`, where the
+branch name is one percent-encoded path component (`%` as `%25`, then `/` as
+`%2F`), so a hierarchical branch's backup is a ref rather than a directory
+another branch's backup could need. When the evidence cannot establish a
+boundary, it says so, prints the surviving candidates and the gate that stopped
+it, and exits without proposing a command. It never guesses.
 
 The command is a **discovery** tool. By default it never rebases, pushes,
 deletes a branch, checks anything out, prompts for credentials, or touches the

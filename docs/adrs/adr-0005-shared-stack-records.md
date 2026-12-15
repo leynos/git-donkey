@@ -109,7 +109,7 @@ for symmetry:
 - `git branch -D <name>` deletes the entire `branch.<name>` configuration
   section, including keys Git does not define.
 - `git branch -m <old> <new>` carries that section to the new name and does not
-  move `refs/stack-bases/<old>`.
+  move `refs/stack-bases/<encoded-old>`.
 
 So configuration is authoritative for the record's **values**, and the anchor
 ref is authoritative only for **reachability**. Where they disagree the record
@@ -141,12 +141,16 @@ is exactly what a surviving child needs, and the deletion is forced with
 - A tombstone preserves the tip, not the reflog, so fork-point recovery for a
   deleted parent is still lost. The tip is what the parent-identity and
   intactness checks actually need.
-- The record namespace's safety rests on the subset invariant rather than on a
-  collision-free layout; an orphaned record eventually collides with a nested
-  branch name. The sweep maintains the invariant and the writer reports a
-  collision instead of crashing.
+- The record namespace still rests on the subset invariant for reachability,
+  though its ref paths are now collision-free: each branch name is encoded to
+  one path component (`%` as `%25`, then `/` as `%2F`), so no record ref is a
+  prefix of another, and an orphaned record no longer blocks a nested branch's
+  ref. The sweep maintains the invariant, and the writer still reports a Git
+  refusal as a conflict instead of crashing, as a defensive check against a
+  layout fault.
 - The namespace layout is flat rather than leaf-suffixed. A layout such as
-  `refs/stack-bases/<branch>/base` would make collisions impossible by
-  construction and remains the recorded fallback if the subset proves fragile.
+  `refs/stack-bases/<encoded-branch>/base` would also avoid collisions and
+  remains the recorded fallback, but the single-component form needs no
+  separator between a name and its leaf.
 - Records are invisible to `git status` and to a fresh clone, so a user who
   copies a repository directory without its configuration loses them.

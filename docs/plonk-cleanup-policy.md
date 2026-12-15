@@ -266,14 +266,17 @@ requires a merged pull request to target.
 branch, and `git plonk` owns the end of that record's life: it is the command
 that deletes branches, so it is the command that can preserve what the deletion
 would otherwise take with it. A hard-mode branch's tip is written to the
-tombstone ref `refs/stack-tombstones/<branch>` while the branch still names it,
-the branch is then deleted, and the live record — the four
-`branch.<name>.stack*` keys and the `refs/stack-bases/<branch>` anchor — is
-cleared last, once the branch has gone. The tombstone is written before the
-deletion because the reverse order loses the tip outright: the branch's reflog
-and its whole `branch.<name>` configuration section go with the ref. A crash
-between the steps therefore leaves a tombstone beside a live record, with the
-branch itself still there.
+tombstone ref `refs/stack-tombstones/<encoded-branch>` while the branch still
+names it, the branch is then deleted, and the live record — the four
+`branch.<name>.stack*` keys and the `refs/stack-bases/<encoded-branch>` anchor
+— is cleared last, once the branch has gone. `<encoded-branch>` is the branch
+name as one ref path component, with `%` written as `%25` and then `/` written
+as `%2F`, so `release` and `release/fix` have distinct refs rather than one
+blocking the other. The tombstone is written before the deletion because the
+reverse order loses the tip outright: the branch's reflog and its whole
+`branch.<name>` configuration section go with the ref. A crash between the
+steps therefore leaves a tombstone beside a live record, with the branch itself
+still there.
 
 That state is benign rather than something to repair. The branch keeps the
 record that attests its own boundary, and the tombstone beside it is evidence
@@ -298,19 +301,22 @@ not restore fork-point recovery, because `git merge-base --fork-point` reads a
 reflog that went with the branch.
 
 The sweep maintains the record-to-branch subset: the record namespace must
-never outlive the branch namespace, or a surviving `refs/stack-bases/<branch>`
-can block a ref that shares its path. It runs once per completed run, before
-the first worktree is removed, and never in soft mode, whose contract is to
-leave Git state untouched. Two kinds of orphan are found and they are not the
-same thing. A branch whose ref alone was removed —
-`git update-ref -d refs/heads/<name>` — still has a record that parses, so the
-sweep converts it into a tombstone naming the tip it recorded. A branch deleted
-with plain `git branch -D` takes its configuration with it, leaving an anchor
-that names a base and no tip; the sweep clears that orphan without inventing a
-tombstone from the anchor, which would record the base as the tip and be
-confidently wrong about the very fact the tombstone exists to carry. An orphan
-whose tombstone already stands keeps the tombstone it has, because a tip
-observed before the deletion is never replaced by one recorded earlier.
+never outlive the branch namespace, so every surviving record is one the sweep
+has not yet resolved. A record ref can no longer block another branch's ref —
+the encoded component makes `release` and `release/fix` distinct paths — so the
+subset is maintained for reachability and for the sweep's own contract, not to
+prevent a collision. It runs once per completed run, before the first worktree
+is removed, and never in soft mode, whose contract is to leave Git state
+untouched. Two kinds of orphan are found and they are not the same thing. A
+branch whose ref alone was removed — `git update-ref -d refs/heads/<name>` —
+still has a record that parses, so the sweep converts it into a tombstone
+naming the tip it recorded. A branch deleted with plain `git branch -D` takes
+its configuration with it, leaving an anchor that names a base and no tip; the
+sweep clears that orphan without inventing a tombstone from the anchor, which
+would record the base as the tip and be confidently wrong about the very fact
+the tombstone exists to carry. An orphan whose tombstone already stands keeps
+the tombstone it has, because a tip observed before the deletion is never
+replaced by one recorded earlier.
 
 Tombstones do not accumulate. The window is `stack.tombstoneExpire`, a Git date
 expression defaulting to `90.days.ago`, the same horizon as Git's own

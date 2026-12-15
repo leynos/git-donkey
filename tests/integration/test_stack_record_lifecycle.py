@@ -167,10 +167,27 @@ class _Snapshot:
 
 
 def _under(refs: dict[str, str], namespace: str) -> dict[str, str]:
-    """Return the refs under ``namespace``, keyed by the name below it."""
+    """Return the refs under ``namespace``, keyed by the branch name below it.
+
+    The name below the namespace is percent-encoded, so it is decoded here:
+    the snapshot is reconciled against branch names, which is what the
+    configuration sections and ``refs/heads`` are keyed by.
+
+    Parameters
+    ----------
+    refs : dict[str, str]
+        Each ref's full path mapped to the commit it names.
+    namespace : str
+        Ref namespace whose refs are wanted.
+
+    Returns
+    -------
+    dict[str, str]
+        Each ref under ``namespace``, keyed by the branch name it encodes.
+    """
     prefix = f"{namespace}/"
     return {
-        ref[len(prefix) :]: value
+        stack_records.decode_ref_component(ref[len(prefix) :]): value
         for ref, value in refs.items()
         if ref.startswith(prefix)
     }

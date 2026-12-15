@@ -22,10 +22,10 @@ import enum
 import types
 import typing as typ
 
+from git_donkey import stack_records
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-    from git_donkey import stack_records
 
 
 class Ancestry(enum.StrEnum):
@@ -160,7 +160,8 @@ BACKUP_REF_PREFIX: typ.Final = "refs/wheresat-backup/"
 Deliberately outside ``refs/wheresat/``, which is the evidence namespace a run
 writes fetched objects into: a plan that kept the child tip inside it would be
 naming a ref the next run could delete as its own, and the point of the backup
-is that nothing but the user's own recovery touches it.
+is that nothing but the user's own recovery touches it. The branch name below
+the prefix is one encoded path component, so no two backups can collide.
 """
 
 
@@ -171,6 +172,12 @@ def backup_ref(branch: str) -> str:
     so the ref belongs to the user, who is told to create it before the rebase
     the plan prints — which is what makes that rebase reversible.
 
+    The branch name is encoded to one path component, because a hierarchical
+    name would otherwise make the ref a directory: ``issue-123-fix`` names one
+    ref, but a name such as ``release/fix`` would sit below a directory a
+    backup for ``release`` also needs. The encoding is the stack record's own,
+    so a branch's backup and its record refs share one rule.
+
     Parameters
     ----------
     branch : str
@@ -180,17 +187,22 @@ def backup_ref(branch: str) -> str:
     -------
     str
         The fully qualified ref name, which the text report prints and the
-        envelope carries. A branch name is a valid ref name by construction,
-        because Git refuses to create one that is not, so concatenating it
-        cannot put the ref outside the namespace above.
+        envelope carries.
+
+    Raises
+    ------
+    ValueError
+        If the branch name would be unsafe in a ref path.
 
     Examples
     --------
     >>> backup_ref("issue-123-fix")
     'refs/wheresat-backup/issue-123-fix'
+    >>> backup_ref("feature/child")
+    'refs/wheresat-backup/feature%2Fchild'
 
     """
-    return f"{BACKUP_REF_PREFIX}{branch}"
+    return f"{BACKUP_REF_PREFIX}{stack_records.encode_ref_component(branch)}"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

@@ -44,6 +44,7 @@ from tests.unit.stack_store_helpers import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
     from git import Repo
@@ -350,6 +351,35 @@ def test_the_record_namespace_is_a_subset_of_the_branch_namespace(
     assert namespace_violations(repo) == expected, (
         "the record namespace is a subset of the branch namespace afterwards"
     )
+
+
+@pytest.mark.parametrize(
+    "build",
+    [stack_records.base_ref_path, stack_records.tombstone_ref_path],
+    ids=["anchor", "tombstone"],
+)
+def test_a_parent_ref_does_not_block_a_nested_branch_ref(
+    tmp_path: Path, build: cabc.Callable[[str], str]
+) -> None:
+    """A hierarchical branch survives its parent's record being present.
+
+    Git refuses a ref that would sit below an existing ref's path, which is
+    what ``cannot lock ref '…/release/fix': '…/release' exists`` reports. Both
+    names encode to one path component, so writing the parent's ref and then
+    the child's leaves both refs in place. Before the encoding, the second
+    write failed and the child could not be recorded or entombed at all.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    other = advance(repo)
+
+    repo.git.update_ref("--create-reflog", build("release"), base)
+    repo.git.update_ref("--create-reflog", build("release/fix"), other)
+
+    for branch, expected in (("release", base), ("release/fix", other)):
+        assert repo.git.rev_parse("--verify", build(branch)) == expected, (
+            f"the ref for {branch!r} was written and still names its commit"
+        )
 
 
 def _perform(

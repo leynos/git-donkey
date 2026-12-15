@@ -81,14 +81,23 @@ configuration section:
 
 _Table 1: the four configuration keys that carry a record's values._
 
-The anchor ref `refs/stack-bases/<branch>` holds the same boundary commit as
-`stackBase`. It exists to keep that commit reachable, so `git gc` cannot
-collect the object a surviving child depends on. It is the reachability anchor
-and nothing more.
+The anchor ref `refs/stack-bases/<encoded-branch>` holds the same boundary
+commit as `stackBase`. It exists to keep that commit reachable, so `git gc`
+cannot collect the object a surviving child depends on. It is the reachability
+anchor and nothing more.
 
-A tombstone is the ref `refs/stack-tombstones/<branch>`, alone. It names the
-tip the branch had when it was deleted, and it carries no configuration,
-because the configuration section is already gone by the time it is written.
+A tombstone is the ref `refs/stack-tombstones/<encoded-branch>`, alone. It
+names the tip the branch had when it was deleted, and it carries no
+configuration, because the configuration section is already gone by the time it
+is written.
+
+`<encoded-branch>` is the branch name percent-encoded into a single ref path
+component: `%` becomes `%25`, then `/` becomes `%2F`, so a branch named
+`feature/child` is stored at `refs/stack-bases/feature%2Fchild`. Every other
+character is left as it is. The encoding is what keeps a hierarchical branch
+recordable: a ref path component cannot itself hold a slash, so no encoded name
+is a path prefix of another, and the writer never has to refuse the nested name
+because a same-named parent already holds a ref.
 
 `stackParent` values are versioned so that a later revision can add a field
 without a reader from this revision misinterpreting it:
@@ -125,8 +134,8 @@ is what it is, and never as a name to be looked up in one particular namespace.
   `--record` refreshes it after a restack, with an expected-old check so a
   concurrent writer loses rather than silently overwriting.
 - **Death — `git plonk`.** Before deleting a branch it preserves that branch's
-  tip by writing `refs/stack-tombstones/<branch>`, deletes the branch, and
-  clears the live record once the branch has gone. On every run it sweeps
+  tip by writing `refs/stack-tombstones/<encoded-branch>`, deletes the branch,
+  and clears the live record once the branch has gone. On every run it sweeps
   records orphaned by a plain `git branch -d`, and prunes tombstones older than
   the retention window. Cleanup is already plonk's job; this makes it the
   garbage collector for the stack namespace too.
@@ -164,37 +173,35 @@ first-class state rather than an error:
 
 Configuration being authoritative for values is forced by measurement rather
 than chosen for symmetry. `git branch -m <old> <new>` carries the whole
-`branch.<old>` section to `branch.<new>` and leaves `refs/stack-bases/<old>`
-exactly where it was, so a ref-authoritative design would silently lose the
-record on every rename. Conversely `git branch -D` destroys the configuration
-section entirely, which is why the tombstone has to be a ref. Splitting the
-roles makes each artefact authoritative for what it is good at, and turns the
-one case where they disagree into a reportable malformed record rather than a
-coin toss.
+`branch.<old>` section to `branch.<new>` and leaves
+`refs/stack-bases/<encoded-old>` exactly where it was, so a ref-authoritative
+design would silently lose the record on every rename. Conversely
+`git branch -D` destroys the configuration section entirely, which is why the
+tombstone has to be a ref. Splitting the roles makes each artefact
+authoritative for what it is good at, and turns the one case where they
+disagree into a reportable malformed record rather than a coin toss.
 
 ## Namespace invariant
 
 The record namespace is a subset of the branch namespace: after any
-`git donkey` or `git plonk` run, every `refs/stack-bases/<branch>` has a
-corresponding `refs/heads/<branch>`.
+`git donkey` or `git plonk` run, every `refs/stack-bases/<encoded-branch>` has
+a corresponding `refs/heads/<branch>`.
 
-The subset matters because a Git reference and a reference directory cannot
-share a path. With `refs/stack-bases/alpha` present, creating
-`refs/stack-bases/alpha/beta` fails with "cannot lock ref … 'alpha' exists".
-Git forbids the branches `alpha` and `alpha/beta` from coexisting for the same
-reason, so while the record namespace stays a subset of the branch namespace,
-the collision cannot arise. The subset is the invariant; the absence of
-collisions is a consequence, and it lapses the moment a record outlives its
-branch.
+Historical note: before the branch name was encoded, a Git reference and a
+reference directory could share a path. With `refs/stack-bases/alpha` present,
+creating `refs/stack-bases/alpha/beta` failed with "cannot lock ref … 'alpha'
+exists", so an orphaned record for `alpha` made the branch `alpha/beta`
+unrecordable and, once a tombstone had to precede its deletion, unremovable.
+Encoding the branch name to one path component removed that collision at its
+source: no encoded ref path is a prefix of another, whatever the branches are
+named, so the write the parent's record used to block now succeeds.
 
-Three mechanisms maintain it. The reader reports a record with no branch as
-orphaned and never uses it as evidence. `git plonk` sweeps orphans into
-tombstones on every run. And the writer detects a directory/file collision and
-reports it rather than crashing. A leaf-suffixed layout such as
-`refs/stack-bases/<branch>/base` would make collisions impossible by
-construction; it was rejected in favour of the flat form specified by the
-boundary-recovery procedure, and it remains the recorded fallback if the subset
-proves fragile in practice.
+The subset is still the invariant, and it is maintained by three mechanisms.
+The reader reports a record with no branch as orphaned and never uses it as
+evidence. `git plonk` sweeps orphans into tombstones on every run. And the
+writer still treats a Git refusal while creating an anchor as a conflict it
+reports rather than a crash, as a defensive check against a layout fault no
+encoding can cause.
 
 ## Retention
 
@@ -223,7 +230,9 @@ a shared record written into a pull request body.
 A record is removed with:
 
 ```shell
-git update-ref -d "refs/stack-bases/$BRANCH"
+# ENCODED is BRANCH with % written as %25 and / written as %2F;
+# for a name with neither, ENCODED is BRANCH unchanged.
+git update-ref -d "refs/stack-bases/$ENCODED"
 git config --local --unset "branch.$BRANCH.stackParent"
 git config --local --unset "branch.$BRANCH.stackBase"
 git config --local --unset "branch.$BRANCH.stackBaseRecordedFrom"
@@ -256,25 +265,30 @@ The format and its decisions are pinned by `tests/unit/test_stack_records.py`:
 round-tripping a record through render and parse, rejecting a truncated or
 unversioned `stackParent`, returning `RecordAbsent` for a branch with neither
 artefact, and returning `RecordMalformed` for each disagreement in the
-reconciliation table. `tests/unit/test_stack_store.py` pins the namespace
-invariant by comparing `git for-each-ref refs/stack-bases/` against
-`refs/heads/` after each lifecycle operation.
+reconciliation table. `tests/unit/test_stack_records.py` also pins the
+component encoding: an encode/decode round trip for a flat name, a hierarchical
+one, a name holding `%`, and a name holding the literal text `2F`, and that a
+parent's encoded ref path is not a prefix of its child's.
+`tests/unit/test_stack_store.py` pins the namespace invariant by comparing
+`git for-each-ref refs/stack-bases/` against `refs/heads/` after each lifecycle
+operation, and writes a `release` anchor and then a `release/fix` anchor in a
+real repository to prove both refs exist afterwards.
 
 The lifecycle is pinned by `tests/integration/test_stack_record_lifecycle.py`,
 a Hypothesis `RuleBasedStateMachine` over the operations create, refresh,
 rename, entomb, delete-via-plonk, delete-via-git, delete-by-ref-surgery, sweep,
 and prune, run against a real temporary repository. After every step it reads
 `refs/heads/`, `refs/stack-bases/`, and `refs/stack-tombstones/` in one
-`for-each-ref` and the `branch.*` sections in one `config --list`, reconciles
-them, and asserts that for any branch exactly one of the three states holds —
-no record, a live record, or a tombstone — that the records whose branch has
-gone are exactly the orphans the store reports, and that the subset invariant
-still holds. Its `start` rule reaches a tombstone, a refresh, and an orphan
-before the first step is generated, because the generator does not reach them
-reliably: a generated step draws one of a subset of the enabled rules, and over
-twenty runs a refresh was reached in fifteen of them. The negative control is a
-record written beside a tombstone by hand, which the exclusivity check must
-reject.
+`for-each-ref` (decoding each record ref's component) and the `branch.*`
+sections in one `config --list`, reconciles them, and asserts that for any
+branch exactly one of the three states holds — no record, a live record, or a
+tombstone — that the records whose branch has gone are exactly the orphans the
+store reports, and that the subset invariant still holds. Its `start` rule
+reaches a tombstone, a refresh, and an orphan before the first step is
+generated, because the generator does not reach them reliably: a generated step
+draws one of a subset of the enabled rules, and over twenty runs a refresh was
+reached in fifteen of them. The negative control is a record written beside a
+tombstone by hand, which the exclusivity check must reject.
 
 The four ways a record write is refused — the store's conflict class, its base
 error, the ``ValueError`` its ref-path validation raises, and an unwrapped

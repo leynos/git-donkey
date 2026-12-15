@@ -275,7 +275,8 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   record, a gate that could not be answered, or a stored tip that no longer
   exists is a value a test builds without a repository. Its only intra-package
   import is `stack_records`, for the pull request identity the shared record
-  carries.
+  carries and for the branch-name encoding `backup_ref()` shares with a
+  record's anchor and tombstone refs.
 - `git_donkey.wheresat_errors` is the failure vocabulary, and holds nothing
   that reads anything: `WheresatGraphError` and its `ShallowHistoryError`
   subclass, `WheresatGitHubError`, `WheresatUsageError` and its
@@ -323,16 +324,20 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   never has one to reach for.
 - `git_donkey.wheresat_remotes` reads the checkout's configuration to answer
   two questions: which GitHub repository its remotes name, and which remote
-  holds a given repository. A remote may carry more than one URL and a URL may
-  name no GitHub repository at all — another host, a local path, a bundle, an
-  `insteadOf` short form — and such a URL is answered with nothing rather than
-  read as a near miss, because the callers are looking for the one remote that
-  holds a particular repository and a guess would fetch a parent's head from a
-  stranger. The configuration is read directly rather than through
-  `git remote get-url --all`, which also applies `url.<base>.insteadOf`
-  rewrites: a remapped remote therefore names no repository, and the run
-  reports the head as unfetchable rather than turning the user's configuration
-  into an assumption about where the evidence came from.
+  holds a given repository. It also owns `repository_from_remote_url()`, the
+  parser that turns one configured URL into its `OWNER/REPOSITORY` slug; the
+  slug-shape rule it applies is `stack_records.is_repository_slug`, which the
+  command that builds an API path from a slug calls too. A remote may carry
+  more than one URL and a URL may name no GitHub repository at all — another
+  host, a local path, a bundle, an `insteadOf` short form — and such a URL is
+  answered with nothing rather than read as a near miss, because the callers
+  are looking for the one remote that holds a particular repository and a guess
+  would fetch a parent's head from a stranger. The configuration is read
+  directly rather than through `git remote get-url --all`, which also applies
+  `url.<base>.insteadOf` rewrites: a remapped remote therefore names no
+  repository, and the run reports the head as unfetchable rather than turning
+  the user's configuration into an assumption about where the evidence came
+  from.
 - `git_donkey.wheresat_payload` reads GitHub's decoded bodies. It is pure — no
   session, no URL, no request — and split out so that the module which speaks
   HTTP is about requests and their faults and this one is about the shape of

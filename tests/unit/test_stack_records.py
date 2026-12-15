@@ -351,11 +351,61 @@ def test_a_branch_is_stacked_unless_its_base_resolves_to_the_trunk(
 def test_both_ref_paths_are_built_from_the_same_validated_component() -> None:
     """The two namespaces differ only in their prefix, so they cannot drift."""
     assert stack_records.base_ref_path("feature/child") == (
-        "refs/stack-bases/feature/child"
-    ), "the anchor ref keeps the branch's own hierarchical name"
+        "refs/stack-bases/feature%2Fchild"
+    ), "the anchor ref encodes the branch's slash to one component"
     assert stack_records.tombstone_ref_path("feature/child") == (
-        "refs/stack-tombstones/feature/child"
+        "refs/stack-tombstones/feature%2Fchild"
     ), "the tombstone ref mirrors the anchor's layout"
+
+
+def test_encoded_ref_paths_cannot_collide_across_a_hierarchy() -> None:
+    """A ref and a ref directory cannot share a path, so no two may overlap.
+
+    Git refuses ``refs/stack-bases/release/fix`` once
+    ``refs/stack-bases/release`` exists, which is the failure that made a
+    hierarchical branch unremovable while a same-named parent had a record.
+    Encoding the branch to one component means neither path is a prefix of the
+    other, whatever the branches are named.
+    """
+    for build in (stack_records.base_ref_path, stack_records.tombstone_ref_path):
+        parent = build("release")
+        child = build("release/fix")
+        assert not child.startswith(f"{parent}/"), (
+            "the child's ref is not below the parent's, so Git cannot refuse it"
+        )
+        assert not parent.startswith(f"{child}/"), (
+            "nor is the parent's ref below the child's"
+        )
+
+
+@pytest.mark.parametrize(
+    "branch",
+    ["feature/child", "release", "a/b/c", "contains%percent", "literal2Fpair"],
+    ids=repr,
+)
+def test_the_component_encoding_round_trips_every_shape(branch: str) -> None:
+    """Decode is the exact inverse of encode, which is what the listing needs."""
+    encoded = stack_records.encode_ref_component(branch)
+
+    assert "/" not in encoded, "the result is one path component"
+    assert stack_records.decode_ref_component(encoded) == branch, (
+        "the branch name survives the round trip, percent signs included"
+    )
+
+
+def test_a_percent_sign_is_encoded_before_the_slash() -> None:
+    """Encoding is unambiguous: a literal ``%2F`` must not decode to a slash.
+
+    The order matters. If ``/`` were replaced first, a branch already holding
+    ``%2F`` would encode to the same string as a branch holding ``/``, and the
+    listing could not tell the two branch names apart.
+    """
+    assert stack_records.encode_ref_component("a%2Fb") == "a%252Fb", (
+        "the percent sign is encoded, so the literal 2F is left as text"
+    )
+    assert stack_records.decode_ref_component("a%252Fb") == "a%2Fb", (
+        "the literal percent-2F is restored as text, not as a slash"
+    )
 
 
 _GIT_REFUSES = [

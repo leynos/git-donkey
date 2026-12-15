@@ -23,7 +23,8 @@ these as `git <subcommand>` when `git-<subcommand>` is available on the `PATH`.
   is dropped. It moves no branch and no worktree. Without `--record` the only
   refs it adds are evidence refs under `refs/wheresat/`; a run given `--record`
   also refreshes the branch's [stack record](#stack-records-at-branch-birth),
-  which may recreate that record's `refs/stack-bases/<branch>` anchor ref.
+  which may recreate that record's `refs/stack-bases/<encoded-branch>` anchor
+  ref.
 - `git donkey-template` (`git-donkey-template`) displays and creates the
   template directory for the current repository.
 
@@ -325,10 +326,17 @@ the base ref nor the commit it resolved to is the trunk's — it writes a stack
 record at the moment of birth. The record is four configuration keys in the
 branch's own section — `branch.<branch>.stackParent`, `.stackBase`,
 `.stackBaseRecordedFrom`, and `.stackBaseEvidence` — together with the anchor
-ref `refs/stack-bases/<branch>`, which keeps the boundary commit reachable from
-`git gc`. `stackBase` and `stackBaseRecordedFrom` are both the commit the new
-branch was created at, `stackBaseEvidence` is `stack-record-birth`, and
-`stackParent` names the base branch it was selected from as `v1:branch:<name>`.
+ref `refs/stack-bases/<encoded-branch>`, which keeps the boundary commit
+reachable from `git gc`. `stackBase` and `stackBaseRecordedFrom` are both the
+commit the new branch was created at, `stackBaseEvidence` is
+`stack-record-birth`, and `stackParent` names the base branch it was selected
+from as `v1:branch:<name>`.
+
+`<encoded-branch>` is the branch name written as one ref path component: `%`
+becomes `%25`, then `/` becomes `%2F`. A branch named `feature/child` therefore
+has its anchor at `refs/stack-bases/feature%2Fchild`, which is one ref rather
+than a ref nested under a directory another branch's anchor could need. Any
+other character is unchanged, so `issue-123-fix` keeps its name.
 
 A branch created from the trunk is not recorded, whatever it is named. That is
 deliberate: a record would make it look stacked, and would offer a boundary for
@@ -663,10 +671,10 @@ Hard mode also owns the end of a stack record's life. A branch that
 [stack record](#stack-records-at-branch-birth), and deleting it would take the
 one statement about where it began with it. So before `git plonk --hard`
 deletes such a branch, it writes the branch's tip to the tombstone ref
-`refs/stack-tombstones/<branch>` and then clears the live record and its
-anchor. A child branch that outlived its parent can still reach the commit the
-parent stood at when the child was cut, which is the one commit the parent's
-own history can no longer supply.
+`refs/stack-tombstones/<encoded-branch>` and then clears the live record and
+its anchor. A child branch that outlived its parent can still reach the commit
+the parent stood at when the child was cut, which is the one commit the
+parent's own history can no longer supply.
 
 Two honest limits come with that. A tombstone preserves the tip, not the
 reflog, so it restores the parent's identity but not fork-point recovery:
