@@ -368,6 +368,70 @@ def _clean_completed_candidate(
     return _delete_candidate_branch(removable, state)
 
 
+def _tally_candidate(
+    tally: _CleanupTally,
+    pair: _RemovableCandidate,
+    outcome: _CandidateOutcome,
+) -> None:
+    """Add one candidate's outcome to the running tally.
+
+    A branch's entry is written once however many worktrees held it, because the
+    outcome of the second candidate on a branch is the one that decides it.
+
+    Parameters
+    ----------
+    tally : _CleanupTally
+        Tally the outcome is added to.
+    pair : _RemovableCandidate
+        Candidate the outcome belongs to.
+    outcome : _CandidateOutcome
+        What cleaning the candidate did.
+
+    """
+    if outcome.skip_reason is not None:
+        tally.skipped_worktrees.append(
+            _SkippedWorktree(pair.candidate.worktree_path, outcome.skip_reason)
+        )
+        return
+    tally.removed_worktrees.append(pair.candidate.worktree_path)
+    tally.removal_evidence.append(
+        _RemovalEvidence(pair.candidate.worktree_path, pair.evidence)
+    )
+    branch_name = pair.candidate.branch_name
+    if outcome.entombed and branch_name not in tally.entombed_branches:
+        tally.entombed_branches.append(branch_name)
+    if outcome.entomb_failed:
+        tally.failed_entombments.append(branch_name)
+        return
+    if outcome.branch_deletion_failed:
+        tally.failed_branch_deletions.append(branch_name)
+    elif outcome.branch_removed:
+        tally.removed_branches.append(branch_name)
+
+
+def _reconcile_failures(tally: _CleanupTally) -> None:
+    """Drop failures for branches a later candidate ultimately removed.
+
+    A branch refused for one worktree may have been preserved and deleted by a
+    later candidate once its last checkout was removed; the final state is
+    removed, so neither the deletion failure nor the entombment failure is
+    reported for a branch that is gone.
+
+    Parameters
+    ----------
+    tally : _CleanupTally
+        Tally whose failure lists are reconciled in place.
+
+    """
+    removed = set(tally.removed_branches)
+    tally.failed_branch_deletions = [
+        branch for branch in tally.failed_branch_deletions if branch not in removed
+    ]
+    tally.failed_entombments = [
+        branch for branch in tally.failed_entombments if branch not in removed
+    ]
+
+
 def _clean_removable(
     state: _SweepState,
     removable: typ.Sequence[_RemovableCandidate],
@@ -375,40 +439,8 @@ def _clean_removable(
     """Clean every removable candidate, collecting what the run did."""
     tally = _CleanupTally()
     for pair in removable:
-        outcome = _clean_completed_candidate(pair, state)
-        if outcome.skip_reason is not None:
-            tally.skipped_worktrees.append(
-                _SkippedWorktree(pair.candidate.worktree_path, outcome.skip_reason)
-            )
-            continue
-        tally.removed_worktrees.append(pair.candidate.worktree_path)
-        tally.removal_evidence.append(
-            _RemovalEvidence(pair.candidate.worktree_path, pair.evidence)
-        )
-        if (
-            outcome.entombed
-            and pair.candidate.branch_name not in tally.entombed_branches
-        ):
-            tally.entombed_branches.append(pair.candidate.branch_name)
-        if outcome.entomb_failed:
-            tally.failed_entombments.append(pair.candidate.branch_name)
-            continue
-        if outcome.branch_deletion_failed:
-            tally.failed_branch_deletions.append(pair.candidate.branch_name)
-        elif outcome.branch_removed:
-            tally.removed_branches.append(pair.candidate.branch_name)
-    # A branch refused for one worktree may have been deleted by a later
-    # candidate once its last checkout was removed; the final state is removed.
-    removed = set(tally.removed_branches)
-    tally.failed_branch_deletions = [
-        branch for branch in tally.failed_branch_deletions if branch not in removed
-    ]
-    # A branch one candidate could not entomb may have been preserved and
-    # deleted by a later candidate on the same branch; the final state is
-    # removed, so the earlier failure is not reported as a branch that was kept.
-    tally.failed_entombments = [
-        branch for branch in tally.failed_entombments if branch not in removed
-    ]
+        _tally_candidate(tally, pair, _clean_completed_candidate(pair, state))
+    _reconcile_failures(tally)
     return tally
 
 
