@@ -148,6 +148,46 @@ def _side(payload: dict[str, object], name: str) -> dict[str, object]:
     return side
 
 
+_HOSTILE_NAME: typ.Final = "x$(cmd)"
+"""A branch name a shell would expand, and which Git allows as a ref."""
+
+
+def _x_dollar_cmd(line: str) -> bool:
+    """Return whether a rendered command names the hostile branch.
+
+    Returns
+    -------
+    bool
+        Whether the name appears anywhere in the line.
+
+    """
+    return _HOSTILE_NAME in line
+
+
+def _quoted(line: str) -> bool:
+    """Return whether every appearance of the hostile name in ``line`` is quoted.
+
+    A quoted appearance is one inside a single-quoted run, which is the form
+    ``shlex.quote`` emits. The check walks the line and reports an appearance
+    that is outside every such run.
+
+    Returns
+    -------
+    bool
+        Whether every appearance of the name is inside a quoted run.
+
+    """
+    quoted = False
+    index = 0
+    while index < len(line):
+        if line[index] == "'":
+            quoted = not quoted
+        elif not quoted and line.startswith(_HOSTILE_NAME, index):
+            return False
+        index += 1
+    return True
+
+
 def _established() -> tuple[Established, BoundaryRequest]:
     """Return the established assessment and the request it was made for."""
     case = permissive()
@@ -451,6 +491,64 @@ def test_the_established_envelope_names_the_partition_and_the_replay() -> None:
     ], "the support is reported in the order the assessment holds it"
 
 
+def test_the_backup_command_keeps_the_refs_previous_value() -> None:
+    """Re-running the plan must not silently discard the original child tip.
+
+    A custom ref outside ``refs/heads`` keeps no reflog unless
+    ``core.logAllRefUpdates`` says otherwise, so a second ``git update-ref``
+    over the backup ref would lose the pre-replay tip the undo line names.
+    ``--create-reflog`` records the old value, which keeps the plan idempotent
+    and the undo still correct after a second run.
+    """
+    assessment, request = _established()
+
+    rendered = report.render_text(assessment, request)
+
+    assert "git update-ref --create-reflog " in rendered, (
+        "the backup command keeps a reflog of the values it replaced"
+    )
+    assert f"  git update-ref {backup_ref(request.branch)} " not in rendered, (
+        "and the plain form, which would lose the old value, is not printed"
+    )
+
+
+def test_a_branch_name_that_a_shell_would_expand_is_quoted() -> None:
+    """A ref name may carry shell metacharacters, and the plan is pasted.
+
+    Git ref names allow ``$``, ``;``, backticks and parentheses, and a branch
+    carrying them can arrive from a shared remote. The report prints commands
+    to be pasted, so an unquoted name would be expanded by the shell rather
+    than passed to Git. The envelope carries the same command as one string, so
+    both renderers quote; an ordinary name such as ``issue-123-fix`` is left
+    unchanged by ``shlex`` and so is not quoted.
+    """
+    assessment, ordinary = _established()
+    hostile = dataclasses.replace(ordinary, branch="x$(cmd)")
+
+    rendered = report.render_text(assessment, hostile)
+    payload = json.loads(report.render_json(assessment, hostile))
+
+    # The heading names the branch in prose; the commands are the indented
+    # lines a user pastes. Every place the hostile name appears there must be
+    # inside quotes, which is what keeps the shell from expanding it.
+    commands = [line for line in rendered.splitlines() if line.startswith("  git ")]
+    assert any(_x_dollar_cmd(line) for line in commands), (
+        "the text plan replays the branch, so it appears in a command"
+    )
+    assert all(_quoted(line) for line in commands), (
+        "and every appearance of the name is a quoted one"
+    )
+    assert payload["rebaseCommand"] == (
+        f"git rebase --onto {hostile.target} {assessment.old_base} 'x$(cmd)'"
+    ), "the envelope's command is quoted the same way"
+    assert f"'{backup_ref('x$(cmd)')}'" in rendered, (
+        "the backup ref is built from the same hostile name and quoted too"
+    )
+    assert f"'{backup_ref('x$(cmd)')}'" in payload["backupRef"], (
+        "and the envelope reports the quoted ref a consumer will use"
+    )
+
+
 def test_the_replay_plan_is_pasteable_and_reversible() -> None:
     """The commands are full object IDs, and a backup ref precedes them.
 
@@ -467,7 +565,7 @@ def test_the_replay_plan_is_pasteable_and_reversible() -> None:
     width = COMMIT_ABBREVIATION
     tip = request.child_tip
 
-    assert f"git update-ref {backup} {tip}" in rendered, (
+    assert f"git update-ref --create-reflog {backup} {tip}" in rendered, (
         "the plan keeps the child tip under a ref the user creates"
     )
     assert (

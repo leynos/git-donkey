@@ -506,9 +506,9 @@ def replay_is_fully_specified(scenario: WheresatJourney) -> None:
     tokens = report_tokens(_reported(scenario).stdout)
     replay = _replay(scenario)
 
-    assert ("git", "update-ref", _BACKUP_REF, checkout.tip) in tokens, (
-        f"expected the report to advise backing the child tip up as {_BACKUP_REF}"
-    )
+    assert ("git", "update-ref", "--create-reflog", _BACKUP_REF, checkout.tip) in (
+        tokens
+    ), f"expected the report to advise backing the child tip up as {_BACKUP_REF}"
     assert replay[3] == scenario.journey.trunk_tip, (
         "the replay must name the commit it replays onto in full"
     )

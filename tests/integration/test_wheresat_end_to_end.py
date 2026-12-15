@@ -230,9 +230,13 @@ def _assert_the_plan_is_pasteable(
         full_target = repo.heads["main"].commit.hexsha
     backup = wheresat_records.backup_ref(CHILD)
 
-    assert ("git", "update-ref", backup, plonked.tip) in lines, (
-        f"expected the plan to keep the child tip first, got:\n{run.stdout}"
-    )
+    assert (
+        "git",
+        "update-ref",
+        "--create-reflog",
+        backup,
+        plonked.tip,
+    ) in lines, f"expected the plan to keep the child tip first, got:\n{run.stdout}"
     assert (
         "git",
         "rebase",

@@ -18,6 +18,7 @@ exists, so a consumer never has to read prose to find out what happened.
 from __future__ import annotations
 
 import json
+import shlex
 import types
 import typing as typ
 
@@ -320,16 +321,26 @@ def _replay_plan(assessment: Established, request: BoundaryRequest) -> list[str]
 
     """
     backup = backup_ref(request.branch)
+    # A ref name may carry shell metacharacters — Git allows ``$``, ``;``,
+    # backticks and parentheses — and a branch so named can arrive from a
+    # shared remote, so every value a pasted command interpolates is quoted.
+    # Object IDs are hexadecimal and safe, so they are left as they are.
+    quoted_backup = shlex.quote(backup)
     return [
         "",
         "Replay",
         "  # back up the child tip first, then replay onto the target",
-        f"  git update-ref {backup} {request.child_tip}",
+        # ``--create-reflog`` records the value the ref held before this
+        # write. A custom ref outside ``refs/heads`` keeps no reflog unless
+        # ``core.logAllRefUpdates`` says so, so a second run of the plan would
+        # otherwise overwrite the original child tip with the already-replayed
+        # one, and the undo line below would restore the wrong commit.
+        f"  git update-ref --create-reflog {quoted_backup} {request.child_tip}",
         (
             f"  git rebase --onto {request.target} "
-            f"{assessment.old_base} {request.branch}"
+            f"{assessment.old_base} {shlex.quote(request.branch)}"
         ),
-        f"  # undo: git reset --hard {backup}",
+        f"  # undo: git reset --hard {quoted_backup}",
         "",
         (
             "  Verify before running: the child tip must still be "
@@ -591,13 +602,15 @@ def _json_payload(assessment: Assessment, request: BoundaryRequest) -> _Payload:
         ]
         payload["rebaseCommand"] = (
             f"git rebase --onto {request.target} {established.old_base} "
-            f"{request.branch}"
+            f"{shlex.quote(request.branch)}"
         )
         # The ref the text report tells the user to create first. It is the
         # same string the plan prints, read from one helper, so a consumer that
         # performs the backup itself cannot be sent to a different ref than a
-        # reader of the report was.
-        payload["backupRef"] = backup_ref(request.branch)
+        # reader of the report was. A branch name may carry shell
+        # metacharacters, so the ref is quoted exactly as the text plan quotes
+        # it; a consumer passing it to a shell gets the ref the plan names.
+        payload["backupRef"] = shlex.quote(backup_ref(request.branch))
     return payload
 
 

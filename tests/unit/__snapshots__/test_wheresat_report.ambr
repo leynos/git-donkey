@@ -43,7 +43,7 @@
   
   Replay
     # back up the child tip first, then replay onto the target
-    git update-ref refs/wheresat-backup/child 1111111111111111111111111111111111111111
+    git update-ref --create-reflog refs/wheresat-backup/child 1111111111111111111111111111111111111111
     git rebase --onto 7777777777777777777777777777777777777777 8888888888888888888888888888888888888888 child
     # undo: git reset --hard refs/wheresat-backup/child
   
@@ -92,7 +92,7 @@
   
   Replay
     # back up the child tip first, then replay onto the target
-    git update-ref refs/wheresat-backup/child 1111111111111111111111111111111111111111
+    git update-ref --create-reflog refs/wheresat-backup/child 1111111111111111111111111111111111111111
     git rebase --onto 7777777777777777777777777777777777777777 8888888888888888888888888888888888888888 child
     # undo: git reset --hard refs/wheresat-backup/child
   
@@ -824,7 +824,7 @@
   
   Replay
     # back up the child tip first, then replay onto the target
-    git update-ref refs/wheresat-backup/child 1111111111111111111111111111111111111111
+    git update-ref --create-reflog refs/wheresat-backup/child 1111111111111111111111111111111111111111
     git rebase --onto 7777777777777777777777777777777777777777 8888888888888888888888888888888888888888 child
     # undo: git reset --hard refs/wheresat-backup/child
   
@@ -855,7 +855,7 @@
   
   Replay
     # back up the child tip first, then replay onto the target
-    git update-ref refs/wheresat-backup/child 1111111111111111111111111111111111111111
+    git update-ref --create-reflog refs/wheresat-backup/child 1111111111111111111111111111111111111111
     git rebase --onto 7777777777777777777777777777777777777777 8888888888888888888888888888888888888888 child
     # undo: git reset --hard refs/wheresat-backup/child
   
@@ -1147,7 +1147,7 @@
   
   Replay
     # back up the child tip first, then replay onto the target
-    git update-ref refs/wheresat-backup/child 1111111111111111111111111111111111111111
+    git update-ref --create-reflog refs/wheresat-backup/child 1111111111111111111111111111111111111111
     git rebase --onto 7777777777777777777777777777777777777777 8888888888888888888888888888888888888888 child
     # undo: git reset --hard refs/wheresat-backup/child
   
@@ -1195,7 +1195,7 @@
   
   Replay
     # back up the child tip first, then replay onto the target
-    git update-ref refs/wheresat-backup/child 1111111111111111111111111111111111111111
+    git update-ref --create-reflog refs/wheresat-backup/child 1111111111111111111111111111111111111111
     git rebase --onto 7777777777777777777777777777777777777777 8888888888888888888888888888888888888888 child
     # undo: git reset --hard refs/wheresat-backup/child
   
@@ -1226,7 +1226,7 @@
   
   Replay
     # back up the child tip first, then replay onto the target
-    git update-ref refs/wheresat-backup/child 1111111111111111111111111111111111111111
+    git update-ref --create-reflog refs/wheresat-backup/child 1111111111111111111111111111111111111111
     git rebase --onto 7777777777777777777777777777777777777777 8888888888888888888888888888888888888888 child
     # undo: git reset --hard refs/wheresat-backup/child
   
@@ -1258,7 +1258,7 @@
   
   Replay
     # back up the child tip first, then replay onto the target
-    git update-ref refs/wheresat-backup/child 1111111111111111111111111111111111111111
+    git update-ref --create-reflog refs/wheresat-backup/child 1111111111111111111111111111111111111111
     git rebase --onto 7777777777777777777777777777777777777777 8888888888888888888888888888888888888888 child
     # undo: git reset --hard refs/wheresat-backup/child
   
@@ -1290,7 +1290,7 @@
   
   Replay
     # back up the child tip first, then replay onto the target
-    git update-ref refs/wheresat-backup/child 1111111111111111111111111111111111111111
+    git update-ref --create-reflog refs/wheresat-backup/child 1111111111111111111111111111111111111111
     git rebase --onto 7777777777777777777777777777777777777777 8888888888888888888888888888888888888888 child
     # undo: git reset --hard refs/wheresat-backup/child
   
