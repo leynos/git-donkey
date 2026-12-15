@@ -9896,3 +9896,50 @@ Implementation is under way: EP-M1 through EP-M9 are complete, and EP-M10, the
 GitHub evidence and `--json` plateau, is in progress on the
 `git-wheresat-sub-command` branch. The milestone board above records what each
 plateau delivered.
+
+### Review remediation, round two (2026-12-15)
+
+The first full CodeRabbit review raised 94 inline findings. All 94 now carry a
+disposition reply, and the fixes are pushed: nothing had been pushed between
+`8f7dcba` and `c69d0e8`, so the bot had been unable to verify any of them and
+had answered eight threads with "GitHub could not find the commit". That gap is
+recorded here because it nearly hid real work: a disposition that cites a
+commit is worthless until the commit is on the remote.
+
+Semantics decisions taken in this round, all test-first:
+
+- **The candidate bound counts only establishing evidence** (`92f6e1e`).
+  `_capped` counted the inferred candidates a `--deep` run adds, so `--deep`
+  could turn `Established` into `Indeterminate` at exit 3 — contradicting
+  ADR-0006's "a cost control, not a semantics switch". Inferred candidates are
+  now carried whole and neither fill the bound nor are cut by it.
+- **Ref namespaces encode the branch into one component** (`33bc933`). A
+  branch named `release` and one named `release/fix` could not both hold a
+  record, because Git refuses a ref that is a prefix of another. `%` → `%25`
+  then `/` → `%2F` makes the collision impossible for `refs/stack-bases/`,
+  `refs/stack-tombstones/` and `refs/wheresat-backup/`. Neither namespace has
+  been released (`v0.2.0` predates `stack_records.py`), so no migration.
+- **A clear-record failure now sets the exit status.** The pinned test that
+  said otherwise argued the next sweep would repair the orphan, but
+  `_sweep_records` runs before cleanup, so this run — and, on a clean
+  repository, any later run — would not. The branch was deleted while its
+  record survived, which is what `is_incomplete()` exists to report.
+- **A qualified parent ref resolves to its branch** (`3f5cddf`). A record
+  storing `refs/heads/topic` looked for its tombstone under
+  `refs/stack-tombstones/refs/heads/topic` and missed the preserved tip.
+- **A remote is reported under the URL a fetch would use** (`73e7e2e`). With
+  several URLs, `git fetch` reads only the first; reporting a later one named a
+  repository the fetch never contacted.
+
+Two findings were accepted as documented limitations rather than fixed, each
+with the reasoning on its thread: gate 8 cannot prove a record predates a
+squash integration (the record carries no refresh state to compare, and
+`Indeterminate` would regress the exit status), and gate 7's three clauses are
+whole-range comparisons that a per-prefix patch scan would need to close.
+
+Three of the supervisor's own dispositions were **wrong** and corrected in
+place, which is the useful lesson: a test's name and its assertion do not prove
+it exercises the code. The dotted-name test deleted the configuration along
+with the branch, the refresh test injected a write of an unchanged value, and
+the `EntombFirstAdapter` helper raised `TypeError` for any caller that passed a
+`behaviour`. Each was shown red by disabling the code under test.
