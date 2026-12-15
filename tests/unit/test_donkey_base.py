@@ -7,6 +7,7 @@ its contracts live with the module in ``tests.unit.test_remote_default``.
 from __future__ import annotations
 
 import typing as typ
+from pathlib import Path
 
 import pytest
 from git.exc import BadName
@@ -15,8 +16,6 @@ from git_donkey import donkey
 from tests import git_repo_helpers
 
 if typ.TYPE_CHECKING:
-    from pathlib import Path
-
     from git import Repo
 
 
@@ -155,6 +154,33 @@ def test_a_base_only_a_remote_tracking_ref_names_is_resolved(
     )
     assert donkey._base_commit(context, "feature") == head, (
         "and the commit the record freezes is the one the remote-tracking ref names"
+    )
+
+
+def test_a_branch_base_wins_over_a_same_named_tag(
+    context: donkey._DonkeyContext,
+) -> None:
+    """The commit frozen for a bare branch base is the branch, not a same-named tag.
+
+    Git resolves a name that is both a branch and a tag to the tag, because
+    ``refs/tags/`` sorts above ``refs/heads/`` for ambiguous short names. The
+    base validation starts a bare name that is a local branch from
+    ``refs/heads/<name>``, so the frozen commit must resolve through the same
+    precedence: otherwise the record names a commit the worktree never started
+    from.
+    """
+    repo = context.repo_home
+    branch_commit = repo.head.commit.hexsha
+    repo.git.branch("release")
+    (Path(repo.working_tree_dir or ".") / "tagged.txt").write_text("tagged")
+    repo.index.add(["tagged.txt"])
+    repo.index.commit("tagged commit")
+    tag_commit = repo.head.commit.hexsha
+    repo.git.tag("release", tag_commit)
+    repo.git.checkout("main")
+
+    assert donkey._base_commit(context, "release") == branch_commit, (
+        "a bare branch base freezes the branch's commit, not the same-named tag's"
     )
 
 

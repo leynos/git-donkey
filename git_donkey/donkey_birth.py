@@ -147,6 +147,21 @@ def _base_commit(context: _DonkeyContext, base_branch: str) -> str | None:
         it to one.
 
     """
+    # The base is frozen through the same precedence the worktree creation
+    # validates it by: a bare name that is a local branch is that branch, even
+    # when a tag of the same name exists, because Git's own short-name
+    # resolution would otherwise select the tag and start the branch at a
+    # commit the user did not mean. Only a name that is no local branch falls
+    # through to the general revision resolution, which is how a tag, an object
+    # ID, a remote-tracking ref, or a revision expression is named.
+    if not base_branch.startswith("refs/") and helpers._local_branch_exists(
+        context.repo_home, base_branch
+    ):
+        resolved = helpers._resolve_commit(
+            context.caller_repo, f"refs/heads/{base_branch}"
+        )
+        if resolved is not None:
+            return resolved
     resolved = helpers._resolve_commit(context.caller_repo, base_branch)
     if resolved is not None:
         return resolved
