@@ -88,6 +88,55 @@ def _marker(branch: str) -> str:
     return f"(completed by marker (#{number}))"
 
 
+# The three sections a completed branch lands in, in report order, worded for
+# each mode that can report it: a live run says what it removed, and a dry run
+# says what it would have. Keeping both vocabularies in one table is what lets
+# the shared assertion below stay one expression of one contract.
+_COMPLETED_SECTIONS: typ.Final[cabc.Mapping[str, tuple[str, str, str]]] = {
+    "hard": (
+        "Removed worktrees:",
+        "Removed branches:",
+        "Entombed branches:",
+    ),
+    "hard dry-run": (
+        "Planned worktree removals:",
+        "Planned branch deletions:",
+        "Planned branch entombments:",
+    ),
+}
+
+
+def _summary_of_completed_branch(
+    scenario: PlonkStackScenario,
+    output: str,
+    *,
+    mode: str,
+    extras: tuple[str, ...] = (),
+) -> None:
+    """Assert a completed branch's report names it in each section it lands in.
+
+    Every scenario that completes a stacked branch reports the same three
+    sections in the same order — what was removed, which branches went, and
+    where the tombstone was written — and differs only in the labels those
+    sections carry (a live run's or a dry run's) and in the sections that
+    follow. The whole stream is compared, so a section a scenario does not name
+    is asserted absent as much as the ones it does.
+    """
+    branch = scenario.completed_branch
+    worktrees, branches, entombed = _COMPLETED_SECTIONS[mode]
+    _require_report(
+        output,
+        f"git-plonk: mode={mode}",
+        worktrees,
+        f"- {_worktree(scenario, branch)} {_marker(branch)}",
+        branches,
+        f"- {branch}",
+        entombed,
+        f"- {branch}",
+        *extras,
+    )
+
+
 @given(
     "a completed git donkey worktree for a branch with a stack record",
     target_fixture="scenario",
@@ -297,16 +346,10 @@ def summary_reports_the_removal_and_entombment(
     plonk_output: str,
 ) -> None:
     """Assert the hard run's whole report, including the sections it omits."""
-    branch = scenario.completed_branch
-    _require_report(
+    _summary_of_completed_branch(
+        scenario,
         plonk_output,
-        "git-plonk: mode=hard",
-        "Removed worktrees:",
-        f"- {_worktree(scenario, branch)} {_marker(branch)}",
-        "Removed branches:",
-        f"- {branch}",
-        "Entombed branches:",
-        f"- {branch}",
+        mode="hard",
     )
 
 
@@ -316,18 +359,14 @@ def summary_reports_the_entombment_beside_the_child(
     plonk_output: str,
 ) -> None:
     """Assert the hard run's whole report, including the child it left alone."""
-    branch = scenario.completed_branch
-    _require_report(
+    _summary_of_completed_branch(
+        scenario,
         plonk_output,
-        "git-plonk: mode=hard",
-        "Removed worktrees:",
-        f"- {_worktree(scenario, branch)} {_marker(branch)}",
-        "Removed branches:",
-        f"- {branch}",
-        "Entombed branches:",
-        f"- {branch}",
-        "Unverified worktrees:",
-        f"- {_worktree(scenario, _CHILD)} (no completion signal found)",
+        mode="hard",
+        extras=(
+            "Unverified worktrees:",
+            f"- {_worktree(scenario, _CHILD)} (no completion signal found)",
+        ),
     )
 
 
@@ -361,16 +400,10 @@ def summary_names_the_planned_tombstone(
     plonk_output: str,
 ) -> None:
     """Assert a dry run's whole report describes the plan and nothing done."""
-    branch = scenario.completed_branch
-    _require_report(
+    _summary_of_completed_branch(
+        scenario,
         plonk_output,
-        "git-plonk: mode=hard dry-run",
-        "Planned worktree removals:",
-        f"- {_worktree(scenario, branch)} {_marker(branch)}",
-        "Planned branch deletions:",
-        f"- {branch}",
-        "Planned branch entombments:",
-        f"- {branch}",
+        mode="hard dry-run",
     )
 
 
