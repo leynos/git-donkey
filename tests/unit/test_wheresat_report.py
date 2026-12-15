@@ -50,7 +50,6 @@ from tests.unit.wheresat_candidates import (
 from tests.unit.wheresat_helpers import (
     OLD_BASE,
     OTHER_BASE,
-    PARENT_HEAD,
     PR_IDENTITY,
     Case,
     assessment_of,
