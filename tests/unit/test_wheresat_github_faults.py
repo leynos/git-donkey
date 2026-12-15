@@ -382,6 +382,41 @@ def test_a_stack_member_this_version_cannot_read_refuses() -> None:
     )
 
 
+def test_a_stack_listing_that_moves_the_child_refuses_to_name_it() -> None:
+    """A stack mutated between the two reads must not name the child as parent.
+
+    The child's own payload places it third, but the members listing is a
+    second request and the stack can change between them. A listing that puts
+    the child itself at the position below it would have :meth:`stack_parent`
+    return the child as its own parent; the answer is refused instead, because
+    a pull request cannot be stacked on itself and a parent named that way
+    would feed the gates a head the child already has.
+    """
+    session = _RoutedSession({
+        _URL: _StubResponse(200, body={"stack": {"position": 3}}),
+        _STACKS_URL: _StubResponse(
+            200,
+            body=[
+                {
+                    "pull_requests": [
+                        {"number": 79},
+                        {"number": 80},
+                        {"number": 81},
+                    ]
+                }
+            ],
+        ),
+    })
+
+    with pytest.raises(WheresatGitHubError) as raised:
+        _client(session).stack_parent(_IDENTITY)
+
+    assert "itself" in str(raised.value) or "own parent" in str(raised.value), (
+        "the refusal should say the child cannot be its own parent; "
+        f"it says {raised.value!r}"
+    )
+
+
 def test_a_stack_member_that_names_no_number_refuses() -> None:
     """A member naming no number would answer with nothing, so it refuses.
 

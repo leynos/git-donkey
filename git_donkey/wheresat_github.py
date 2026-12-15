@@ -365,6 +365,19 @@ class ApiWheresatGitHub:
                 f"request number at position {position - 1}"
             )
             raise WheresatGitHubError(msg)
+        if below == identity:
+            # The members listing is a second request, and the stack can change
+            # between it and the child's own payload. A listing that now puts
+            # the child where its predecessor was would name the child as its
+            # own parent: a pull request cannot be stacked on itself, and a
+            # parent head the child already has would be fed to the gates as if
+            # it were evidence about someone else.
+            msg = (
+                f"GitHub's stack for {identity_text(identity)} lists the pull "
+                f"request as its own parent, so the stack changed while it was "
+                f"read"
+            )
+            raise WheresatGitHubError(msg)
         return below
 
     def associated_pull_requests(
