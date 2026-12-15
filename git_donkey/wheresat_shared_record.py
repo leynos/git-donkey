@@ -406,8 +406,10 @@ def _content(body: str) -> list[str]:
         backticks or tildes, and closes only on a line that uses the same
         character for at least as many of them, which is CommonMark's rule: the
         block may hold a shorter fence of either character, and a tilde block
-        is never ended by a backtick fence. A fence left open quotes the rest
-        of the body rather than opening it.
+        is never ended by a backtick fence. A backtick opener whose info string
+        holds another backtick opens nothing, because CommonMark reads such a
+        line as inline code. A fence left open quotes the rest of the body
+        rather than opening it.
 
     """
     lines: list[str] = []
@@ -448,11 +450,21 @@ def _fence_state(text: str, fence: tuple[str, int] | None) -> tuple[str, int] | 
 
 
 def _fence(text: str) -> tuple[str, int] | None:
-    """Return the character and length of a fence ``text`` opens, if it opens one."""
+    """Return the character and length of a fence ``text`` opens, if it opens one.
+
+    A backtick fence's info string may hold no backtick, so a line such as
+    ```` ```example``` ```` is an inline-code span rather than an opener. Taking
+    it as one would quote everything below it, and a record further down the
+    body would be read as absent. A tilde fence's info string is unconstrained,
+    so only the backtick shape is narrowed here.
+    """
     for character in _FENCE_CHARACTERS:
         run = len(text) - len(text.lstrip(character))
-        if run >= _FENCE_LENGTH:
-            return character, run
+        if run < _FENCE_LENGTH:
+            continue
+        if character == "`" and "`" in text[run:]:
+            return None
+        return character, run
     return None
 
 

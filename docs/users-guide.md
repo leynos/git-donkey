@@ -359,12 +359,12 @@ restores the alias for the branches created afterwards.
 
 The record is written after the branch exists, so a store that refuses it
 leaves the branch in place and stops the run with status `1`, reporting that
-the branch was created but its stack record was not written. The refusal ends
-the run there, before the template overlay is applied: the branch and its
-worktree exist, but the steps after them do not run, so a template's files may
-be missing and the run does not print the line reporting the worktree as
-created. The branch is usable; only its birth boundary is unrecorded, and
-`git wheresat` has to establish one from the surviving evidence instead.
+the branch was created but its stack record was not written. The template
+overlay is still applied to the worktree before the refusal is re-raised, so a
+worktree left behind is set up as a successful run would have left it; the run
+does not print the line reporting the worktree as created, but the branch is
+usable. Only its birth boundary is unrecorded, and `git wheresat` has to
+establish one from the surviving evidence instead.
 
 Writing the record changes nothing about tracking — the new branch is still
 created with `--no-track` and inherits nothing. The record is local to one
@@ -672,16 +672,21 @@ Hard mode also owns the end of a stack record's life. A branch that
 one statement about where it began with it. So before `git plonk --hard`
 deletes such a branch, it writes the branch's tip to the tombstone ref
 `refs/stack-tombstones/<encoded-branch>` and then clears the live record and
-its anchor. A child branch that outlived its parent can still reach the commit
-the parent stood at when the child was cut, which is the one commit the
-parent's own history can no longer supply.
+its anchor. The tombstone preserves the tip the parent held at deletion time,
+which is what a child branch that outlived its parent needs and what the
+parent's own history can no longer supply. It does not necessarily preserve the
+commit where the child was cut: a parent rewritten after the child was created
+stood somewhere else by the time it was deleted, so the tombstone names the
+later tip and must not be relied on to recover the birth boundary.
 
 Two honest limits come with that. A tombstone preserves the tip, not the
-reflog, so it restores the parent's identity but not fork-point recovery:
-`git merge-base --fork-point` reads a reflog, and the reflog went with the
-branch. And a branch deleted through Git alone, by `git branch -D` rather than
-by `git plonk --hard`, takes its whole configuration section with it, leaving
-an anchor ref that names a base but no tip.
+branch's reflog, so it cannot restore the reflog history the deletion took: the
+tip it keeps supplies a fork point only when that tip is the commit the child
+forked from, and `git merge-base --fork-point` reads a reflog the tombstone
+merely stands in for. And a branch deleted through Git alone, by
+`git branch -D` rather than by `git plonk --hard`, takes its whole
+configuration section with it, leaving an anchor ref that names a base but no
+tip.
 
 That last case belongs to the sweep. Before a completed run touches a worktree,
 it clears the records of branches that no longer exist. A record that still

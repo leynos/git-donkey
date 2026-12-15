@@ -17,6 +17,11 @@ Then that branch's remote-tracking ref, which a parent that was never plonked
 and a child whose record names no parent pull request usually still have,
 because the branch was pushed somewhere before the child was stacked on it.
 
+A record that names a ``refs/remotes/`` ref itself skips the tombstone rung and
+reads that ref as the head: the value names a remote-tracking ref rather than a
+local branch, so the tombstone keyed by a same-named local branch describes
+another branch's death, and the ref the record did name is the parent's tip.
+
 A rung that finds nothing falls through to the next one. A rung that hits a
 fault stops the ladder and returns the reason, because "no tombstone" and "the
 tombstone would not open" are different answers (INV-5). And no head with no
@@ -39,6 +44,9 @@ from git_donkey.wheresat_errors import WheresatGraphError
 
 if typ.TYPE_CHECKING:
     from git_donkey.wheresat_graph import WheresatGraph
+
+_REMOTE_TRACKING_PREFIX: typ.Final = "refs/remotes/"
+"""What a record stores when its parent was named by a remote-tracking ref."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -91,13 +99,19 @@ def parent_head(
     """
     if fetched is not None:
         return fetched, None
-    branch = parent_branch(record)
-    if branch is None:
+    recorded = _recorded_parent(record)
+    if recorded is None:
         return None, None
-    head, reason = _tombstoned_head(records, branch)
+    if recorded.startswith(_REMOTE_TRACKING_PREFIX):
+        # The record named the remote-tracking ref itself, so that ref is the
+        # parent's head and stays the answer below the fetched rung: no local
+        # branch of that name is implied, and the tombstone keyed by one
+        # describes a different branch's death.
+        return _remote_tracked_head(graph, recorded)
+    head, reason = _tombstoned_head(records, _branch_identity(recorded))
     if head is not None or reason is not None:
         return head, reason
-    return _remote_tracked_head(graph, branch)
+    return _remote_tracked_head(graph, _branch_identity(recorded))
 
 
 def _tombstoned_head(
@@ -163,11 +177,15 @@ def _remote_tracked_head(
 
 
 def parent_branch(record: stack_records.RecordResult) -> str | None:
-    """Return the parent branch the child's record names, when it names one.
+    """Return the local parent branch the child's record names, when it names one.
 
     A record written after the parent was opened names a pull request instead,
     and a pull request is not a ref: nothing local says where that parent's tip
     was, so such a run has no parent head to offer the gates.
+
+    A record that named a remote-tracking ref is answered with ``None`` too: the
+    value names no local branch, and the ladder reads the ref it does name
+    through :func:`_recorded_parent` rather than through this local name.
 
     Parameters
     ----------
@@ -180,16 +198,40 @@ def parent_branch(record: stack_records.RecordResult) -> str | None:
         The parent branch name, or ``None`` when the record names none.
 
     """
+    recorded = _recorded_parent(record)
+    if recorded is None or recorded.startswith(_REMOTE_TRACKING_PREFIX):
+        return None
+    return _branch_identity(recorded)
+
+
+def _recorded_parent(record: stack_records.RecordResult) -> str | None:
+    """Return the parent ref value the child's record stores, if it names one.
+
+    The value is returned as it was stored, because a ``refs/remotes/``
+    spelling names the remote-tracking ref the parent's tip is read from and
+    must not be reduced to a local branch name first.
+
+    Parameters
+    ----------
+    record : stack_records.RecordResult
+        The child's record, as it was read.
+
+    Returns
+    -------
+    str | None
+        The stored parent ref, or ``None`` when the record names no branch.
+
+    """
     match record:
         case stack_records.StackRecord(
             parent=stack_records.StackParent(branch=str() as branch)
         ):
-            return _branch_identity(branch)
+            return branch
     return None
 
 
-def _branch_identity(parent: str) -> str | None:
-    """Return the local branch a record's stored parent ref names, if any.
+def _branch_identity(parent: str) -> str:
+    """Return the local branch name a record's stored parent ref names.
 
     A record written from a qualified base stores that ref spelling, because
     the value is the base **as it resolved**. The tombstone and the
@@ -199,17 +241,15 @@ def _branch_identity(parent: str) -> str | None:
     ``refs/stack-tombstones/refs/heads/topic`` and miss the tip ``git plonk``
     preserved for ``topic``.
 
-    A ``refs/remotes/`` value names a remote-tracking ref rather than a local
-    branch, so it returns ``None`` rather than selecting a same-named local
-    branch it does not describe.
+    A ``refs/remotes/`` value is not a local branch, and a caller that reaches
+    this with one is asking about a branch the value does not describe; the
+    ladder reads such a value as the ref it names instead.
 
     Returns
     -------
-    str | None
-        The branch's own name, or ``None`` when the stored value names no local
+    str
+        The branch's own name, or the value unchanged when it names no local
         branch.
 
     """
-    if parent.startswith("refs/remotes/"):
-        return None
     return parent.removeprefix("refs/heads/")

@@ -150,6 +150,35 @@ def test_a_fence_closes_only_on_its_own_character() -> None:
     ), "the backtick block runs to its own closing fence"
 
 
+def test_a_backtick_fence_carrying_a_backtick_opens_no_block() -> None:
+    """A backtick opener whose info string holds a backtick is inline code.
+
+    CommonMark allows no backtick in a backtick fence's info string, so a line
+    such as ```` ```example``` ```` is an inline-code span rather than the
+    opening of a block. A parser that took it as one would quote the record
+    below it and read the body as making no claim at all.
+    """
+    body = f"```example```\n\n{_block()}\n"
+
+    assert parse_shared_record(body) == SharedRecord(
+        parent=_PARENT, boundary=_BOUNDARY
+    ), "the record after an inline-code span is the author's own claim"
+
+
+def test_a_tilde_fence_may_carry_a_backtick_in_its_info_string() -> None:
+    """The CommonMark rule is about backtick fences, not tilde ones.
+
+    A tilde fence's info string is unconstrained, so a line that opens one is a
+    block however many backticks its info string holds — and the record inside
+    it is quoted material.
+    """
+    body = f"{_block()}\n\n~~~`example`\n{_block(boundary=_OTHER_BOUNDARY)}\n~~~\n"
+
+    assert parse_shared_record(body) == SharedRecord(
+        parent=_PARENT, boundary=_BOUNDARY
+    ), "a tilde block still quotes what it holds"
+
+
 def test_a_body_with_no_record_at_all_is_absent() -> None:
     """Prose that never claims a label leaves the body without a record."""
     body = "A branch created from the trunk is not recorded, whatever it is called."

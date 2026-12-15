@@ -27,8 +27,11 @@ carries is kept.
 Run the command inside a Git repository, and by default it reads the branch
 currently checked out.
 
-A branch created by **git donkey** records the commit its worktree was branched
-from, at the moment of branching, under the branch's own configuration.
+**git donkey** records a qualifying non-trunk base, not every branch it
+creates: a branch cut from the trunk itself is not stacked and receives no
+record.
+When a branch is recorded, the commit its worktree was branched from is stored
+at the moment of branching, under the branch's own configuration.
 That record is the strongest evidence a run can read, and every other source
 is weighed below it: the merge base with the target and the fork point.
 The parent pull request's head is read when there is a parent to identify, and

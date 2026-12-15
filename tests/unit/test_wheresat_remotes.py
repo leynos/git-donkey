@@ -58,6 +58,13 @@ _NOT_GITHUB: typ.Final = (
     # a substring, so a match on either would fetch from a stranger's host.
     "https://github.com.acme.example/acme/widget.git",
     "https://notgithub.com/acme/widget.git",
+    # A local path that happens to hold an ``@`` and a colon. Git treats an
+    # input with a slash before the first colon as a path, so scp-like syntax
+    # excludes it: reading the host and path out of one would fetch a parent's
+    # head from a stranger.
+    "/tmp/git@github.com:acme/project",
+    "./host:path",
+    "/srv/x:y",
 )
 
 _ORPHAN_FETCH: typ.Final = "+refs/heads/*:refs/remotes/orphan/*"

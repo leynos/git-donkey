@@ -48,24 +48,24 @@ surface keeps working unchanged.
 
 ## Behaviour changes
 
-| Area                       | 0.1.0                                                          | 0.2.0                                                                                         |
-| -------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Omitted base               | Local `main`, created from the remote when absent              | Principal remote's advertised default branch, fetched and resolved to a commit                |
-| Base update                | Prompted and rebased by default                                | No update unless `--pull-rebase` or `--pull-ff` is passed                                     |
-| Base not in a worktree     | Rebases the primary checkout onto the remote base              | Fails with exit code 1                                                                        |
-| Remote default unavailable | Not applicable; the base was local `main`                      | Fails with exit code 1 and asks for an explicit base                                          |
-| Explicit base or `.`       | Selected as supplied                                           | Unchanged for a local branch; a remote-qualified branch, tag, or commit ID is now accepted    |
-| `--no-pull`                | Suppressed the update prompt                                   | Accepted; selects the same no-update default                                                  |
-| New branch tracking        | Could inherit from the base via `branch.autoSetupMerge`        | Never inherits (`--no-track`)                                                                 |
-| Stack record at birth      | Not applicable                                                 | Records a branch cut from a non-trunk base it can name; exits `1` if refused                  |
-| `git plonk` cleanup        | Removed completed worktrees with `git worktree remove --force` | Removes completed worktrees without `--force`; dirty ones are skipped and reported            |
-| `git plonk --hard`         | Deleted local branches after a forced worktree removal         | Deletes local branches only after an unforced removal, so a skipped worktree keeps its branch |
-| `git plonk` completion     | Matched issue and roadmap markers only                         | Offline markers and issue signals, GitHub merged-PR fallback, then opt-in gone upstream       |
-| `git plonk` trunk          | Read `<remote>/HEAD`, falling back to local `main`             | The fetched default branch the principal remote advertises                                    |
-| `git plonk --soft`         | Removed generated directories only                             | Unchanged                                                                                     |
-| Bare repository            | `git donkey` and `git plonk` exited with code 2                | Both run; worktrees are created beside the bare directory                                     |
-| Worktree root              | Always `../{repo}.worktrees`                                   | Unchanged by default; `donkey.worktreesRoot` overrides it                                     |
-| Remote without a refspec   | Remote branches silently looked absent                         | `git donkey` fails with exit code 2 and names the missing setting                             |
+| Area                       | 0.1.0                                                          | 0.2.0                                                                                                                                    |
+| -------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Omitted base               | Local `main`, created from the remote when absent              | Principal remote's advertised default branch, fetched and resolved to a commit                                                           |
+| Base update                | Prompted and rebased by default                                | No update unless `--pull-rebase` or `--pull-ff` is passed                                                                                |
+| Base not in a worktree     | Rebases the primary checkout onto the remote base              | Fails with exit code 1                                                                                                                   |
+| Remote default unavailable | Not applicable; the base was local `main`                      | Fails with exit code 1 and asks for an explicit base                                                                                     |
+| Explicit base or `.`       | Selected as supplied                                           | Unchanged for a local branch; a remote-qualified branch, tag, or commit ID is now accepted                                               |
+| `--no-pull`                | Suppressed the update prompt                                   | Accepted; selects the same no-update default                                                                                             |
+| New branch tracking        | Could inherit from the base via `branch.autoSetupMerge`        | Never inherits (`--no-track`)                                                                                                            |
+| Stack record at birth      | Not applicable                                                 | Records a branch cut from a nameable non-trunk base, but only when the remote `HEAD` alias is present; exits `1` if the write is refused |
+| `git plonk` cleanup        | Removed completed worktrees with `git worktree remove --force` | Removes completed worktrees without `--force`; dirty ones are skipped and reported                                                       |
+| `git plonk --hard`         | Deleted local branches after a forced worktree removal         | Deletes local branches only after an unforced removal, so a skipped worktree keeps its branch                                            |
+| `git plonk` completion     | Matched issue and roadmap markers only                         | Offline markers and issue signals, GitHub merged-PR fallback, then opt-in gone upstream                                                  |
+| `git plonk` trunk          | Read `<remote>/HEAD`, falling back to local `main`             | The fetched default branch the principal remote advertises                                                                               |
+| `git plonk --soft`         | Removed generated directories only                             | Unchanged                                                                                                                                |
+| Bare repository            | `git donkey` and `git plonk` exited with code 2                | Both run; worktrees are created beside the bare directory                                                                                |
+| Worktree root              | Always `../{repo}.worktrees`                                   | Unchanged by default; `donkey.worktreesRoot` overrides it                                                                                |
+| Remote without a refspec   | Remote branches silently looked absent                         | `git donkey` fails with exit code 2 and names the missing setting                                                                        |
 
 _Table 1: Behaviour changes between git-donkey 0.1.0 and 0.2.0._
 

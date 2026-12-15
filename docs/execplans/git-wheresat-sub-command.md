@@ -7974,11 +7974,11 @@ Expected output for the established case:
   computed against target 7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d
 
   # back up the child tip first, then replay
-  git update-ref refs/wheresat-backup/feature/child \
+  git update-ref refs/wheresat-backup/feature%2Fchild \
     9f2c1ab4e5d6c7b8a9f0e1d2c3b4a5f6e7d8c9b0
   git rebase --onto 7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d \
     1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b feature/child
-  # undo: git reset --hard refs/wheresat-backup/feature/child
+  # undo: git reset --hard refs/wheresat-backup/feature%2Fchild
 
   Verify before running: the child tip must still be 9f2c1ab.
 ```
@@ -8341,10 +8341,13 @@ git diff --no-ext-diff --full-index "$WINDOWED^" "$WINDOWED" | git patch-id --st
 ```
 
 The stack record, written by `git donkey` at birth and refreshed by
-`git wheresat --record`:
+`git wheresat --record`. The ref path holds the branch name as one encoded
+component (`%` → `%25`, then `/` → `%2F`), so `feature/child` is stored at
+`refs/stack-bases/feature%2Fchild`; the configuration subsection keeps the
+branch's own name:
 
 ```shell
-git update-ref --create-reflog "refs/stack-bases/$BRANCH" "$OLD_BASE" ""
+git update-ref --create-reflog "refs/stack-bases/$ENCODED_BRANCH" "$OLD_BASE" ""
 git config --local "branch.$BRANCH.stackParent" "v1:pr:$PARENT_REPOSITORY#$PARENT_PR"
 git config --local "branch.$BRANCH.stackBase" "$OLD_BASE"
 git config --local "branch.$BRANCH.stackBaseRecordedFrom" "$CHILD_TIP"
@@ -9943,3 +9946,56 @@ it exercises the code. The dotted-name test deleted the configuration along
 with the branch, the refresh test injected a write of an unchanged value, and
 the `EntombFirstAdapter` helper raised `TypeError` for any caller that passed a
 `behaviour`. Each was shown red by disabling the code under test.
+
+### Review remediation, round three (2026-12-15)
+
+The second full review returned fourteen **Minor** findings. Three change
+behaviour and eleven are documentation or test-evidence corrections; the
+behavioural three were fixed test-first, and each new test was shown red
+against the code it is meant to catch.
+
+- **`_ref_value` matches the refname it asked for**
+  (`git_donkey/stack_store.py`). `for-each-ref` given an exact name is a
+  *prefix* query, so a record for `release` read as live once `release/fix` was
+  the only ref left: its stale record went unreported by `orphans()` and the
+  sweep kept it. The lookup now asks for `%(refname) %(objectname)` and accepts
+  a line only when the name is the one requested. Test: a record for `child`
+  with only `child/sub` present reads as an orphan.
+- **A recorded remote-tracking parent keeps its head**
+  (`git_donkey/wheresat_heads.py`). `_branch_identity` returned `None` for a
+  `refs/remotes/…` value, so `parent_head` returned no head before any rung ran
+  and the parent-history gate was inapplicable while a usable tip sat in the
+  repository. The ladder now reads the recorded ref directly and skips the
+  tombstone rung for that spelling, because a remote-tracking ref does not say
+  a local branch of that name existed. Both directions are pinned: the recorded
+  spelling gives the gate a head, and a decoy tombstone for the local name is
+  not read.
+- **An scp-like URL needs no slash before its colon**
+  (`git_donkey/wheresat_remotes.py`). `/tmp/git@github.com:acme/project` was
+  read as `github.com` holding `acme/project`; Git reads such an input as a
+  local path because a slash precedes the first colon. Both accepted spellings
+  still parse.
+
+The remaining eleven are prose or evidence:
+
+- The ADR's tombstone limitation now states that the tombstone's own reflog
+  supplies the recorded tip as a derived fork-point candidate, so deletion does
+  not always prevent fork-point recovery — only a parent that moved after the
+  child was cut leaves a tip that is not the birth boundary.
+- The plan's replay and record examples use the encoded ref component, and the
+  backup ref is `refs/wheresat-backup/feature%2Fchild`.
+- The `git-wheresat` manual states that `git donkey` records a *qualifying
+  non-trunk* base rather than every branch it creates.
+- `docs/stack-records.md` limits the canonical rewrite to values a record
+  stores and states that a remote-tracking base produces no record.
+- The users' guide's refusal paragraph now says the template overlay is
+  applied before the refusal is re-raised, and the tombstone is described as
+  the parent's deletion-time tip rather than as the commit the child was cut at.
+- The migration guide's table row includes the remote `HEAD` alias
+  requirement.
+- The README distinguishes the boundary from the rebase target and discloses
+  the evidence-ref writes a default run makes.
+- The interrupted-refresh test wrote `PARENT`, which both refresh records share,
+  so its rollback assertion was vacuous: an undo that restored only the anchor
+  still passed. It now writes `RecordKey.BASE`, and was shown red against
+  exactly that anchor-only undo — which the previous helper had passed.

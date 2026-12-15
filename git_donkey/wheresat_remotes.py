@@ -96,9 +96,13 @@ def _url_host_and_path(url: str) -> tuple[str, str] | None:
     Both shapes Git writes are read here and told apart by separator: a URL
     proper has a scheme, so its host follows ``://`` and its path follows the
     first slash after it, while the scp-like form has no scheme and puts its
-    host after the ``@`` and its path after the colon. Anything else — a local
-    path, a bundle, a file URL — is answered with ``None`` rather than read as
-    whichever shape it most resembles.
+    host after the ``@`` and its path after the colon. That second shape is
+    only read when no slash precedes the colon, because Git reads an input with
+    a slash before its first colon as a local path: ``/tmp/git@github.com:acme``
+    names a directory on this machine, and reading ``github.com`` and
+    ``acme`` out of it would fetch a parent's head from that host. Anything
+    else — a local path, a bundle, a file URL — is answered with ``None``
+    rather than read as whichever shape it most resembles.
 
     Parameters
     ----------
@@ -116,7 +120,7 @@ def _url_host_and_path(url: str) -> tuple[str, str] | None:
         host, _, path = remainder.partition("/")
         host = host.rpartition("@")[2].partition(":")[0]
         return (host, path) if host and path else None
-    if "@" in url and ":" in url:
+    if "@" in url and ":" in url and "/" not in url.partition(":")[0]:
         _, _, remainder = url.partition("@")
         host, _, path = remainder.partition(":")
         return (host, path) if host and path else None

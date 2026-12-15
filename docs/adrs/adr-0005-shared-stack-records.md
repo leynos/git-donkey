@@ -138,9 +138,14 @@ is exactly what a surviving child needs, and the deletion is forced with
 
 ## Known Risks and Limitations
 
-- A tombstone preserves the tip, not the reflog, so fork-point recovery for a
-  deleted parent is still lost. The tip is what the parent-identity and
-  intactness checks actually need.
+- A tombstone preserves the tip, not the deleted branch's reflog, so the
+  reflog history it held is still lost. The tip is what the parent-identity and
+  intactness checks actually need, and deletion does not always prevent
+  fork-point recovery: the tombstone's own reflog supplies the recorded tip as
+  a derived fork-point candidate, so recovery succeeds exactly when that one
+  tip is the commit the child forked from. A parent that moved after the child
+  was cut leaves a later tip, and the fork point it yields is not the birth
+  boundary.
 - The record namespace still rests on the subset invariant for reachability,
   though its ref paths are now collision-free: each branch name is encoded to
   one path component (`%` as `%25`, then `/` as `%2F`), so no record ref is a

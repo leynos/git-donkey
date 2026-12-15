@@ -27,7 +27,7 @@ from pathlib import Path
 import pytest
 from git import Repo
 
-from git_donkey import wheresat
+from git_donkey import stack_records, wheresat
 from git_donkey.wheresat_errors import WheresatGraphError
 from git_donkey.wheresat_graph import GitWheresatGraph
 from git_donkey.wheresat_records import COMMIT_ABBREVIATION
@@ -389,4 +389,93 @@ def test_a_rewritten_parent_is_not_served_as_the_boundary(
     )
     assert ("boundary", rewritten.boundary[:COMMIT_ABBREVIATION]) not in lines, (
         f"the refuted candidate is not served as the boundary, got:\n{run.stdout}"
+    )
+
+
+def _record_the_remote_tracking_parent(scenario: WheresatScenario) -> None:
+    """Rewrite the child's record to name the parent's remote-tracking ref.
+
+    The shape a record takes when the base that was selected resolved to a
+    ``refs/remotes/`` ref: the value names the ref directly, and the local
+    branch of the same name is not what it describes. The rest of the record is
+    left alone, so the boundary it attests is unchanged and only the parent's
+    spelling moves.
+
+    Parameters
+    ----------
+    scenario : WheresatScenario
+        The checkout whose child record is rewritten.
+
+    """
+    with scenario.worktree_repo() as worktree:
+        worktree.git.config(
+            "--local",
+            f"branch.{scenario.child}.{stack_records.RecordKey.PARENT.value}",
+            stack_records.render_parent(
+                stack_records.StackParent(
+                    branch=f"refs/remotes/origin/{scenario.parent}",
+                    pull_request=None,
+                )
+            ),
+        )
+
+
+def test_a_recorded_remote_tracking_parent_gives_the_gate_a_head(
+    intact: WheresatScenario,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A record naming the ref itself is answered by that ref.
+
+    The parent was pushed and did not move, so the ref the record names holds
+    exactly the commit the record attests. The recorded spelling has to keep
+    reaching the remote-tracking rung for the parent-history gate to be
+    applicable at all; a run that reduced the value to a local branch name
+    would find no tombstone and read the recorded ref as no head.
+    """
+    _record_the_remote_tracking_parent(intact)
+    run = run_wheresat_in(intact, wheresat.WheresatOptions(explain=True), capsys)
+    lines = report_tokens(run.stdout)
+
+    assert run.exit_code == Status.ESTABLISHED, run.stderr
+    assert ("not", "applicable", "parent-history-intact") not in lines, (
+        f"the recorded ref supplied a head, so the gate is applicable, got:\n"
+        f"{run.stdout}"
+    )
+    assert ("passed", "parent-history-intact") in lines, (
+        f"and it passes for the attested boundary, got:\n{run.stdout}"
+    )
+
+
+def test_a_recorded_remote_tracking_parent_does_not_read_the_local_tombstone(
+    intact: WheresatScenario,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A tombstone for the local branch is not read for a remote-tracking parent.
+
+    ``refs/remotes/origin/<parent>`` does not say a local branch of that name
+    existed, so a tombstone keyed by the name describes some other branch's
+    death. Writing one that names the trunk tip, which the recorded boundary is
+    not an ancestor of, and then recording the remote-tracking spelling must
+    leave the attested boundary standing: had the ladder read the tombstone,
+    the parent-history gate would have refuted it.
+    """
+    with intact.repo() as repo:
+        decoy = repo.heads["main"].commit.hexsha
+        tombstone = stack_records.tombstone_ref_path(intact.parent)
+        repo.git.update_ref(tombstone, decoy)
+        assert repo.rev_parse(tombstone).hexsha == decoy, (
+            "the tombstone must name the decoy commit"
+        )
+        assert not git_repo_helpers.is_ancestor(repo, intact.boundary, decoy), (
+            "the decoy must be a head the recorded boundary is not an ancestor of"
+        )
+    _record_the_remote_tracking_parent(intact)
+
+    run = run_wheresat_in(intact, wheresat.WheresatOptions(explain=True), capsys)
+    lines = report_tokens(run.stdout)
+
+    assert run.exit_code == Status.ESTABLISHED, run.stderr
+    assert ("boundary", intact.boundary[:COMMIT_ABBREVIATION]) in lines, (
+        f"the recorded ref's tip is the head, not the local tombstone, got:\n"
+        f"{run.stdout}"
     )

@@ -184,6 +184,105 @@ def test_a_branch_base_wins_over_a_same_named_tag(
     )
 
 
+def test_a_remote_only_branch_base_wins_over_a_same_named_tag(
+    context: donkey._DonkeyContext,
+) -> None:
+    """A base on the principal remote is frozen before Git resolves a tag.
+
+    A bare name that is no local branch but is available on the principal
+    remote must resolve through that remote-tracking ref before the general
+    revision resolution, because Git's short-name resolution can select a
+    same-named tag first. Otherwise ``release``, existing only as
+    ``refs/remotes/origin/release`` and a ``refs/tags/release``, freezes the
+    tag and starts the new branch at a commit the caller did not mean.
+    """
+    repo = context.repo_home
+    remote_commit = repo.head.commit.hexsha
+    repo.git.update_ref("refs/remotes/origin/release", remote_commit)
+    (Path(repo.working_tree_dir or ".") / "tagged.txt").write_text("tagged")
+    repo.index.add(["tagged.txt"])
+    repo.index.commit("tagged commit")
+    tag_commit = repo.head.commit.hexsha
+    repo.git.tag("release", tag_commit)
+    repo.git.checkout("main")
+    assert tag_commit != remote_commit, "the tag must differ for the test to bite"
+
+    assert donkey._base_commit(context, "release") == remote_commit, (
+        "a base available on the principal remote freezes the tracking ref, "
+        "not a same-named tag Git would select first"
+    )
+
+
+def test_a_remote_only_branch_base_is_recorded(
+    context: donkey._DonkeyContext,
+) -> None:
+    """A bare base that is only on the principal remote is a branch to record.
+
+    Worktree creation creates a local tracking branch for such a base before
+    the worktree exists, so the branch a child is cut from is a real branch and
+    the birth is one the users' guide promises to record. Classifying it as
+    not-a-branch would leave a qualifying non-trunk birth unrecorded.
+    """
+    repo = context.repo_home
+    head = repo.head.commit.hexsha
+    repo.git.update_ref("refs/remotes/origin/release", head)
+
+    stack = donkey._stack_context(
+        context,
+        trunk=_TRUNK,
+        base=donkey._resolve_base(context, "release"),
+    )
+
+    assert stack is not None, (
+        "a base the run localizes from the principal remote is a branch, so a "
+        "non-trunk birth from it is recorded"
+    )
+    assert stack.parent == "release", "and the parent is the branch it names"
+
+
+def test_a_nested_remote_only_branch_base_is_recorded(
+    context: donkey._DonkeyContext,
+) -> None:
+    """A slash in the base name is a branch component, not a ref-path refusal.
+
+    ``release/fix`` is a branch Git accepts, and the encoding that makes a
+    record's refs distinct gives it its own path, so the classification must not
+    be defeated by the name's shape.
+    """
+    repo = context.repo_home
+    head = repo.head.commit.hexsha
+    repo.git.update_ref("refs/remotes/origin/release/fix", head)
+
+    stack = donkey._stack_context(
+        context,
+        trunk=_TRUNK,
+        base=donkey._resolve_base(context, "release/fix"),
+    )
+
+    assert stack is not None, "a nested remote-only branch base is still recorded"
+    assert stack.parent == "release/fix", "and the parent keeps its whole name"
+
+
+def test_a_tag_only_base_is_still_created_but_not_recorded(
+    context: donkey._DonkeyContext,
+) -> None:
+    """A tag with no branch of any kind behind it creates a branch unrecorded."""
+    repo = context.repo_home
+    (Path(repo.working_tree_dir or ".") / "tagged.txt").write_text("tagged")
+    repo.index.add(["tagged.txt"])
+    repo.index.commit("tagged commit")
+    repo.git.tag("v2")
+    tag_commit = repo.head.commit.hexsha
+
+    base = donkey._resolve_base(context, "v2")
+
+    assert base.is_branch is False, "a tag names no branch"
+    assert base.commit == tag_commit, "and resolves to the commit it names"
+    assert donkey._stack_context(context, trunk=_TRUNK, base=base) is None, (
+        "so no stack parent is written"
+    )
+
+
 def test_a_tag_base_is_created_but_not_recorded(
     context: donkey._DonkeyContext,
 ) -> None:

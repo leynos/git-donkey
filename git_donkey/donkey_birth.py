@@ -122,11 +122,18 @@ def _remote_head_alias(context: _DonkeyContext) -> str:
 def _resolve_base(context: _DonkeyContext, base_branch: str) -> _Base:
     """Return the base as this run resolves it, with whether it names a branch.
 
-    A bare local branch, or a ``refs/heads/`` value, names a branch; every
-    other form — a tag, another ``refs/`` namespace, an object ID, or a
-    revision expression — resolves to a commit without naming a branch. The
-    distinction is what tells a record's stack parent, which must be a branch,
-    from a base that creates a worktree but describes no parent.
+    A bare local branch, a ``refs/heads/`` value, or a bare name that only the
+    principal remote has, names a branch; every other form — a tag, another
+    ``refs/`` namespace, an object ID, or a revision expression — resolves to a
+    commit without naming a branch. The distinction is what tells a record's
+    stack parent, which must be a branch, from a base that creates a worktree
+    but describes no parent.
+
+    A bare name the principal remote has is a branch because worktree creation
+    makes it one: it creates the local tracking branch before the worktree
+    exists, which is the reuse behaviour ``git donkey`` has always had. The
+    classification here has to match that, or a branch cut from a remote-only
+    base would be a qualifying non-trunk birth that goes unrecorded.
 
     Parameters
     ----------
@@ -145,7 +152,12 @@ def _resolve_base(context: _DonkeyContext, base_branch: str) -> _Base:
     """
     is_branch = base_branch.startswith("refs/heads/") or (
         not base_branch.startswith("refs/")
-        and helpers._local_branch_exists(context.repo_home, base_branch)
+        and (
+            helpers._local_branch_exists(context.repo_home, base_branch)
+            or helpers._remote_branch_exists(
+                context.repo_home, context.remote, base_branch
+            )
+        )
     )
     return _Base(
         ref=base_branch,
@@ -183,26 +195,44 @@ def _base_commit(context: _DonkeyContext, base_branch: str) -> str | None:
 
     """
     # The base is frozen through the same precedence the worktree creation
-    # validates it by: a bare name that is a local branch is that branch, even
+    # validates it by. A bare name that is a local branch is that branch, even
     # when a tag of the same name exists, because Git's own short-name
     # resolution would otherwise select the tag and start the branch at a
-    # commit the user did not mean. Only a name that is no local branch falls
-    # through to the general revision resolution, which is how a tag, an object
-    # ID, a remote-tracking ref, or a revision expression is named.
-    if not base_branch.startswith("refs/") and helpers._local_branch_exists(
-        context.repo_home, base_branch
-    ):
-        resolved = helpers._resolve_commit(
-            context.caller_repo, f"refs/heads/{base_branch}"
-        )
+    # commit the user did not mean. A bare name that is no local branch but is
+    # on the principal remote is that remote-tracking ref for the same reason:
+    # generic resolution would select a same-named tag first, and the worktree
+    # creation localizes such a base into a branch before the worktree exists.
+    # Only a name that is neither falls through to the general revision
+    # resolution, which is how a tag, an object ID, a revision expression, or a
+    # fully qualified ref is named.
+    if not base_branch.startswith("refs/"):
+        resolved = _branch_precedence_commit(context, base_branch)
         if resolved is not None:
             return resolved
-    resolved = helpers._resolve_commit(context.caller_repo, base_branch)
-    if resolved is not None:
-        return resolved
-    # A bare name that exists only as the principal remote's tracking ref is
-    # still the base the selection named, so the tracking form is tried before
-    # the base is reported as unresolvable.
+    return helpers._resolve_commit(context.caller_repo, base_branch)
+
+
+def _branch_precedence_commit(
+    context: _DonkeyContext,
+    base_branch: str,
+) -> str | None:
+    """Return the commit a local or principal-remote branch names, or ``None``.
+
+    The local branch is tried first, so a local name keeps its own meaning
+    even when the remote has a branch of the same name. A principal-remote
+    branch is tried next, before generic revision resolution can select a
+    same-named tag, and before the base is reported as unresolvable.
+
+    Returns
+    -------
+    str | None
+        The commit the local branch or the remote-tracking ref names, or
+        ``None`` when neither exists.
+
+    """
+    local = helpers._resolve_commit(context.caller_repo, f"refs/heads/{base_branch}")
+    if local is not None:
+        return local
     return helpers._resolve_commit(
         context.caller_repo, f"refs/remotes/{context.remote}/{base_branch}"
     )

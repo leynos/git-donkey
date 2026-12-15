@@ -65,6 +65,8 @@ _ENTRY_SEPARATOR: typ.Final = "\0"
 _ABSENT_CONFIG_KEY: typ.Final = 1
 _UNKNOWN_REVISION: typ.Final = 128
 """What Git exits with when a revision it was handed does not resolve."""
+_REF_AND_COMMIT_FORMAT: typ.Final = "--format=%(refname) %(objectname)"
+"""What a one-ref lookup asks for, so the answer can be checked against its name."""
 TOMBSTONE_EXPIRE_KEY: typ.Final = "stack.tombstoneExpire"
 """Repository-local key naming how long a tombstone is kept."""
 _RECORD_BRANCH_KEY: typ.Final = re.compile(r"^branch\.(?P<branch>.+)\.(?P<key>[^.]+)$")
@@ -547,8 +549,12 @@ class GitStackRecordReader:
         similarly named ref. ``show-ref --verify`` is exact but exits non-zero
         for an absent ref as well as for a Git that could not read the
         repository, so the two cannot be told apart by its status.
-        ``for-each-ref`` given the exact name answers the one ref that is there,
-        and exits zero with no output when it is not.
+        ``for-each-ref`` exits zero with no output when the ref is not there,
+        which is how this asks, but the pattern it is given is a prefix: it also
+        lists every ref *below* that name, so ``refs/heads/child`` would answer
+        with ``refs/heads/child/sub`` once ``child`` had gone. The name Git
+        reports is therefore compared with the one asked for, and a line that
+        merely starts with it is not this ref.
 
         Parameters
         ----------
@@ -562,11 +568,14 @@ class GitStackRecordReader:
             exists.
 
         """
-        output = self.repo.git.for_each_ref("--format=%(objectname)", ref)
-        values = tuple(filter(None, str(output).split("\n")))
-        if not values:
-            return None
-        return values[0].strip()
+        output = self.repo.git.for_each_ref(_REF_AND_COMMIT_FORMAT, ref)
+        for line in str(output).split("\n"):
+            # Git forbids a space in a ref name, so the two columns cannot be
+            # confused for one another.
+            name, _, commit = line.partition(" ")
+            if name == ref:
+                return commit.strip()
+        return None
 
     def _branch_exists(self, branch: str) -> bool:
         """Return whether ``refs/heads/<branch>`` exists."""

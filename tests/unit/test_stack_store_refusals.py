@@ -333,24 +333,30 @@ def _interrupt_after_one_value(
     record: stack_records.StackRecord,
     values: dict[stack_records.RecordKey, str],
 ) -> None:
-    """Write the record's first value through Git, then raise ``KeyboardInterrupt``.
+    """Write the record's base through Git, then raise ``KeyboardInterrupt``.
 
     Ctrl-C is not a store refusal: it is the person at the terminal stopping the
     command, and it arrives between two Git commands rather than as one. The
-    first value is written for real so the state it leaves is the one an
-    interrupt after a partial write leaves: the anchor published and the
-    configuration incomplete.
+    base is written for real so the state it leaves is the one an interrupt
+    after a partial write leaves: the anchor published and the configuration
+    incomplete.
+
+    The base is chosen rather than whichever key the mapping yields first,
+    because a refresh usually changes the base and leaves the parent alone. An
+    interrupted refresh whose partial write had left the parent as it already
+    was would pass an assertion that the record was restored without the
+    restore having done anything.
 
     Raises
     ------
     KeyboardInterrupt
-        Always, once the first value is written: this is the interrupt the
-        store is being asked to survive.
+        Always, once the base is written: this is the interrupt the store is
+        being asked to survive.
 
     """
-    first = next(iter(values))
+    written = stack_records.RecordKey.BASE
     store.repo.git.config(
-        "--local", f"branch.{record.branch}.{first.value}", values[first]
+        "--local", f"branch.{record.branch}.{written.value}", values[written]
     )
     raise KeyboardInterrupt
 

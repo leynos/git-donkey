@@ -135,6 +135,31 @@ def test_orphans_reports_records_whose_branch_is_gone(tmp_path: Path) -> None:
     assert store.orphans() == (CHILD,), "the surviving branch is not an orphan"
 
 
+def test_a_nested_branch_does_not_stand_in_for_its_missing_parent(
+    tmp_path: Path,
+) -> None:
+    """A ref lookup is exact: ``child/sub`` is not the branch ``child``.
+
+    ``git for-each-ref refs/heads/child`` lists every ref below that prefix, so
+    a lookup that took the first line would answer for ``child/sub`` once
+    ``child`` had gone. The record of the missing parent would then read as
+    live, its staleness would go unreported, and a sweep would keep a record
+    whose branch nobody has.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(f"{CHILD}/sub", base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+
+    assert store.branch_tip(CHILD) is None, (
+        "the nested branch is not the branch the lookup names"
+    )
+    assert store.orphans() == (CHILD,), (
+        "so the record of the missing parent is reported as an orphan"
+    )
+
+
 def test_orphans_finds_a_record_that_survives_only_in_the_configuration(
     tmp_path: Path,
 ) -> None:
