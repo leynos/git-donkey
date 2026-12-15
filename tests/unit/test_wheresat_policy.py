@@ -55,6 +55,7 @@ from tests.unit.wheresat_variants import (
     range_carrying_landed_content,
     range_never_compared_with_the_landed_content,
     record_superseded,
+    refused_with_an_unanswered_gate,
     short,
     unconsulted_parent,
     with_candidates,
@@ -449,6 +450,29 @@ def test_a_parent_head_that_survives_still_judges_the_boundary() -> None:
         GateName.LANDED_REACHABLE_FROM_TARGET,
         GateName.REPLAY_RANGE_EXCLUDES_LANDED_WORK,
     }, "and the gates about a forge and an integration are the ones left out"
+
+
+def test_a_refused_candidate_does_not_make_the_run_indeterminate() -> None:
+    """A candidate a gate refused is not one awaiting an answer.
+
+    A boundary off the child's history is refused by gate 4 and can also leave
+    gate 7 unanswered. The candidate could never serve whatever gate 7 said, so
+    the question's silence is not something the verdict rested on. Reading it
+    as pending would report "could not tell" and exit ``3`` where the evidence
+    actually supports a refusal, which exits ``1`` (ADR-006).
+    """
+    assessment = assessment_of(refused_with_an_unanswered_gate())
+
+    assert GateName.REPLAY_RANGE_EXCLUDES_LANDED_WORK in undecided_gates(assessment), (
+        "gate 7 really is unanswered in this case, or the test proves nothing"
+    )
+    assert GateName.BOUNDARY_IS_ANCESTOR_OF_CHILD in failed_gates(assessment), (
+        "and gate 4 is what refused the candidate"
+    )
+    assert isinstance(assessment, Unresolved), (
+        "a refused candidate cannot make the run indeterminate"
+    )
+    assert assessment.reasons, "the refusal still says why the candidate failed"
 
 
 def test_two_commits_that_could_both_serve_are_refused_rather_than_chosen() -> None:

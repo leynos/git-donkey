@@ -27,11 +27,13 @@ from git_donkey.wheresat_records import (
 from tests.unit.wheresat_helpers import (
     CHILD_BELOW,
     CHILD_HISTORY,
+    CHILD_TIP,
     CHILD_WORK,
     OLD_BASE,
     REPLAY_RANGE,
     Case,
     parented,
+    permissive_facts,
 )
 from tests.unit.wheresat_spoilers import (
     changed,
@@ -134,6 +136,36 @@ def range_never_compared_with_the_landed_content() -> Case:
 
     """
     return changed(with_landed_twins(REPLAY_RANGE, None))
+
+
+def refused_with_an_unanswered_gate() -> Case:
+    """Return the case whose one candidate is refused and also left unanswered.
+
+    A boundary that does not lie on the child's history is refused outright by
+    gate 4, and the same run can leave gate 7 unanswered. The candidate can
+    never serve, so the question gate 7 could not answer is not one the verdict
+    rests on: the run refuses rather than reporting that it could not tell.
+
+    Returns
+    -------
+    Case
+        The permissive case whose candidate gate 4 refuses while gate 7's
+        parent-side listing is missing.
+
+    """
+    facts = permissive_facts()
+    without_parent = {
+        key: listed
+        for key, listed in facts.range_minus_parent.items()
+        if key != REPLAY_RANGE
+    }
+    return changed(
+        dataclasses.replace(
+            facts,
+            ancestry={**facts.ancestry, (OLD_BASE, CHILD_TIP): Ancestry.NOT_ANCESTOR},
+            range_minus_parent=without_parent,
+        )
+    )
 
 
 def short(commit: str) -> str:

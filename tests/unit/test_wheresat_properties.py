@@ -334,7 +334,9 @@ def _unanswered(assessment: Unresolved) -> list[str]:
     A candidate whose support could never establish a boundary is left out, and
     so are the gates about a subject the run never set out to use: neither is a
     question the verdict rested on, so neither keeps a refusal from being a
-    claim that the evidence is complete.
+    claim that the evidence is complete. A candidate any gate already refused
+    is left out as well: it cannot serve whatever its remaining gates would
+    say, so their silence is not a question the verdict rested on either.
 
     Returns
     -------
@@ -347,10 +349,25 @@ def _unanswered(assessment: Unresolved) -> list[str]:
     return [
         gate.name.value
         for candidate, judged in paired
-        if not isinstance(candidate, InferredCandidate)
+        if not isinstance(candidate, InferredCandidate) and not _refused(judged)
         for gate in judged
         if gate.applicable and gate.outcome is GateOutcome.INDETERMINATE
     ]
+
+
+def _refused(judged: tuple[GateResult, ...]) -> bool:
+    """Return whether any gate answered against the candidate.
+
+    Returns
+    -------
+    bool
+        Whether an applicable gate failed, which rules the candidate out
+        whatever its unanswered gates would have said.
+
+    """
+    return any(
+        gate.applicable and gate.outcome is GateOutcome.FAILED for gate in judged
+    )
 
 
 @given(_cases())

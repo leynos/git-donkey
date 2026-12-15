@@ -60,6 +60,7 @@ from tests.unit.wheresat_helpers import (
 from tests.unit.wheresat_spoilers import spoiled
 from tests.unit.wheresat_variants import (
     long_replay_range,
+    parented_without_landed,
     truncated_history,
     truncated_replay_range,
     unconsulted_parent,
@@ -432,12 +433,14 @@ def test_an_unestablished_run_names_the_parent_head_it_read() -> None:
     envelope names what the run read rather than the null of a run that read
     nothing.
     """
-    case = dataclasses.replace(parented(), candidates=(_fetched_head(PARENT_HEAD),))
+    case = dataclasses.replace(
+        parented_without_landed(), candidates=(_fetched_head(OLD_BASE),)
+    )
     assessment = assessment_of(case)
     assert isinstance(assessment, Indeterminate), "the case answers no boundary"
     payload = json.loads(report.render_json(assessment, case.request))
 
-    assert payload["parentHead"] == PARENT_HEAD, (
+    assert payload["parentHead"] == OLD_BASE, (
         "an unestablished run names the head it read, rather than reporting nothing"
     )
 

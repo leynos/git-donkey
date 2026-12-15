@@ -481,9 +481,12 @@ def _gates(checked: cabc.Sequence[_Checked]) -> tuple[GateResult, ...]:
 def _pending(checked: cabc.Sequence[_Checked]) -> bool:
     """Return whether evidence that could establish a boundary went unanswered.
 
-    An inferred candidate is left out: its support could never have established
-    the boundary, so the question it could not answer is one the verdict never
-    rested on.
+    Two candidates are left out. An inferred one can never establish the
+    boundary, so the question it could not answer is not one the verdict
+    rested on. A refused one has already been ruled out by a gate that answered
+    against it, so no answer to its remaining questions could serve it either:
+    counting its silence would report "could not tell" and exit ``3`` where the
+    evidence supports a refusal, which exits ``1``.
 
     Returns
     -------
@@ -491,7 +494,9 @@ def _pending(checked: cabc.Sequence[_Checked]) -> bool:
         Whether a candidate that could have served is waiting for an answer.
 
     """
-    return any(one.pending for one in checked if one.support is not None)
+    return any(
+        one.pending and not one.refused for one in checked if one.support is not None
+    )
 
 
 def _awaiting(checked: cabc.Sequence[_Checked]) -> tuple[str, ...]:
@@ -499,7 +504,7 @@ def _awaiting(checked: cabc.Sequence[_Checked]) -> tuple[str, ...]:
     return tuple(
         _candidate_reason(one)
         for one in checked
-        if one.pending and one.support is not None
+        if one.pending and not one.refused and one.support is not None
     )
 
 
