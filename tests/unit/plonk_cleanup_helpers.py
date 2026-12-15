@@ -661,3 +661,82 @@ def run_cleanup(
             github_lookup=options.github_lookup,
         ),
     )
+
+
+def second_worktree(
+    shared: plonk_records._PlonkCandidate,
+) -> plonk_records._PlonkCandidate:
+    """Return a second completed worktree checked out on ``shared``'s branch.
+
+    Two worktrees can hold one branch, and the sweep treats each as a candidate
+    while deleting the branch only once. The second candidate names itself by
+    branch and takes a directory of its own, so the adapter and the store see
+    two worktrees for one branch.
+
+    Parameters
+    ----------
+    shared : plonk_records._PlonkCandidate
+        The candidate whose branch both worktrees check out.
+
+    Returns
+    -------
+    plonk_records._PlonkCandidate
+        A second candidate on the same branch, with its own worktree path.
+
+    """
+    return dataclasses.replace(
+        shared,
+        worktree_path=Path(f"/repo.worktrees/{shared.branch_name}-second"),
+    )
+
+
+class SecondCheckoutAdapter(RecordingGitAdapter):
+    """Adapter that refuses a branch's deletion while a second worktree holds it.
+
+    Git refuses to delete a branch another worktree has checked out, so the
+    first candidate on a shared branch writes its tombstone and is then refused.
+    Removing the second worktree lifts the refusal, which is the sequence the
+    duplicate-reporting finding is about.
+    """
+
+    def __init__(self, markers: cabc.Iterable[str], held_branch: str) -> None:
+        """Configure the markers and the branch the second worktree holds."""
+        super().__init__(markers)
+        self.held_branch = held_branch
+        self._refused = False
+
+    def delete_branch(
+        self,
+        branch_name: str,
+        *,
+        expected_commit: str | None = None,
+    ) -> bool:
+        """Refuse the held branch once, then behave as the base adapter."""
+        if branch_name == self.held_branch and not self._refused:
+            self._refused = True
+            self.deletion_commits.append(expected_commit)
+            return False
+        return super().delete_branch(branch_name, expected_commit=expected_commit)
+
+
+class TransientEntombStore(RecordingStackStore):
+    """Store whose first preservation of one branch is refused.
+
+    The refusal is the transient failure the finding is about: a store that
+    cannot write a tombstone once and can the next time, which a later candidate
+    on the same branch exercises.
+    """
+
+    def __init__(self, *, refuse_once: str) -> None:
+        """Configure the branch whose first preservation is refused."""
+        super().__init__()
+        self.refuse_once = refuse_once
+        self.refused = False
+
+    def preserve_tip(self, branch: str, tip: str) -> None:
+        """Refuse ``branch``'s first preservation, then behave as the base."""
+        if branch == self.refuse_once and not self.refused:
+            self.refused = True
+            msg = f"cannot write the tombstone for {branch!r}: the ref is locked"
+            raise stack_store.StackRecordError(msg)
+        super().preserve_tip(branch, tip)

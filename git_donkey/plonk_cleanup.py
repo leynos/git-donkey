@@ -379,7 +379,10 @@ def _clean_removable(
         tally.removal_evidence.append(
             _RemovalEvidence(pair.candidate.worktree_path, pair.evidence)
         )
-        if outcome.entombed:
+        if (
+            outcome.entombed
+            and pair.candidate.branch_name not in tally.entombed_branches
+        ):
             tally.entombed_branches.append(pair.candidate.branch_name)
         if outcome.entomb_failed:
             tally.failed_entombments.append(pair.candidate.branch_name)
@@ -393,6 +396,12 @@ def _clean_removable(
     removed = set(tally.removed_branches)
     tally.failed_branch_deletions = [
         branch for branch in tally.failed_branch_deletions if branch not in removed
+    ]
+    # A branch one candidate could not entomb may have been preserved and
+    # deleted by a later candidate on the same branch; the final state is
+    # removed, so the earlier failure is not reported as a branch that was kept.
+    tally.failed_entombments = [
+        branch for branch in tally.failed_entombments if branch not in removed
     ]
     return tally
 

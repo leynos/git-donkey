@@ -905,6 +905,22 @@ Stop and escalate rather than improvising when any of these is reached.
     `stackParent` example missing `pr:`, a gate sequence without `pipefail`,
     and a log variable that slugged the branch name it then used for record
     removal).
+  - The remediation landed against both boundaries. The stack-record core:
+    bare-branch base precedence, non-branch bases left unrecorded, the record
+    lock serialising a mutation, the sweep and prune revalidating at their
+    mutation boundaries, a missing recorded tip cleared without a tombstone,
+    and the module splits (`stack_record_lock`, `stack_record_sweep`) that keep
+    the store under the 800-line cap. The evidence model: `--no-textconv` on
+    the patch comparison, a failed windowed-commit diff carried as a caveat,
+    the shallow answer re-asked per read, the fence-close rule, the parent-head
+    ref pinned to the pulled commit, case-folded slug comparison, and
+    `shlex.quote` on the printed plan. Three evidence-model semantics the review
+    raised — a rank-aware fault rule for `apply_collection_faults`, a
+    merge-commit caveat on the executable plan, and excluding refused
+    candidates from `_pending` — are implemented as the decision log records.
+    The stack-record and wheresat suites pass; the one recurring red is the
+    load-induced Hypothesis `FlakyStrategyDefinition` the Surprises section
+    already records, which passes in isolation and in the clean full runs.
   - AXIOM-10 resolved by measurement, and what it measured narrows the axiom.
     The plan's open question was what a **non-empty** stack's response looks
     like; the answer is that the pull request's own payload carries enough to

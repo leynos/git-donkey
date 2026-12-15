@@ -29,11 +29,14 @@ from tests.unit.plonk_cleanup_helpers import (
     EntombFirstAdapter,
     RecordingGitAdapter,
     RecordingStackStore,
+    SecondCheckoutAdapter,
+    TransientEntombStore,
     UnnameableStackStore,
     candidate,
     cleanup_surfaces,
     marker_for,
     run_cleanup,
+    second_worktree,
 )
 
 if typ.TYPE_CHECKING:
@@ -415,3 +418,61 @@ def test_an_orphan_name_the_store_cannot_read_stops_the_run(
     assert recording_recorder.error_kinds("stack_record_sweep") == [
         "stack_record_malformed"
     ], "a name the store will not read is recorded as the malformed record it is"
+
+
+def test_two_worktrees_on_one_branch_name_it_once_when_it_is_entombed() -> None:
+    """A branch two worktrees hold is listed as entombed once, not once each.
+
+    Only the first candidate's deletion is refused, because the second worktree
+    still has the branch checked out. The second candidate then deletes it, and
+    both candidates' tips were preserved, so a tally that appended per candidate
+    would report the branch twice — and the summary would name it twice.
+    """
+    shared = candidate(WORKTREE_BRANCH, 123)
+    other = second_worktree(shared)
+    adapter = SecondCheckoutAdapter([marker_for(shared)], shared.branch_name)
+    records = RecordingStackStore()
+
+    result = run_cleanup(
+        [shared, other],
+        cleanup_surfaces(adapter, records),
+        plonk._PlonkMode.HARD,
+    )
+
+    assert result.entombed_branches == (shared.branch_name,), (
+        "the branch is listed once however many worktrees held it"
+    )
+    assert result.removed_branches == (shared.branch_name,), (
+        "and its deletion is listed once too"
+    )
+
+
+def test_a_failed_entombment_is_forgotten_when_a_later_candidate_deletes() -> None:
+    """A branch kept by one candidate and deleted by a later one is not both.
+
+    A transient preservation failure for the first worktree can succeed for the
+    second, which then deletes the branch. Reporting the branch as kept after
+    it was deleted contradicts the summary and leaves the run incomplete over a
+    failure that later resolved, so the failure is reconciled against the final
+    set of removed branches, exactly as a failed deletion already is.
+    """
+    shared = candidate(WORKTREE_BRANCH, 123)
+    other = second_worktree(shared)
+    adapter = RecordingGitAdapter([marker_for(shared)])
+    records = TransientEntombStore(refuse_once=shared.branch_name)
+
+    result = run_cleanup(
+        [shared, other],
+        cleanup_surfaces(adapter, records),
+        plonk._PlonkMode.HARD,
+    )
+
+    assert result.removed_branches == (shared.branch_name,), (
+        "the second candidate's preservation succeeded and it deleted the branch"
+    )
+    assert not result.failed_entombments, (
+        "so the first candidate's transient failure is not reported as a kept branch"
+    )
+    assert not result.is_incomplete(), (
+        "and the run is complete, because every branch it owed a deletion for is gone"
+    )
