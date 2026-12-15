@@ -184,9 +184,16 @@ boundary under evaluation.
    work inside the proposed replay range; `INDETERMINATE` when `PARENT_HEAD` or
    `LANDED` is unknown, or when the content comparison was never made. The gate
    is named for what it can actually check: it cannot prove the suffix contains
-   only child work, its patch comparison is not injective, and a content match
-   names a commit without deciding that the commit is the boundary. That
-   limitation is why it is one gate among eight rather than the whole answer.
+   only child work. All three checks compare the whole replay range, so a range
+   that both inherits the old parent's work and adds its own — say an inherited
+   `a` beside a child `c` — matches none of `LANDED`'s three signatures even
+   while the replay would re-apply `a`: the rewritten parent head reaches none
+   of the range, the range's patch is `a` plus `c` rather than `a`, and no
+   commit carries the landed tree `a` plus `b`. Catching that needs a
+   per-prefix patch comparison, which the gate does not make. Its patch
+   comparison is also not injective, and a content match names a commit without
+   deciding that the commit is the boundary. That limitation is why it is one
+   gate among eight rather than the whole answer.
 8. **`record-not-superseded`** — applies only to a stack-record candidate. The
    recorded child tip still exists and is an ancestor of the current
    `child_tip`, and no parent integration newer than the record is visible.
