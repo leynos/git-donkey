@@ -20,11 +20,12 @@ clear what a deleted branch left behind — in ``test_stack_store_clearing.py``.
 
 from __future__ import annotations
 
+import threading
 import typing as typ
 
 import pytest
 
-from git_donkey import stack_records, stack_store
+from git_donkey import stack_record_lock, stack_records, stack_store, stack_writes
 from tests.git_repo_helpers import config_section
 from tests.unit.stack_store_helpers import (
     CHILD,
@@ -47,8 +48,6 @@ if typ.TYPE_CHECKING:
 
     from git import Repo
     from syrupy.assertion import SnapshotAssertion
-
-    from git_donkey import stack_writes
 
 
 def test_create_writes_the_anchor_and_the_four_canonical_keys(
@@ -157,6 +156,49 @@ def test_refresh_with_the_expected_value_updates_both_artefacts(
         "the configuration names the refreshed boundary"
     )
     assert store.read(CHILD) == refreshed, "the refreshed record reads back"
+
+
+def test_a_refresh_waits_for_the_record_lock(tmp_path: Path) -> None:
+    """A concurrent refresh is serialised, so it cannot interleave its writes.
+
+    The anchor's compare-and-swap protects one Git command, not the record: a
+    refresh writes the anchor and then the four values, and a second refresh that
+    ran between them could leave the anchor and configuration describing
+    different updates. The writer therefore holds one lock across both writes
+    and any rollback, and a second writer blocks until it is released.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+    moved = advance(repo)
+    finished = threading.Event()
+    errors: list[BaseException] = []
+
+    def other_refresh() -> None:
+        """Refresh from a second thread, recording any failure and the finish."""
+        try:
+            make_writer(repo).refresh(make_record(CHILD, moved), expected_old=base)
+        except BaseException as exc:  # ruff: ignore[blind-except] - surfaced by the assertions
+            errors.append(exc)
+        finally:
+            finished.set()
+
+    with stack_record_lock.record_lock(repo):
+        thread = threading.Thread(target=other_refresh)
+        thread.start()
+        assert not finished.wait(timeout=0.5), (
+            "a second refresh blocks while the record lock is held"
+        )
+
+    thread.join(timeout=10)
+    assert finished.is_set(), "and completes once the lock is released"
+    assert not errors, f"the waiting refresh succeeded, got: {errors}"
+    assert anchor(repo, CHILD) == moved, "the refresh that ran changed the anchor"
+    assert config_section(repo, CHILD)["stackbase"] == moved, (
+        "and the configuration it wrote agrees with that anchor"
+    )
 
 
 def test_refresh_with_an_empty_expectation_refuses_an_existing_anchor(

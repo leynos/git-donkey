@@ -60,22 +60,46 @@ import typing as typ
 
 from git import GitCommandError
 
-from git_donkey import observability, stack_records, stack_store
+from git_donkey import (
+    observability,
+    stack_record_lock,
+    stack_record_sweep,
+    stack_records,
+    stack_store,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-_MISSING_CONFIG_KEY: typ.Final = 5
-_MISSING_OBJECT: typ.Final = 128
-"""What Git exits with when the object a command was handed does not exist."""
-_STALE_REF: typ.Final = "is at "
-"""Git's own wording for a ref that no longer holds a write's expected value.
+    from git import Repo
 
-It cannot be recognised by status alone: a lock file that already exists is a
-refusal with the same status, and the two are opposite findings — one is a
-tombstone this prune must leave alone and the other is a record it could not
-delete.
-"""
+_MISSING_CONFIG_KEY: typ.Final = 5
+
+
+@contextlib.contextmanager
+def _mutation_lock(repo: Repo) -> typ.Iterator[None]:
+    """Hold the record lock, reporting a lock it cannot open as the store's error.
+
+    The lock module does not know the store's error vocabulary, so a refused
+    lock is translated to ``StackRecordError`` here: one refused lock is one
+    refused write.
+
+    Yields
+    ------
+    None
+        The lock is held for the duration of the block.
+
+    Raises
+    ------
+    stack_store.StackRecordError
+        If the lock cannot be opened.
+
+    """
+    try:
+        with stack_record_lock.record_lock(repo):
+            yield
+    except stack_record_lock.RecordLockError as exc:
+        raise stack_store.StackRecordError(str(exc)) from exc
 
 
 class StackRecordWriter(stack_store.StackRecordReader, typ.Protocol):
@@ -119,11 +143,6 @@ class StackRecordWriter(stack_store.StackRecordReader, typ.Protocol):
 
     def prune(self, expire: str) -> tuple[str, ...]:
         """Delete tombstones older than ``expire``; return those deleted."""
-
-
-def _ref_moved(exc: GitCommandError) -> bool:
-    """Return whether Git refused because the ref held another value."""
-    return _STALE_REF in (exc.stderr or "")
 
 
 def _git_failure(exc: GitCommandError) -> str:
@@ -232,6 +251,15 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
 
         """
         values = stack_records.record_values(record)
+        with _mutation_lock(self.repo):
+            self._create_locked(record, values)
+
+    def _create_locked(
+        self,
+        record: stack_records.StackRecord,
+        values: cabc.Mapping[stack_records.RecordKey, str],
+    ) -> None:
+        """Write ``record`` with the record lock already held."""
         match self.read(record.branch):
             case stack_records.RecordAbsent():
                 pass
@@ -290,6 +318,17 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
 
         """
         values = stack_records.record_values(record)
+        with _mutation_lock(self.repo):
+            self._refresh_locked(record, values, expected_old=expected_old)
+
+    def _refresh_locked(
+        self,
+        record: stack_records.StackRecord,
+        values: cabc.Mapping[stack_records.RecordKey, str],
+        *,
+        expected_old: str,
+    ) -> None:
+        """Update ``record`` with the record lock already held."""
         previous = self._branch_config(record.branch)
         self._write_anchor(record, expected_old=expected_old)
         try:
@@ -305,18 +344,6 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
     def sweep(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
         """Clear the records of branches that no longer exist.
 
-        A record that still parses is converted into a tombstone naming the
-        child tip it recorded, which is the strongest statement about the
-        deleted branch that survives. A record that does not parse is cleared
-        without inventing anything, and an orphan whose tombstone already
-        exists keeps the tombstone it has, because a tip observed before the
-        deletion is never replaced by one recorded earlier.
-
-        Every orphan is read before the first record is cleared: the tips are
-        taken under one configuration listing, so the run asks Git about the
-        configuration once rather than once per name, and a name whose record
-        cannot be read stops the sweep while the records are still whole.
-
         Parameters
         ----------
         orphans : cabc.Sequence[str]
@@ -326,9 +353,8 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         Returns
         -------
         tuple[str, ...]
-            The orphans whose recorded tip is now preserved in a tombstone,
-            whether this call wrote it or found it, in the order they were
-            supplied.
+            The orphans whose recorded tip is now preserved in a tombstone, in
+            the order they were supplied.
 
         Raises
         ------
@@ -336,25 +362,15 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             If a branch name would be unsafe in a ref path.
 
         """
-        with self._one_configuration_listing():
-            tips = tuple((branch, self._orphan_tip(branch)) for branch in orphans)
-        return tuple(branch for branch, tip in tips if self._sweep_one(branch, tip))
+        return stack_record_sweep.sweep(self, orphans)
 
     def prune(self, expire: str) -> tuple[str, ...]:
         """Delete tombstones written before ``expire``.
 
-        The age of a tombstone is the time in its own reflog, which is why
-        every tombstone write here creates one. A tombstone whose age cannot be
-        read is kept, so an unreadable timestamp never shortens a parent's
-        life. Git parses ``expire`` with its own date grammar, in which an
-        unparsable expression means "now"; callers that accept the value from
-        configuration should check it first.
-
         Parameters
         ----------
         expire : str
-            A Git date expression, such as ``90.days.ago``. Tombstones older
-            than it are deleted.
+            A Git date expression, such as ``90.days.ago``.
 
         Returns
         -------
@@ -367,106 +383,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             If ``expire`` is empty or Git reports no cutoff for it.
 
         """
-        classified = self._expired_generations(expire)
-        deleted = [
-            branch
-            for branch, tip in classified.items()
-            if self._delete_ref_if_present(
-                stack_records.tombstone_ref_path(branch), expected_old=tip
-            )
-        ]
-        return tuple(sorted(deleted))
-
-    def _sweep_one(self, branch: str, tip: str | None) -> bool:
-        """Clear one orphan's record, reporting whether a tombstone stands.
-
-        The tip is the one the sweep already read for ``branch``, so this call
-        writes rather than reads the record: everything the sweep asks Git
-        about the records is asked before the first of them is cleared. The one
-        thing it does read again is the branch itself, because the sweep's list
-        is a claim about a moment that another command can overtake: a branch
-        recreated between the listing and this call would otherwise have its
-        record cleared and a tombstone written for a name that is live again.
-
-        Parameters
-        ----------
-        branch : str
-            Branch whose record is cleared.
-        tip : str | None
-            The tip the sweep read for ``branch``, or ``None`` when its record
-            carried none.
-
-        Returns
-        -------
-        bool
-            Whether a tombstone for ``branch`` stands, whether this call wrote
-            it or found one already there. A branch that exists again is not
-            touched, so it is reported as neither.
-
-        Raises
-        ------
-        ValueError
-            If the branch name would be unsafe in a ref path.
-
-        """
-        if self.branch_tip(branch) is not None:
-            # Recreated after the sweep classified it: a live branch keeps the
-            # record that attests its own boundary, whatever the stale list
-            # said, so nothing is written and nothing is cleared.
-            return False
-        if tip is not None and self.tombstone(branch) is None:
-            if not self._commit_tip(branch, tip):
-                # The recorded tip has been collected, so there is no commit to
-                # preserve. Clearing the record is still the repair the sweep
-                # exists for, but no tombstone is invented for a missing object.
-                self.clear_record(branch)
-                return False
-            # A tombstone that appeared after classification names a tip
-            # observed later than the one this sweep read, so it is the stronger
-            # evidence and is kept rather than replaced: the expected-old value
-            # makes Git refuse, and the refusal is the answer this call wanted.
-            with contextlib.suppress(stack_store.StackRecordError):
-                self._preserve_tip(branch, tip, expected_old="")
-        self.clear_record(branch)
-        return tip is not None
-
-    def _commit_tip(self, branch: str, tip: str) -> bool:
-        """Return whether ``tip`` still resolves to a commit in this repository.
-
-        A record's anchor keeps the boundary alive, not the tip it recorded, so
-        ``git gc`` can collect that tip after the branch that named it is gone.
-        The check is made before a tombstone is written, because a tombstone is
-        the only record the tip would then have and writing one for a missing
-        object both fails and stops the sweep at a record it could not mop up.
-
-        Parameters
-        ----------
-        branch : str
-            Branch the tip was recorded for, used only in the return message.
-        tip : str
-            Object ID the record names as the tip it observed.
-
-        Returns
-        -------
-        bool
-            Whether the object is present and is a commit.
-
-        Raises
-        ------
-        stack_store.StackRecordError
-            If Git could not answer for a reason other than the object being
-            missing, which is a repository this call cannot reason about rather
-            than one it may clear.
-
-        """
-        try:
-            self.repo.git.cat_file("-e", f"{tip}^{{commit}}")
-        except GitCommandError as exc:
-            if exc.status == _MISSING_OBJECT:
-                return False
-            msg = f"cannot read the recorded tip of {branch!r}: {_git_failure(exc)}"
-            raise stack_store.StackRecordError(msg) from exc
-        return True
+        return stack_record_sweep.prune(self, expire)
 
     def _write_anchor(
         self, record: stack_records.StackRecord, expected_old: str
@@ -693,47 +610,6 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         except GitCommandError as exc:
             msg = f"cannot delete {ref!r}: {_git_failure(exc)}"
             raise stack_store.StackRecordError(msg) from exc
-
-    def _delete_ref_if_present(self, ref: str, *, expected_old: str) -> bool:
-        """Delete ``ref`` only while it still holds ``expected_old``.
-
-        A prune classifies tombstones by their age and then deletes them, and
-        another operation can replace a tombstone with a fresher tip in between.
-        Binding the deletion to the tip that was classified leaves the new
-        tombstone alone: the tip it names would otherwise be lost, because the
-        tombstone is its only record.
-
-        Parameters
-        ----------
-        ref : str
-            Full ref path to delete.
-        expected_old : str
-            Object ID the ref held when it was classified.
-
-        Returns
-        -------
-        bool
-            Whether this call deleted the ref. ``False`` means it was already
-            gone or had been rewritten, and either is left as it is.
-
-        Raises
-        ------
-        stack_store.StackRecordError
-            If Git refuses the deletion for a reason other than the ref having
-            moved or gone.
-
-        """
-        try:
-            self.repo.git.update_ref("-d", ref, expected_old)
-        except GitCommandError as exc:
-            # A ref that moved or went exits with the same status an unusable
-            # lock does, so Git's own words decide which refusal this is: the
-            # tombstone is left alone only when Git says it is at another value.
-            if _ref_moved(exc):
-                return False
-            msg = f"cannot delete {ref!r}: {_git_failure(exc)}"
-            raise stack_store.StackRecordError(msg) from exc
-        return True
 
     def _unset_configuration(self, key: str) -> None:
         """Unset every value of ``key``, which is not an error when it is unset.
