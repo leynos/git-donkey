@@ -225,7 +225,14 @@ def principal_repository(repo: Repo) -> str | None:
 
 
 def _first_repository(urls: tuple[str, ...]) -> str | None:
-    """Return the first URL that names a GitHub repository, if any does.
+    """Return the repository a remote's first URL names, if it names one.
+
+    Only the first URL is read, because it is the only one ``git fetch`` uses:
+    reporting a remote under a later URL would name a repository the fetch
+    never contacts, so a head fetched from the first URL's repository would be
+    refused against the one the API named. A first URL that names no GitHub
+    repository therefore makes the remote name none, whatever its other URLs
+    say.
 
     Parameters
     ----------
@@ -235,14 +242,12 @@ def _first_repository(urls: tuple[str, ...]) -> str | None:
     Returns
     -------
     str | None
-        The ``OWNER/REPOSITORY`` slug, or ``None`` when none of the URLs names
-        a GitHub repository.
+        The ``OWNER/REPOSITORY`` slug the first URL names, or ``None`` when it
+        names no GitHub repository or the remote carries no URL.
 
     """
-    for url in urls:
-        repository = repository_from_remote_url(url)
-        if repository is not None:
-            return repository
+    if urls:
+        return repository_from_remote_url(urls[0])
     return None
 
 

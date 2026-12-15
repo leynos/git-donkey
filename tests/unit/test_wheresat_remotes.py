@@ -114,23 +114,50 @@ def test_a_url_that_names_no_repository_names_nothing(url: str, tmp_path: Path) 
     )
 
 
-def test_a_remote_names_the_first_url_that_holds_a_repository(
+def test_a_remote_is_reported_under_the_repository_its_first_url_names(
     tmp_path: Path,
 ) -> None:
-    """A remote's URLs are read in order, and the first repository wins.
+    """A remote is reported by its first URL, which is the one fetch uses.
 
-    A checkout that has been pushed to through several URLs names its GitHub
-    home in one of them; a reader that took the last, or that read a local path
-    as the repository itself, would fetch a parent's head from the wrong place.
+    ``git fetch <name>`` reads only the first URL a remote carries. Reporting
+    the remote under a later URL would name a repository the fetch never
+    contacts, so a head it fetched from elsewhere would be refused against the
+    one the API named. The first URL is therefore the one that decides, and its
+    repository is the one the remote is reported under.
     """
     repo = _repo(tmp_path)
-    _configure(repo, ("origin", "/srv/git/widget.git"))
-    repo.git.remote("set-url", "--add", "origin", "https://github.com/acme/widget")
+    _configure(repo, ("origin", "https://github.com/acme/widget"))
+    repo.git.remote("set-url", "--add", "origin", "/srv/git/widget.git")
     repo.git.remote("set-url", "--add", "origin", "https://github.com/acme/decoy")
 
     assert _names(repo) == (
         wheresat_remotes.RemoteRepository(remote="origin", repository="acme/widget"),
-    ), "the first URL naming a repository is the one the remote is reported under"
+    ), "the first URL names the repository the remote is reported under"
+
+
+def test_a_remote_is_reported_only_under_the_url_git_would_fetch(
+    tmp_path: Path,
+) -> None:
+    """The reported remote and the fetched remote must be the same URL.
+
+    ``git fetch origin`` uses only a remote's first URL. A remote configured
+    first with a local path and then with a GitHub URL would be reported as the
+    GitHub repository while a fetch by name contacted the local path, so the
+    head it fetched could be refused against the one the API named. The remote
+    is therefore reported under a GitHub repository only when its first URL
+    names that repository; a later URL is not the one a fetch would use.
+    """
+    repo = _repo(tmp_path)
+    _configure(repo, ("origin", "/srv/git/widget.git"))
+    repo.git.remote("set-url", "--add", "origin", "https://github.com/acme/widget")
+
+    assert _names(repo) == (), (
+        "the first URL a fetch would use names no repository, so the remote "
+        "does not name one"
+    )
+    assert wheresat_remotes.named_remote(repo, "acme/widget") is None, (
+        "and looking for that repository does not select this remote either"
+    )
 
 
 def test_a_remote_with_no_url_names_nothing(tmp_path: Path) -> None:
