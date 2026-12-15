@@ -6438,6 +6438,15 @@ Stop and escalate rather than improvising when any of these is reached.
   reason — it is the question both modules ask of a record, and a private name
   imported across a module boundary is a seam drawn in the wrong place.
   Date/Author: 2026-09-15, implementation agent, EP-M10.
+- Supersedes the last paragraph of the previous decision: ``parent_branch`` is
+  private again, as ``_parent_identity``. It never acquired a cross-module
+  caller — the only reader was the ladder in the same module — so promoting it
+  created a public name with no one to serve, which Skylos then reported as
+  dead code. The finding that forced a second look (a record naming
+  ``refs/remotes/<remote>/<branch>`` was dropped rather than resolved) is why
+  the function now returns the parent identity as one value rather than a bare
+  branch name, so the name change carries a real shape change rather than only
+  a visibility change. Date/Author: 2026-12-15, review remediation.
 - Decision: a search the run's own bound stopped short is reported as
   ``search_incomplete`` rather than ``github_api_error``. Both refusals — a
   history longer than ``--limit`` allows the walk to examine, and a page the
