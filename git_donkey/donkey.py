@@ -397,6 +397,53 @@ def _apply_template_overlay(context: _DonkeyContext, target_path: Path) -> bool:
     return True
 
 
+def _choose_base(
+    context: _DonkeyContext,
+    *,
+    saved_cwd_branch: str,
+    origin_branch: str | None,
+) -> tuple[str, str]:
+    """Return the trunk and the start point the new branch is cut from.
+
+    The base is chosen from the request alone. An implicit base is the remote's
+    advertised default, which the selection discovers and fetches, so the trunk
+    is that ref and the remote is not consulted a second time. An explicit base
+    is canonicalised first, so a remote-qualified ``origin/main`` resolves to
+    the tracking ref it names rather than to a doubled
+    ``refs/remotes/origin/origin/main``, and the trunk is the remote's head
+    alias.
+
+    Parameters
+    ----------
+    context : _DonkeyContext
+        Resolved repository state, including the remote and its refs.
+    saved_cwd_branch : str
+        The branch checked out in the caller's working directory, which a base
+        of ``.`` names.
+    origin_branch : str | None
+        The explicit base the user supplied, or ``None`` for the remote's
+        advertised default.
+
+    Returns
+    -------
+    tuple[str, str]
+        The trunk ref, and the base ref the worktree is created from.
+
+    Raises
+    ------
+    SystemExit
+        Propagated when the remote does not advertise a default branch, or when
+        the branch it names cannot be fetched.
+
+    """
+    if origin_branch is None:
+        return _fetch_remote_default_ref(context)
+    return _remote_head_alias(context), _normalize_explicit_base(
+        context,
+        choose_base_branch(saved_cwd_branch, origin_branch),
+    )
+
+
 def run_git_donkey(
     branch_name: str,
     origin_branch: str | None = None,
@@ -441,19 +488,11 @@ def run_git_donkey(
     base_kind: observability.BaseKind = (
         "implicit_remote_default" if origin_branch is None else "explicit"
     )
-    if origin_branch is None:
-        # The base selection already discovered the default and fetched it, so
-        # the trunk is that ref and the remote is not consulted a second time.
-        default_branch, base_branch = _fetch_remote_default_ref(context)
-    else:
-        # An explicit base is canonicalised first, so a remote-qualified
-        # ``origin/main`` resolves to the tracking ref it names rather than to
-        # a doubled ``refs/remotes/origin/origin/main``.
-        base_branch = _normalize_explicit_base(
-            context,
-            choose_base_branch(saved_cwd_branch, origin_branch),
-        )
-        default_branch = _remote_head_alias(context)
+    default_branch, base_branch = _choose_base(
+        context,
+        saved_cwd_branch=saved_cwd_branch,
+        origin_branch=origin_branch,
+    )
 
     _maybe_update_base_branch(
         context,
