@@ -907,7 +907,7 @@ Stop and escalate rather than improvising when any of these is reached.
     removal).
   - The remediation landed against both boundaries. The stack-record core:
     bare-branch base precedence, non-branch bases left unrecorded, the record
-    lock serialising a mutation, the sweep and prune revalidating at their
+    lock serializing a mutation, the sweep and prune revalidating at their
     mutation boundaries, a missing recorded tip cleared without a tombstone,
     and the module splits (`stack_record_lock`, `stack_record_sweep`) that keep
     the store under the 800-line cap. The evidence model: `--no-textconv` on
