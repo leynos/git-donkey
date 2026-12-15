@@ -14,7 +14,13 @@ import typing as typ
 import pytest
 from git import Repo
 
-from git_donkey import donkey, donkey_worktrees
+from git_donkey import (
+    donkey,
+    donkey_context,
+    donkey_pull,
+    donkey_worktrees,
+    observability,
+)
 from tests.integration.conftest import _setup_repo
 from tests.integration.donkey_helpers import (
     new_scenario,
@@ -206,3 +212,103 @@ def test_git_donkey_sets_upstream_for_existing_branch(
     assert (
         str(worktree_repo.active_branch.tracking_branch()) == "origin/feature/existing"
     ), "expected worktree branch to track origin/feature/existing"
+
+
+def test_a_request_without_a_frozen_base_uses_the_callers_resolution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``HEAD~1`` means the caller's history, not the primary checkout's.
+
+    A request can reach the worktree step without a frozen base, and the base is
+    a revision expression the caller resolved in its own checkout. Resolving the
+    name again in the primary checkout would start the branch in a linked
+    worktree, where ``HEAD`` is a different commit. The commit the base was
+    resolved to is reused for the creation.
+    """
+    local_path, _remote_path = _setup_repo(tmp_path)
+    repo = Repo(local_path)
+    primary_tip = repo.head.commit.hexsha
+    caller_path = tmp_path / "caller"
+    repo.git.worktree("add", "-b", "caller", str(caller_path), "main")
+    caller = Repo(caller_path)
+    seed_repo(caller, "caller.txt", "a commit only the caller has")
+    caller_tip = caller.head.commit.hexsha
+    assert caller_tip != primary_tip, "the caller's HEAD must differ from the primary"
+    target = tmp_path / "target"
+    context = donkey_worktrees._WorktreeContext(
+        repo_home=repo,
+        remote="origin",
+        branch_to_worktree={},
+        caller_repo=caller,
+    )
+    request = donkey_worktrees._WorktreeRequest(
+        branch_name="feature/from-expression",
+        target_path=target,
+        base_branch="HEAD~1",
+    )
+
+    donkey_worktrees.create_worktree(context=context, request=request)
+
+    assert Repo(target).head.commit.hexsha == primary_tip, (
+        "HEAD~1 in the caller's checkout is the primary tip, which is where the "
+        "branch starts"
+    )
+    assert Repo(target).head.commit.hexsha != caller_tip, (
+        "not the caller's own tip, which a bare HEAD would have named"
+    )
+
+
+def test_the_trunk_is_resolved_after_the_base_update(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The trunk is read after the base update, so both come from one state.
+
+    The update can move the base — a fast-forward to the remote tip is the whole
+    point of it — and a trunk read before that move names the old commit while
+    the base names the new one. The two then differ, so a branch really created
+    at the trunk is recorded as stacked against a parent it is level with. This
+    pins the order rather than racing a real repository into the window: the
+    trunk and the base resolution are both observed, and the trunk's observation
+    is required to follow the update's.
+    """
+    new_scenario(tmp_path, monkeypatch, "feature/order")
+    order: list[str] = []
+    update = donkey._maybe_update_base_branch
+    resolve_trunk = donkey._local_trunk
+
+    def observe_update(
+        context: donkey_context._DonkeyContext,
+        *,
+        base_branch: str,
+        pull_mode: donkey_pull._PullMode | None,
+        base_kind: observability.BaseKind,
+    ) -> None:
+        """Record that the base update ran, then run it."""
+        order.append("update")
+        update(
+            context,
+            base_branch=base_branch,
+            pull_mode=pull_mode,
+            base_kind=base_kind,
+        )
+
+    def observe_trunk(
+        context: donkey_context._DonkeyContext,
+        *,
+        default_branch: str,
+    ) -> donkey_context._Trunk | None:
+        """Record that the trunk was resolved, then resolve it."""
+        order.append("trunk")
+        return resolve_trunk(context, default_branch=default_branch)
+
+    monkeypatch.setattr(donkey, "_maybe_update_base_branch", observe_update)
+    monkeypatch.setattr(donkey, "_local_trunk", observe_trunk)
+
+    exit_code = donkey.run_git_donkey("feature/order", "main")
+
+    assert exit_code == 0, f"the branch is created; got {exit_code}"
+    assert order == ["update", "trunk"], (
+        "the trunk is resolved after the base update, not before it"
+    )

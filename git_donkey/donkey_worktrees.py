@@ -449,22 +449,20 @@ def _add_worktree_for_new_branch(
         f"'{request.branch_name}' from '{request.base_branch}' in a new worktree"
     )
     try:
-        # Freeze the selected ref once and never track the remote default branch
-        # from a new feature branch, even with branch.autoSetupMerge enabled.
-        start_point = _ensure_base_branch_available(
+        # The base is resolved once, here, in the caller's checkout: a revision
+        # expression such as ``HEAD~1`` means what the caller means, which is not
+        # necessarily what the primary checkout's history says. The frozen
+        # commit the request carries is preferred so the branch starts at the
+        # commit the record names, however the base moved in between; only a
+        # request without one falls back to this resolution, and then it uses the
+        # caller's own answer rather than resolving the name again elsewhere. A
+        # name Git refuses — GitPython's ``BadName`` — is reported below as a
+        # failed ``worktree add`` rather than as a traceback out of this module.
+        available = _ensure_base_branch_available(
             context=context,
             base_branch=request.base_branch,
         )
-        # The branch starts from the commit the base was already resolved to, so
-        # the worktree and any record of it name one commit however the base
-        # moved in the meantime. A base that resolved to nothing is resolved
-        # again by name here, which is a lookup that can refuse the name itself
-        # — GitPython's ``BadName`` — before ``git worktree add`` is reached at
-        # all: both refusals are reported below as a failed ``worktree add``
-        # rather than as a traceback out of this module.
-        start_point = request.base_commit
-        if start_point is None:
-            start_point = context.repo_home.commit(request.base_branch).hexsha
+        start_point = available if request.base_commit is None else request.base_commit
         # Never track the remote default branch from a new feature branch, even
         # with branch.autoSetupMerge enabled.
         context.repo_home.git.worktree(

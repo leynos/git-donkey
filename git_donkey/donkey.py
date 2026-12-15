@@ -454,7 +454,6 @@ def run_git_donkey(
             choose_base_branch(saved_cwd_branch, origin_branch),
         )
         default_branch = _remote_head_alias(context)
-    trunk = _local_trunk(context, default_branch=default_branch)
 
     _maybe_update_base_branch(
         context,
@@ -463,6 +462,12 @@ def run_git_donkey(
         base_kind=base_kind,
     )
 
+    # The trunk and the base are both read after the update, so the comparison
+    # that decides whether a branch is stacked is made from one state. The trunk
+    # read before an update that moved the remote-tracking ref could name a
+    # commit the base has already passed, and the base would then look stacked
+    # against a trunk it is really level with.
+    trunk = _local_trunk(context, default_branch=default_branch)
     # The base is resolved once, after the pull that may have moved it, and that
     # one commit is both the start point the worktree is created from and the
     # boundary its birth record keeps, so neither can name a commit the other
