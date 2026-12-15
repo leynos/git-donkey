@@ -151,7 +151,7 @@ def test_a_remote_is_reported_only_under_the_url_git_would_fetch(
     _configure(repo, ("origin", "/srv/git/widget.git"))
     repo.git.remote("set-url", "--add", "origin", "https://github.com/acme/widget")
 
-    assert _names(repo) == (), (
+    assert not _names(repo), (
         "the first URL a fetch would use names no repository, so the remote "
         "does not name one"
     )
