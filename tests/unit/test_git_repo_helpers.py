@@ -53,6 +53,42 @@ def _tree(repo: Repo, commit: str) -> str:
     return repo.git.rev_parse(f"{commit}^{{tree}}")
 
 
+def test_a_fixture_repo_ignores_a_hostile_commit_hook(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fixture's history depends only on what the fixture wrote, not on a hook.
+
+    ``--no-verify`` suppresses the pre-commit and commit-msg hooks but not
+    ``prepare-commit-msg``, which a runner's global ``core.hooksPath`` could
+    point at a script that rewrites or aborts a seed commit. ``configure_repo``
+    gives each repository an empty, fixture-owned hooks directory, so even a
+    hostile global hook cannot reach a fixture commit.
+    """
+    hostile = tmp_path / "hostile-hooks"
+    hostile.mkdir()
+    marker = tmp_path / "hook-ran.txt"
+    hook = hostile / "prepare-commit-msg"
+    hook.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n")
+    hook.chmod(0o755)
+    # A runner's global config, which a repository's own local core.hooksPath
+    # overrides. (A GIT_CONFIG_COUNT override would outrank local config and is
+    # not what configure_repo promises to beat.)
+    global_config = tmp_path / "global.gitconfig"
+    global_config.write_text(f"[core]\n\thooksPath = {hostile}\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", global_config.as_posix())
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+    repo = seed_repo(tmp_path / "repo")
+
+    assert repo.head.commit.message.strip() == "Seed commit", (
+        "the seed commit's message is the fixture's, not a hook's"
+    )
+    assert not marker.exists(), (
+        "the repository's own empty hooks path keeps the global hook from running"
+    )
+
+
 def test_squash_merged_stack_keeps_the_boundary_in_the_childs_history(
     tmp_path: Path,
 ) -> None:

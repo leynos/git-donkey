@@ -45,6 +45,15 @@ def configure_repo(repo: Repo) -> None:
     with repo.config_writer() as config:
         config.set_value("user", "name", "Test User")
         config.set_value("user", "email", "test@example.com")
+        # ``--no-verify`` skips the pre-commit and commit-msg hooks but not
+        # ``prepare-commit-msg``, which a contributor's hook could use to
+        # rewrite or abort a fixture commit. An empty, fixture-owned hooks
+        # directory disables every hook for this repository regardless of the
+        # runner's global ``core.hooksPath``, so a fixture's history depends
+        # only on what the fixture wrote.
+        hooks_dir = Path(repo.git_dir) / "fixture-hooks"
+        hooks_dir.mkdir(exist_ok=True)
+        config.set_value("core", "hooksPath", hooks_dir.as_posix())
 
 
 def commit_file(repo: Repo, path: Path, text: str, message: str) -> str:
