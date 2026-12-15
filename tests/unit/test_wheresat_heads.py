@@ -19,8 +19,6 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-import pytest
-
 from git_donkey import stack_records, stack_store, wheresat_graph, wheresat_heads
 from git_donkey.wheresat_errors import WheresatGraphError
 
@@ -207,8 +205,9 @@ def test_a_recorded_remote_tracking_parent_that_cannot_be_read_is_a_fault() -> N
     )
 
     assert head is None, "a fault offers no head"
-    assert reason is not None and recorded in reason, (
-        f"the reason names the ref that could not be read, got: {reason!r}"
+    assert reason is not None, "a fault is reported rather than swallowed"
+    assert recorded in reason, (
+        f"and the reason names the ref that could not be read, got: {reason!r}"
     )
 
 

@@ -202,6 +202,63 @@ def test_a_refresh_waits_for_the_record_lock(tmp_path: Path) -> None:
     )
 
 
+def test_clearing_after_a_deletion_leaves_a_recreated_branch_alone(
+    tmp_path: Path,
+) -> None:
+    """A record clear runs only while the branch is still gone.
+
+    ``git plonk`` deletes a branch and then clears whatever record it left
+    behind, and the branch it deleted need not have had one: a parent created
+    from the trunk has no record, yet its tip is what the deletion preserves.
+    In that case another ``git donkey`` run can recreate the branch and write
+    its record between the deletion and the clear. An unguarded clear would
+    then unset the new record's values and remove its anchor — a record the
+    reader reports as malformed, with the new boundary's attestation destroyed.
+    The clear re-checks that the branch is gone under the record lock, so the
+    recreated branch keeps what it wrote.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    # The branch plonk deleted had no record of its own, which is the state
+    # every ordinary parent is in.
+    delete_branch(repo, CHILD, "-D")
+    # It is recreated and recorded before the delayed clear reaches it.
+    repo.git.branch(CHILD, base)
+    recreated = make_record(CHILD, base)
+    store.create(recreated)
+    before = config_section(repo, CHILD)
+
+    store.clear_orphan_record(CHILD)
+
+    assert anchor(repo, CHILD) == base, "the recreated branch keeps its anchor"
+    assert config_section(repo, CHILD) == before, (
+        "and the values that carry its boundary are left whole"
+    )
+    assert store.read(CHILD) == recreated, (
+        "so the record reads back as the one the recreated branch wrote"
+    )
+
+
+def test_clearing_after_a_deletion_clears_a_branch_that_is_still_gone(
+    tmp_path: Path,
+) -> None:
+    """The positive control: a branch that really is gone has its record cleared."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+    delete_branch(repo, CHILD, "-D")
+
+    store.clear_orphan_record(CHILD)
+
+    assert anchor(repo, CHILD) is None, "the anchor the deletion left is cleared"
+    assert not config_section(repo, CHILD), "and nothing of the record survives"
+    assert not store.orphans(), "so the branch is no longer an orphan"
+
+
 def test_refresh_with_an_empty_expectation_refuses_an_existing_anchor(
     tmp_path: Path,
 ) -> None:

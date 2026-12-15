@@ -25,6 +25,7 @@ Run this module directly with pytest::
 
 from __future__ import annotations
 
+import tempfile
 import typing as typ
 
 import pytest
@@ -61,8 +62,10 @@ _NOT_GITHUB: typ.Final = (
     # A local path that happens to hold an ``@`` and a colon. Git treats an
     # input with a slash before the first colon as a path, so scp-like syntax
     # excludes it: reading the host and path out of one would fetch a parent's
-    # head from a stranger.
-    "/tmp/git@github.com:acme/project",
+    # head from a stranger. The temporary root is derived rather than written
+    # out, because a literal would trip the hardcoded-temp-file lint for a
+    # path that is only ever treated as text.
+    f"{tempfile.gettempdir()}/git@github.com:acme/project",
     "./host:path",
     "/srv/x:y",
 )

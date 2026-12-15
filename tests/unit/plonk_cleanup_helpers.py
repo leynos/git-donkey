@@ -265,6 +265,11 @@ class FailingStackStore:
         pytest.fail(f"dry run should not clear the record of {branch}")
 
     @staticmethod
+    def clear_orphan_record(branch: str) -> bool:
+        """Fail the test unconditionally — a dry run clears no record."""
+        pytest.fail(f"dry run should not clear the orphan record of {branch}")
+
+    @staticmethod
     def sweep(orphans: cabc.Sequence[str]) -> tuple[str, ...]:
         """Fail the test unconditionally — a dry run clears no record."""
         pytest.fail(f"dry run should not sweep orphans {orphans}")
@@ -424,6 +429,21 @@ class RecordingStackStore:
             msg = f"cannot delete {ref!r}: the ref is locked"
             raise stack_store.StackRecordError(msg)
         self.cleared.append(branch)
+
+    def clear_orphan_record(self, branch: str) -> bool:
+        """Clear the record as the guarded call does, refusing the configured names.
+
+        The branch the sweep deletes is gone by the time this is asked for, so
+        the guard finds nothing to protect and the double's own refusal and
+        recording behaviour is what the run sees.
+
+        Returns
+        -------
+        bool
+            Always ``True``: the double's branch is gone, so the clear happens.
+        """
+        self.clear_record(branch)
+        return True
 
     def sweep(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
         """Record a sweep, preserving the orphans whose record still parses."""

@@ -197,6 +197,47 @@ def test_hard_mode_preserves_the_tip_before_deleting_the_branch() -> None:
     assert not result.failed_entombments, "a written tombstone is not a failure"
 
 
+def test_the_post_deletion_clear_is_guarded_against_a_recreated_branch() -> None:
+    """The clear after a deletion asks the store to check the branch is gone.
+
+    The branch a hard run deletes had no record of its own in the common case,
+    so nothing stops another ``git donkey`` run recreating the name and
+    recording it between this run's deletion and its clear. An unconditional
+    clear would destroy that new record. The run therefore asks for the guarded
+    clear, which checks under the record lock that the branch is still absent.
+    """
+    completed = candidate(WORKTREE_BRANCH, 123)
+
+    class GuardingStore(RecordingStackStore):
+        """Store that records every guarded clear it is asked for."""
+
+        def __init__(self) -> None:
+            """Start with no guarded clears recorded."""
+            super().__init__()
+            self.guarded: list[str] = []
+
+        def clear_orphan_record(self, branch: str) -> bool:
+            """Note the guarded call, then make the store double's real answer."""
+            self.guarded.append(branch)
+            return super().clear_orphan_record(branch)
+
+    records = GuardingStore()
+
+    run_cleanup(
+        [completed],
+        cleanup_surfaces(EntombFirstAdapter([marker_for(completed)], records), records),
+        plonk._PlonkMode.HARD,
+    )
+
+    assert records.guarded == [completed.branch_name], (
+        "the clear after a deletion goes through the guard that rechecks the "
+        "branch, rather than clearing by name alone"
+    )
+    assert records.cleared == [completed.branch_name], (
+        "and the record is cleared once the guard confirms the branch is gone"
+    )
+
+
 def test_hard_mode_refuses_a_branch_whose_own_tip_was_not_preserved() -> None:
     """A tombstone another branch left behind does not excuse the deletion.
 

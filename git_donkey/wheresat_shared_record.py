@@ -457,6 +457,18 @@ def _fence(text: str) -> tuple[str, int] | None:
     it as one would quote everything below it, and a record further down the
     body would be read as absent. A tilde fence's info string is unconstrained,
     so only the backtick shape is narrowed here.
+
+    Parameters
+    ----------
+    text : str
+        One stripped line of the body.
+
+    Returns
+    -------
+    tuple[str, int] | None
+        The opening character and its run length, or ``None`` when the line
+        opens no block.
+
     """
     for character in _FENCE_CHARACTERS:
         run = len(text) - len(text.lstrip(character))

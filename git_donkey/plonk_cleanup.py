@@ -229,6 +229,13 @@ def _clear_record(
     it is reported and the run carries on rather than abandoning the candidates
     after this one.
 
+    The clear is asked for as the orphan guard, not as an unconditional one,
+    because the branch it is clearing had no record of its own in the common
+    case and so causes none to have been written for it: another ``git donkey``
+    run can recreate the name and record it between this run's deletion and this
+    call. The guard checks under the record lock that the branch is still gone,
+    so a recreated branch keeps the record that attests its own boundary.
+
     Parameters
     ----------
     removable : _RemovableCandidate
@@ -240,7 +247,7 @@ def _clear_record(
     """
     branch_name = removable.candidate.branch_name
     try:
-        state.records.clear_record(branch_name)
+        state.records.clear_orphan_record(branch_name)
     except (stack_store.StackRecordError, ValueError) as exc:
         _record_failure(
             "stack_record_sweep",

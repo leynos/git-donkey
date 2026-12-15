@@ -138,6 +138,23 @@ class StackRecordWriter(stack_store.StackRecordReader, typ.Protocol):
         nothing left to clear.
         """
 
+    def clear_orphan_record(self, branch: str) -> bool:
+        """Clear ``branch``'s record only while the branch itself is still gone.
+
+        A deletion and the clear that follows it are two operations, and a name
+        that was deleted can be recreated between them. A clear that ran anyway
+        would destroy the record the recreated branch had just written, leaving
+        its anchor without values. The check is made under the record lock, so
+        a create that runs beside it either completes before the check or waits
+        for it.
+
+        Returns
+        -------
+        bool
+            Whether the record was cleared. ``False`` means the branch exists
+            again, so the record that describes it was left alone.
+        """
+
     def sweep(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
         """Convert orphaned records into tombstones; return those salvageable."""
 
@@ -579,6 +596,44 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         self._delete_ref(stack_records.base_ref_path(branch))
         for key in stack_records.RecordKey:
             self._unset_configuration(f"branch.{branch}.{key.value}")
+
+    def clear_orphan_record(self, branch: str) -> bool:
+        """Clear ``branch``'s record only while the branch itself is still gone.
+
+        The record lock is held across the check and the clear, so a concurrent
+        create cannot recreate the branch between them: it either finished
+        before the check, in which case this call leaves its record alone, or it
+        waits for the lock and sees nothing to refuse. Without the check a clear
+        for a branch that had no record of its own — every parent created from
+        the trunk — would unset the values a recreated branch had just written
+        and leave its anchor behind them.
+
+        Parameters
+        ----------
+        branch : str
+            Branch whose orphaned record is cleared.
+
+        Returns
+        -------
+        bool
+            Whether the record was cleared. ``False`` means the branch exists
+            again, so the record describing it was left as it is.
+
+        Raises
+        ------
+        stack_store.StackRecordError
+            If the lock cannot be taken or Git refuses the clear. A caller that
+            has already deleted the branch reports this rather than reading it
+            as a deletion that failed.
+        ValueError
+            If the branch name would be unsafe in a ref path.
+
+        """
+        with _mutation_lock(self.repo):
+            if self.branch_tip(branch) is not None:
+                return False
+            self.clear_record(branch)
+            return True
 
     def _retire_tombstone(self, branch: str) -> None:
         """Delete the tombstone of a branch that now has a live record.

@@ -120,11 +120,35 @@ def _url_host_and_path(url: str) -> tuple[str, str] | None:
         host, _, path = remainder.partition("/")
         host = host.rpartition("@")[2].partition(":")[0]
         return (host, path) if host and path else None
-    if "@" in url and ":" in url and "/" not in url.partition(":")[0]:
+    if _names_scp_like_host(url):
         _, _, remainder = url.partition("@")
         host, _, path = remainder.partition(":")
         return (host, path) if host and path else None
     return None
+
+
+def _names_scp_like_host(url: str) -> bool:
+    """Return whether ``url`` has the shape scp-like syntax reads as one.
+
+    A slash before the first colon makes Git read the input as a local path —
+    ``/tmp/git@github.com:acme`` names a directory on this machine — so the
+    scp-like form is recognised only without one. Both the ``@`` that carries
+    the user and the colon that separates host from path have to be there for
+    anything to be read out of it.
+
+    Parameters
+    ----------
+    url : str
+        URL a remote is configured with.
+
+    Returns
+    -------
+    bool
+        Whether ``url`` may be read as an scp-like URL.
+
+    """
+    before_colon = url.partition(":")[0]
+    return "@" in before_colon and ":" in url and "/" not in before_colon
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

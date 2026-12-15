@@ -9956,7 +9956,7 @@ against the code it is meant to catch.
 
 - **`_ref_value` matches the refname it asked for**
   (`git_donkey/stack_store.py`). `for-each-ref` given an exact name is a
-  *prefix* query, so a record for `release` read as live once `release/fix` was
+  _prefix_ query, so a record for `release` read as live once `release/fix` was
   the only ref left: its stale record went unreported by `orphans()` and the
   sweep kept it. The lookup now asks for `%(refname) %(objectname)` and accepts
   a line only when the name is the one requested. Test: a record for `child`
@@ -9984,8 +9984,8 @@ The remaining eleven are prose or evidence:
   child was cut leaves a tip that is not the birth boundary.
 - The plan's replay and record examples use the encoded ref component, and the
   backup ref is `refs/wheresat-backup/feature%2Fchild`.
-- The `git-wheresat` manual states that `git donkey` records a *qualifying
-  non-trunk* base rather than every branch it creates.
+- The `git-wheresat` manual states that `git donkey` records a _qualifying
+  non-trunk_ base rather than every branch it creates.
 - `docs/stack-records.md` limits the canonical rewrite to values a record
   stores and states that a remote-tracking base produces no record.
 - The users' guide's refusal paragraph now says the template overlay is
