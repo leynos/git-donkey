@@ -174,8 +174,11 @@ boundary under evaluation.
 7. **`replay-range-excludes-landed-work`** — three checks, of which the gate
    reports the worst answer. No commit in `C..child_tip` is reachable from
    `PARENT_HEAD`; the cumulative patch identifier of the range differs from the
-   patch identifier of `LANDED`; and no commit in the range carries the tree
-   `LANDED` carries. The third check is what answers a parent rewritten before
+   patch identifier of `LANDED`; and no commit in the range both carries the
+   tree `LANDED` carries and changes its own parent, because a commit that
+   changes nothing replays nothing — an empty commit above the boundary can sit
+   at `LANDED`'s tree without re-applying any of its work. The third check is
+   what answers a parent rewritten before
    it was merged: the rewrite leaves the parent's old commits reached by
    nothing, while the landed content survives in the range the child would
    replay. `FAILED` when any check finds landed work inside the proposed replay

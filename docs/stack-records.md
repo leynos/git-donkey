@@ -88,8 +88,10 @@ anchor and nothing more.
 
 A tombstone is the ref `refs/stack-tombstones/<encoded-branch>`, alone. It
 names the tip the branch had when it was deleted, and it carries no
-configuration, because the configuration section is already gone by the time it
-is written.
+configuration of its own: `git plonk` writes the tombstone _before_ it deletes
+the branch, while the branch still names that tip, so the tombstone deliberately
+holds nothing but the commit and leaves the live record and its section to be
+cleared once the deletion has happened.
 
 `<encoded-branch>` is the branch name percent-encoded into a single ref path
 component: `%` becomes `%25`, then `/` becomes `%2F`, so a branch named
@@ -135,7 +137,8 @@ is what it is, and never as a name to be looked up in one particular namespace.
   concurrent writer loses rather than silently overwriting.
 - **Death — `git plonk`.** Before deleting a branch it preserves that branch's
   tip by writing `refs/stack-tombstones/<encoded-branch>`, deletes the branch,
-  and clears the live record once the branch has gone. On every run it sweeps
+  and clears the live record once the branch has gone. On every completed run
+  — every mode but `--soft`, which leaves Git state untouched — it sweeps
   records orphaned by a plain `git branch -d`, and prunes tombstones older than
   the retention window. Cleanup is already plonk's job; this makes it the
   garbage collector for the stack namespace too.

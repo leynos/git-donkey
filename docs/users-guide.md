@@ -764,8 +764,11 @@ Options:
   required when the repository has no such alias.
 - `--parent OWNER/REPO#N` names a parent pull request. The run reads it through
   the forge and fetches the parent's head, which is what the
-  `parent-history-intact` check judges the candidate against; a parent supplied
-  this way does not propose a boundary of its own.
+  `parent-history-intact` check judges the candidate against. A head fetched
+  this way also proposes an attested boundary candidate of its own, because a
+  pull request's head is an exact observation; a head recovered instead from a
+  tombstone or a remote-tracking ref is used only as the parent head to judge
+  against, and proposes nothing.
 - `--remote` names the principal remote to read.
 - `--limit` bounds the commit-to-pull-request association search: how many of
   the child's newest commits the run asks GitHub about, counted back from the
