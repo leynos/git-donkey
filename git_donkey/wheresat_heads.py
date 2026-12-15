@@ -182,5 +182,32 @@ def parent_branch(record: stack_records.RecordResult) -> str | None:
     """
     match record:
         case stack_records.StackRecord(parent=stack_records.StackParent(branch=branch)):
-            return branch
+            return _branch_identity(branch)
     return None
+
+
+def _branch_identity(parent: str) -> str | None:
+    """Return the local branch a record's stored parent ref names, if any.
+
+    A record written from a qualified base stores that ref spelling, because
+    the value is the base **as it resolved**. The tombstone and the
+    remote-tracking ref are both keyed by the branch's own name, so the
+    ``refs/heads/`` prefix is stripped before either is looked up: without it,
+    a parent recorded as ``refs/heads/topic`` would look under
+    ``refs/stack-tombstones/refs/heads/topic`` and miss the tip ``git plonk``
+    preserved for ``topic``.
+
+    A ``refs/remotes/`` value names a remote-tracking ref rather than a local
+    branch, so it returns ``None`` rather than selecting a same-named local
+    branch it does not describe.
+
+    Returns
+    -------
+    str | None
+        The branch's own name, or ``None`` when the stored value names no local
+        branch.
+
+    """
+    if parent.startswith("refs/remotes/"):
+        return None
+    return parent.removeprefix("refs/heads/")
