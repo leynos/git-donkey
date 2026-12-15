@@ -9999,3 +9999,22 @@ The remaining eleven are prose or evidence:
   so its rollback assertion was vacuous: an undo that restored only the anchor
   still passed. It now writes `RecordKey.BASE`, and was shown red against
   exactly that anchor-only undo — which the previous helper had passed.
+
+Gate note: the round-three work was validated one gate at a time on a tree that
+also carried another agent's in-flight refactor, and again once that refactor
+had landed. The second pass is the one that counts: `check-fmt` pass,
+`typecheck` pass, `test` reports `1814 passed` with 26 snapshots, `spelling`
+pass with `typos.toml` unmodified, `markdownlint` reports 0 issues over 32
+files, and `nixie` validates every diagram. `lint` reports one finding that
+this work did not introduce — `test_stack_store_clearing.py:477`, the
+`expected_old == ""` comparison added at `38f6ad1` with the sweep refusal's
+tests — and that file belongs to the concurrent agent's milestone, so it is
+left to them rather than edited across the boundary.
+
+Two facts from the concurrent session are worth recording. An index-shared
+worktree means `git add` is not a private action: a staged set here was swept
+into `9a612f3`, a commit about a remote-only branch base, and the four changes
+made after that are committed separately. And a finding verified against the
+code is not the same as a test proved red: the interrupted-refresh test passed
+against an anchor-only undo until its partial write was changed from `PARENT` —
+the value both refresh records share — to `RecordKey.BASE`.
