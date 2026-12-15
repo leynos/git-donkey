@@ -91,7 +91,10 @@ def test_a_parse_failure_without_json_keeps_the_parser_diagnostic(
     assert "notanumber" in captured.err, "the parser's panel is still printed"
 
 
-@pytest.mark.parametrize("asking", ["--json=false", "--json=0", "--no-json"])
+@pytest.mark.parametrize(
+    "asking",
+    ["--json=false", "--json=0", "--no-json", "--no-json=true", "--no-json=yes"],
+)
 def test_json_turned_off_is_not_a_request_for_the_envelope(
     asking: str,
     capsys: pytest.CaptureFixture[str],
@@ -108,6 +111,31 @@ def test_json_turned_off_is_not_a_request_for_the_envelope(
     assert "notanumber" in captured.err, (
         f"{asking} leaves the parser's panel where it reports it"
     )
+
+
+@pytest.mark.parametrize(
+    "off",
+    ["--no-json", "--no-json=true", "--no-json=yes"],
+)
+def test_an_assigned_no_json_still_turns_an_earlier_request_off(
+    off: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A later turn-off overrides an earlier ``--json``, in either spelling.
+
+    The scan reads raw arguments because it runs when parsing has failed, and a
+    later flag overriding an earlier one is what Cyclopts does. ``--no-json``
+    turns the envelope off as a bare flag; its assigned form must do the same,
+    or ``--json --no-json=true`` writes an envelope the caller turned off.
+    """
+    with pytest.raises(SystemExit) as exc_info:
+        cli._wheresat_main(["--json", off, *_COERCION])
+
+    assert exc_info.value.code == wheresat_records.EXIT_USAGE, (
+        "the refused argument still carries the usage status"
+    )
+    captured = capsys.readouterr()
+    assert not captured.out, f"{off} turned the earlier --json off"
 
 
 def test_a_run_that_parses_is_left_to_the_command(

@@ -333,6 +333,7 @@ def git_plonk() -> None:
 
 _JSON_FLAG: typ.Final = "--json"
 _NO_JSON_FLAG: typ.Final = "--no-json"
+_NO_JSON_ASSIGNMENT: typ.Final = "--no-json="
 _JSON_ASSIGNMENT: typ.Final = "--json="
 _OPTIONS_DELIMITER: typ.Final = "--"
 """Token after which every argument is positional rather than an option."""
@@ -370,6 +371,12 @@ def _asks_for_json(tokens: cabc.Sequence[str]) -> bool:
         if token == _JSON_FLAG:
             asked = True
         elif token == _NO_JSON_FLAG:
+            asked = False
+        elif token.startswith(_NO_JSON_ASSIGNMENT):
+            # Cyclopts accepts an assigned value for the negation as well as the
+            # bare flag, and the assigned form means what the bare flag means.
+            # A caller who wanted the envelope on writes ``--json``; a value
+            # attached to the negation is not taken as a request to invert it.
             asked = False
         elif token.startswith(_JSON_ASSIGNMENT):
             value = token.removeprefix(_JSON_ASSIGNMENT).strip().lower()
