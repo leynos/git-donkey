@@ -87,6 +87,15 @@ may ask for more, because the cost of the search is one request per commit
 against a rate limit the user's other work shares.
 """
 
+_ASSOCIATION_PAGE_SIZE: typ.Final = 100
+"""How many associations one page of the commit-pulls endpoint is asked for.
+
+GitHub answers 30 by default, which silently drops the rest of a commit's
+associations while the page still reads as complete. Asking for the maximum
+makes that truncation rarer, and a page that comes back full is reported as
+truncated, because a further page may exist.
+"""
+
 _API_ROOT: typ.Final = "https://api.github.com"
 _ACCEPT: typ.Final = "application/vnd.github+json"
 _API_VERSION_HEADER: typ.Final = "X-GitHub-Api-Version"
@@ -364,8 +373,17 @@ class ApiWheresatGitHub:
             if self.clock() > deadline:
                 truncated = True
                 break
-            payload = self.get(*_commit_pulls_path(repository, commit))
-            associations[commit] = associated(payload, repository)
+            payload = self.get(
+                *_commit_pulls_path(repository, commit),
+                params={"per_page": str(_ASSOCIATION_PAGE_SIZE)},
+            )
+            found = associated(payload, repository)
+            # A page as large as the one asked for may be the first of several:
+            # this endpoint is not paginated here, so its remainder would be
+            # dropped silently while the page read as complete.
+            if len(found) >= _ASSOCIATION_PAGE_SIZE:
+                truncated = True
+            associations[commit] = found
         return AssociationPage(
             associations=associations,
             commits_examined=len(associations),

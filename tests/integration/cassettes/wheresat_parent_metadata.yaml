@@ -708,7 +708,7 @@ interactions:
       User-Agent:
       - github3.py/4.0.1
     method: GET
-    uri: https://api.github.com/repos/leynos/git-donkey/commits/02ab4e9e1bcb6ec498f2d4dde6e1a7df2d897c41/pulls
+    uri: https://api.github.com/repos/leynos/git-donkey/commits/02ab4e9e1bcb6ec498f2d4dde6e1a7df2d897c41/pulls?per_page=100
   response:
     body:
       string: "[{\"url\":\"https://api.github.com/repos/leynos/git-donkey/pulls/93\",\"id\":4538948696,\"node_id\":\"PR_kwDOQ7SZj88AAAABDorcWA\",\"html_url\":\"https://github.com/leynos/git-donkey/pull/93\",\"diff_url\":\"https://github.com/leynos/git-donkey/pull/93.diff\",\"patch_url\":\"https://github.com/leynos/git-donkey/pull/93.patch\",\"issue_url\":\"https://api.github.com/repos/leynos/git-donkey/issues/93\",\"number\":93,\"state\":\"closed\",\"locked\":false,\"title\":\"Adopt

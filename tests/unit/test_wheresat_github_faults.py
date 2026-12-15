@@ -52,6 +52,7 @@ from git_donkey.wheresat_errors import (
     WheresatUsageError,
 )
 from git_donkey.wheresat_github import (
+    _ASSOCIATION_PAGE_SIZE,
     NETWORK_BUDGET_SECONDS,
     ApiWheresatGitHub,
     open_github,
@@ -491,6 +492,28 @@ def test_an_association_page_reports_what_it_examined() -> None:
         stack_records.PullRequestIdentity(repository="leynos/git-donkey", number=82),
         stack_records.PullRequestIdentity(repository="leynos/git-donkey", number=83),
     ), "both associated pull requests should be named, in GitHub's order"
+
+
+def test_a_full_association_page_is_reported_as_truncated() -> None:
+    """A page as large as the one asked for may be the first of several.
+
+    The commit-pulls endpoint is not paginated here, so a full page would drop
+    its remainder while still reading as a complete answer. Reporting it as
+    truncated keeps the page honest: the run knows it may have seen part of the
+    commit's associations rather than all of them.
+    """
+    page_size = _ASSOCIATION_PAGE_SIZE
+    answer = _StubResponse(
+        200, body=[{"number": number} for number in range(1, page_size + 1)]
+    )
+    client = _client(_StubSession(answer))
+
+    page = client.associated_pull_requests("leynos/git-donkey", (_COMMIT,))
+
+    assert len(page.associations[_COMMIT]) == page_size, (
+        "every association the page carried is reported"
+    )
+    assert page.truncated is True, "a page that came back full may have more behind it"
 
 
 def test_a_search_that_runs_out_of_time_says_so() -> None:
