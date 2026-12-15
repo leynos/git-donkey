@@ -84,6 +84,14 @@ class _PatchAnswers:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class _MergeAnswers:
+    """The merge commits in each replay range, and the ranges not read."""
+
+    answers: cabc.Mapping[str, tuple[str, ...]]
+    faults: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class _TreeAnswers:
     """The commits in each replay range carrying the landed commit's tree.
 
@@ -133,6 +141,7 @@ def assemble_facts(
     ranges = _replay_ranges(context, evidence)
     patches = _patch_answers(context, evidence)
     trees = _tree_answers(context, evidence, ranges.contents)
+    merges = _merge_answers(context, evidence)
     return CollectedFacts(
         facts=GraphFacts(
             parent_head=evidence.parent_head.commit if evidence.parent_head else None,
@@ -145,9 +154,49 @@ def assemble_facts(
             cumulative_patch=patches.identifiers,
             landed_patch=patches.landed,
             record_recorded_from=evidence.recorded_from,
+            range_merges=merges.answers,
         ),
-        faults=ancestry.faults + ranges.faults + patches.faults + trees.faults,
+        faults=(
+            ancestry.faults
+            + ranges.faults
+            + patches.faults
+            + trees.faults
+            + merges.faults
+        ),
     )
+
+
+def _merge_answers(
+    context: CollectionContext, evidence: CollectedEvidence
+) -> _MergeAnswers:
+    """Return the merge commits in every replay range the run listed.
+
+    A replay range holding a merge cannot be replayed by ``git rebase --onto``,
+    which drops merges under its default settings, so the report reads this
+    before printing an executable plan. It is asked once per candidate, over
+    the range that candidate would replay.
+
+    Returns
+    -------
+    _MergeAnswers
+        The merge commits per range key, and a reason for every range that
+        could not be read.
+
+    """
+    child_tip = context.request.child_tip
+    answers: dict[str, tuple[str, ...]] = {}
+    faults: list[str] = []
+    for commit in _commits(evidence):
+        key = range_key(commit, child_tip)
+        answer, fault = ask(
+            f"cannot list the merges {key}",
+            functools.partial(context.graph.merge_commits_in_range, commit, child_tip),
+        )
+        if fault is not None:
+            faults.append(fault.reason)
+        else:
+            answers[key] = tuple(answer or ())
+    return _MergeAnswers(answers=answers, faults=tuple(faults))
 
 
 def _ancestry_answers(

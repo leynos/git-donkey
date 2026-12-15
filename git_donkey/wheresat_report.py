@@ -336,16 +336,44 @@ def _replay_plan(assessment: Established, request: BoundaryRequest) -> list[str]
         # otherwise overwrite the original child tip with the already-replayed
         # one, and the undo line below would restore the wrong commit.
         f"  git update-ref --create-reflog {quoted_backup} {request.child_tip}",
-        (
-            f"  git rebase --onto {request.target} "
-            f"{assessment.old_base} {shlex.quote(request.branch)}"
-        ),
-        f"  # undo: git reset --hard {quoted_backup}",
+        *_replay_commands(assessment, request),
         "",
         (
             "  Verify before running: the child tip must still be "
             f"{_abbreviate(request.child_tip)}"
         ),
+    ]
+
+
+def _replay_commands(assessment: Established, request: BoundaryRequest) -> list[str]:
+    """Return the replay command and its undo, or a manual-replay notice.
+
+    ``git rebase`` drops merge commits under its default settings, and a merge
+    records a resolution that exists on neither parent. A range holding one
+    therefore cannot be replayed by the command this plan prints: running it
+    would lose that resolution silently, which is worse than not offering it.
+    So the range is kept for inspection and the report says the merge's
+    resolution needs replaying by hand, instead of printing a command that
+    would discard it.
+
+    Returns
+    -------
+    list[str]
+        The rebase command and the undo comment, or a notice naming the merges
+        and saying they need a manual replay.
+
+    """
+    if assessment.included_merges:
+        named = ", ".join(_abbreviate(one) for one in assessment.included_merges)
+        return [
+            "  # this range holds a merge, which git rebase drops: its resolution",
+            f"  # must be replayed by hand from {named}",
+            "  # no executable rebase is printed, because it would lose that work",
+        ]
+    quoted_branch = shlex.quote(request.branch)
+    return [
+        (f"  git rebase --onto {request.target} {assessment.old_base} {quoted_branch}"),
+        f"  # undo: git reset --hard {shlex.quote(backup_ref(request.branch))}",
     ]
 
 
@@ -559,6 +587,7 @@ def _empty_payload() -> _Payload:
         "gates": [],
         "reasons": [],
         "warnings": [],
+        "includedMerges": [],
         "rebaseCommand": None,
         "backupRef": None,
     }
@@ -600,9 +629,17 @@ def _json_payload(assessment: Assessment, request: BoundaryRequest) -> _Payload:
             }
             for candidate in established.support
         ]
+        # A range holding a merge cannot be replayed by ``git rebase``, so the
+        # envelope offers no command for it and names the merges instead — the
+        # same answer the text plan gives, in the machine-readable form.
+        payload["includedMerges"] = list(established.included_merges)
         payload["rebaseCommand"] = (
-            f"git rebase --onto {request.target} {established.old_base} "
-            f"{shlex.quote(request.branch)}"
+            None
+            if established.included_merges
+            else (
+                f"git rebase --onto {request.target} {established.old_base} "
+                f"{shlex.quote(request.branch)}"
+            )
         )
         # The ref the text report tells the user to create first. It is the
         # same string the plan prints, read from one helper, so a consumer that

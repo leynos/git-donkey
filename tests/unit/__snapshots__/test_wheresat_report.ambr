@@ -196,6 +196,7 @@
         ],
         "reasons": [],
         "warnings": [],
+        "includedMerges": [],
         "rebaseCommand": "git rebase --onto 7777777777777777777777777777777777777777 8888888888888888888888888888888888888888 child",
         "backupRef": "refs/wheresat-backup/child"
       }
@@ -298,6 +299,7 @@
         ],
         "reasons": [],
         "warnings": [],
+        "includedMerges": [],
         "rebaseCommand": "git rebase --onto 7777777777777777777777777777777777777777 8888888888888888888888888888888888888888 child",
         "backupRef": "refs/wheresat-backup/child"
       }
@@ -397,6 +399,7 @@
           "8888888 awaits an answer: parent-identity-matches indeterminate: the parent pull request could not be resolved; parent-merged indeterminate: the parent pull request could not be resolved"
         ],
         "warnings": [],
+        "includedMerges": [],
         "rebaseCommand": null,
         "backupRef": null
       }
@@ -437,6 +440,7 @@
           "no boundary candidate was found"
         ],
         "warnings": [],
+        "includedMerges": [],
         "rebaseCommand": null,
         "backupRef": null
       }
@@ -536,6 +540,7 @@
           "8888888 is refused by parent-merged failed: the parent pull request is not merged, so its work has not landed"
         ],
         "warnings": [],
+        "includedMerges": [],
         "rebaseCommand": null,
         "backupRef": null
       }
@@ -794,6 +799,7 @@
           "2 commits could serve as the boundary (8888888, 9999999); the evidence does not choose between them"
         ],
         "warnings": [],
+        "includedMerges": [],
         "rebaseCommand": null,
         "backupRef": null
       }
@@ -1114,6 +1120,7 @@
     "warnings": [
       "the worktree holding child could not be read, so whether a replay can run there is not known: fatal: no such worktree"
     ],
+    "includedMerges": [],
     "rebaseCommand": "git rebase --onto 7777777777777777777777777777777777777777 8888888888888888888888888888888888888888 child",
     "backupRef": "refs/wheresat-backup/child"
   }

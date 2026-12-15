@@ -57,6 +57,7 @@ from git_donkey.wheresat_errors import (
     WheresatGraphError,
     failure_line,
 )
+from git_donkey.wheresat_merges import merge_commits_in_range
 from git_donkey.wheresat_records import Ancestry, WorktreeState
 from git_donkey.wheresat_shallowness import is_shallow, shallow_refusal
 from git_donkey.wheresat_worktrees import worktree_state
@@ -100,6 +101,9 @@ class WheresatGraph(typ.Protocol):
         self, exclude: str, include: str, *, not_reachable_from: str | None = None
     ) -> tuple[str, ...]:
         """Return commits reachable from include and not from exclude."""
+
+    def merge_commits_in_range(self, base: str, tip: str) -> tuple[str, ...]:
+        """Return the merge commits reachable from tip and not base."""
 
     def tree_of(self, rev: str) -> str:
         """Return the tree object ID of a commit."""
@@ -557,6 +561,19 @@ class GitWheresatGraph:
             msg = f"cannot trust the range {exclude}..{include}: {shallow_refusal()}"
             raise ShallowHistoryError(msg)
         return tuple(str(output).split())
+
+    def merge_commits_in_range(self, base: str, tip: str) -> tuple[str, ...]:
+        """Return the merge commits reachable from ``tip`` and not from ``base``.
+
+        The read is in :mod:`git_donkey.wheresat_merges`; a merge is what a
+        replay cannot reproduce.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The merge commits in the range, oldest first.
+        """
+        return merge_commits_in_range(self.repo, base, tip)
 
     def tree_of(self, rev: str) -> str:
         """Return the tree object ID of a commit.

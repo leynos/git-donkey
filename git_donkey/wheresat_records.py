@@ -442,6 +442,12 @@ class GraphFacts:
     cumulative_patch: cabc.Mapping[str, str | None]
     landed_patch: str | None
     record_recorded_from: str | None
+    # Merge commits per replay range, keyed the way the ranges are. A range key
+    # absent here was never read for merges, which is every case but a run that
+    # established a boundary and is about to print a replay plan.
+    range_merges: cabc.Mapping[str, tuple[str, ...]] = dataclasses.field(
+        default_factory=dict
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -456,6 +462,9 @@ class Established:
     excluded_truncated: bool
     gates: tuple[GateResult, ...]
     durable_ref: str | None
+    # The merge commits among ``included``, which a default replay range cannot
+    # reproduce: a merge records a resolution that exists on neither parent.
+    included_merges: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

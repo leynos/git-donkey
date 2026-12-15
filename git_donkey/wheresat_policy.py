@@ -62,6 +62,7 @@ from git_donkey.wheresat_records import (
     ParentPullRequest,
     Unresolved,
     demoted,
+    range_key,
 )
 
 if typ.TYPE_CHECKING:
@@ -424,6 +425,7 @@ def _established(
     """Return the result for a boundary its supporters carry."""
     included = _included(facts, commit, request.child_tip)
     replayed = set(included.commits)
+    merges = facts.range_merges.get(range_key(commit, request.child_tip), ())
     return Established(
         old_base=commit,
         support=_supports(supporters),
@@ -431,6 +433,7 @@ def _established(
         excluded=tuple(
             one for one in facts.child_history.commits if one not in replayed
         ),
+        included_merges=merges,
         included_truncated=included.truncated,
         excluded_truncated=facts.child_history.truncated,
         gates=_carrier(supporters),

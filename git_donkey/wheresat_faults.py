@@ -40,9 +40,6 @@ if typ.TYPE_CHECKING:
 
     from git_donkey import observability
 
-_TIERS = TIERS
-"""The tier of each evidence kind, read from the one table that decides it."""
-
 _RANK: typ.Final = {
     EvidenceTier.ATTESTED: 0,
     EvidenceTier.DERIVED: 1,
@@ -72,6 +69,43 @@ class Fault:
     tier: EvidenceTier | None = None
 
 
+def unranked(reasons: cabc.Iterable[str]) -> tuple[Fault, ...]:
+    """Return prose faults as faults with no tier this package can name.
+
+    The parent head and the candidate bound are not evidence rungs: they carry
+    no kind whose tier could say what a failure could have named. They are
+    tagged with no tier, which the policy reads as able to outrank anything —
+    the conservative answer for a source whose reach is unknown.
+
+    Returns
+    -------
+    tuple[Fault, ...]
+        One untiered fault per prose reason.
+
+    """
+    return tuple(Fault(reason, "git_command_error") for reason in reasons)
+
+
+def record_fault(reason: str) -> Fault:
+    """Return a fault of the stack-record rung, tagged as the evidence it carries.
+
+    A record is attested evidence whether it was written at birth or refreshed,
+    so a record that cannot be read is a fault that could have named an attested
+    boundary: it must be able to overturn one.
+
+    Returns
+    -------
+    Fault
+        The fault, tagged as attested evidence.
+
+    """
+    return Fault(
+        reason,
+        "stack_record_malformed",
+        tier=TIERS[EvidenceKind.STACK_RECORD_BIRTH],
+    )
+
+
 def weakest_tier(kinds: cabc.Iterable[EvidenceKind]) -> EvidenceTier:
     """Return the weakest tier among the evidence ``kinds`` name.
 
@@ -91,7 +125,7 @@ def weakest_tier(kinds: cabc.Iterable[EvidenceKind]) -> EvidenceTier:
         The tier of the least strong of them.
 
     """
-    return max((_TIERS[kind] for kind in kinds), key=_RANK.__getitem__)
+    return max((TIERS[kind] for kind in kinds), key=_RANK.__getitem__)
 
 
 def could_outrank(fault: Fault, *, weakest: EvidenceTier) -> bool:
@@ -173,11 +207,13 @@ def apply_collection_faults(
         return _faulted(assessment, faults)
     if not faults:
         return assessment
-    if isinstance(assessment, Established) and _outranked(assessment, faults):
-        return _faulted(assessment, faults)
-    if isinstance(assessment, Established):
-        return assessment
-    return _faulted(assessment, faults)
+    match assessment:
+        case Established() if _outranked(assessment, faults):
+            return _faulted(assessment, faults)
+        case Established():
+            return assessment
+        case _:
+            return _faulted(assessment, faults)
 
 
 def _outranked(assessment: Established, faults: cabc.Sequence[Fault | str]) -> bool:

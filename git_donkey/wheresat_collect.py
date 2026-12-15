@@ -54,7 +54,7 @@ from git_donkey import (
     wheresat_shared_record,
 )
 from git_donkey.wheresat_errors import ShallowHistoryError, WheresatGraphError
-from git_donkey.wheresat_faults import Fault
+from git_donkey.wheresat_faults import Fault, record_fault, unranked
 from git_donkey.wheresat_records import (
     TIERS,
     BoundaryRequest,
@@ -242,7 +242,7 @@ def _record_evidence(context: CollectionContext) -> CollectionResult:
                 f"the stack record for {context.request.branch} is unusable: {reason}"
             )
             return CollectionResult(
-                faults=(_record_fault(reason),),
+                faults=(record_fault(reason),),
                 error_kind="stack_record_malformed",
             )
     return CollectionResult()
@@ -514,30 +514,13 @@ def collect_evidence(
         parent_head=prepared.parent_head,
         recorded_from=_recorded_from(prepared.record),
         faults=(
-            *_unranked(faults),
+            *unranked(faults),
             *rung_faults,
-            *_unranked(cap_faults),
+            *unranked(cap_faults),
         ),
         warnings=prepared.scan.warnings,
         capped=capped,
     )
-
-
-def _unranked(faults: cabc.Sequence[str]) -> tuple[Fault, ...]:
-    """Return prose faults as faults with no tier this module can name.
-
-    The parent head and the candidate bound are not evidence rungs: they carry
-    no kind whose tier could say what a failure could have named. They are
-    tagged with no tier, which the policy reads as able to outrank anything —
-    the conservative answer for a source whose reach is unknown.
-
-    Returns
-    -------
-    tuple[Fault, ...]
-        One untiered fault per prose reason.
-
-    """
-    return tuple(Fault(reason, "git_command_error") for reason in faults)
 
 
 def _asked_for(
@@ -698,7 +681,7 @@ def _record_candidate(
             f"that value"
         )
         return CollectionResult(
-            faults=(_record_fault(reason),),
+            faults=(record_fault(reason),),
             error_kind="stack_record_malformed",
         )
     source = stack_records.base_ref_path(context.request.branch)
@@ -768,26 +751,6 @@ def _result(
         candidates=tuple(candidates),
         faults=tuple(faults),
         error_kind=faults[0].error_kind if faults else None,
-    )
-
-
-def _record_fault(reason: str) -> Fault:
-    """Return a fault of the stack-record rung, tagged as the evidence it carries.
-
-    A record is attested evidence whether it was written at birth or refreshed,
-    so a record that cannot be read is a fault that could have named an attested
-    boundary: it must be able to overturn one.
-
-    Returns
-    -------
-    Fault
-        The fault, tagged as attested evidence.
-
-    """
-    return Fault(
-        reason,
-        "stack_record_malformed",
-        tier=TIERS[EvidenceKind.STACK_RECORD_BIRTH],
     )
 
 

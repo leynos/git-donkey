@@ -157,6 +157,39 @@ def test_a_history_read_does_not_reuse_a_stale_shallowness_answer(
         graph.history("HEAD")
 
 
+def test_a_merge_in_the_range_is_named_by_the_read(tmp_path: Path) -> None:
+    """The range's merges are what a replay cannot reproduce, so they are read.
+
+    ``git rebase`` drops a merge commit under its default settings, so a range
+    holding one cannot be replayed by the ``git rebase --onto`` the report
+    prints: the resolution the merge carried exists on neither parent and would
+    be lost. The port names the merges in a range so the report can say so.
+    """
+    repo = git_repo_helpers.seed_repo(tmp_path / "repo")
+    base = repo.head.commit.hexsha
+    repo.git.checkout("-b", "side")
+    side = git_repo_helpers.commit_file(
+        repo, tmp_path / "repo" / "side.txt", "side work", "Side work"
+    )
+    repo.git.checkout("main")
+    git_repo_helpers.commit_file(
+        repo, tmp_path / "repo" / "main.txt", "main work", "Main work"
+    )
+    repo.git.merge("--no-ff", "-m", "Merge side", side)
+    merge = repo.head.commit.hexsha
+    git_repo_helpers.commit_file(
+        repo, tmp_path / "repo" / "after.txt", "after", "After the merge"
+    )
+    tip = repo.head.commit.hexsha
+
+    graph = wheresat_graph.GitWheresatGraph(repo)
+
+    assert graph.merge_commits_in_range(base, tip) == (merge,), (
+        "the merge is the one commit above the base with more than one parent"
+    )
+    assert not graph.merge_commits_in_range(base, base), "an empty range names no merge"
+
+
 def _graft(repo: Repo, rev: str) -> None:
     """Write a shallow boundary at ``rev``, as another process would.
 

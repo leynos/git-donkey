@@ -551,6 +551,55 @@ def test_a_branch_name_that_a_shell_would_expand_is_quoted() -> None:
     )
 
 
+def test_a_range_holding_a_merge_prints_no_rebase() -> None:
+    """A merge cannot be replayed by ``git rebase``, so no rebase is printed.
+
+    ``git rebase`` drops merge commits under its default settings, and a merge
+    records a resolution that exists on neither parent. Printing the rebase
+    would lose that resolution silently, so the report keeps the range for
+    inspection and says the merge needs a manual replay instead.
+    """
+    assessment, request = _established()
+    merged = dataclasses.replace(assessment, included_merges=(assessment.included[0],))
+
+    rendered = report.render_text(merged, request)
+
+    assert "git rebase --onto" not in rendered, (
+        "no executable rebase is offered for a range holding a merge"
+    )
+    assert "by hand" in rendered, (
+        "the report says the merge's resolution needs replaying by hand"
+    )
+    assert assessment.included[0][:COMMIT_ABBREVIATION] in rendered, (
+        "the merge is named so the user can find it"
+    )
+
+
+def test_the_envelope_offers_no_rebase_for_a_merge_range() -> None:
+    """The machine-readable form makes the same refusal as the text plan."""
+    assessment, request = _established()
+    merged = dataclasses.replace(assessment, included_merges=(assessment.included[0],))
+
+    payload = json.loads(report.render_json(merged, request))
+
+    assert payload["rebaseCommand"] is None, (
+        "no executable replay is offered for a range holding a merge"
+    )
+    assert payload["includedMerges"] == [assessment.included[0]], (
+        "the merges are named so a consumer can tell what needs manual replay"
+    )
+
+
+def test_a_linear_range_still_prints_the_rebase() -> None:
+    """A range with no merge renders exactly as before."""
+    assessment, request = _established()
+    assert not assessment.included_merges, "the corpus range holds no merge"
+
+    rendered = report.render_text(assessment, request)
+
+    assert "git rebase --onto" in rendered, "a linear range is replayed as before"
+
+
 def test_the_replay_plan_is_pasteable_and_reversible() -> None:
     """The commands are full object IDs, and a backup ref precedes them.
 
