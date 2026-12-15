@@ -39,29 +39,10 @@ def _recorded[Supplied](
     the test supplied, so the recording goes with the lookup rather than being
     written out beside each of them.
 
-    Parameters
-    ----------
-    log : list[stack_records.PullRequestIdentity]
-        Reads recorded for the question that was put, which is the one list the
-        suites assert on.
-    provided : collections.abc.Mapping[stack_records.PullRequestIdentity, Supplied]
-        What the test supplied, keyed by the pull request's repository and
-        number.
-    identity : stack_records.PullRequestIdentity
-        Pull request the ladder asked about.
-    asking : str
-        Question the ladder put, phrased to read after ``the ladder``.
-
     Returns
     -------
     Supplied
         What the test supplied for ``identity``.
-
-    Raises
-    ------
-    NotImplementedError
-        If the test supplied nothing for ``identity``.
-
     """
     log.append(identity)
     return _supplied(provided, identity, asking=asking)
@@ -86,16 +67,6 @@ def _supplied[Supplied](
     than completed — what a port does not implement is what the ladder must not
     have reached for.
 
-    Parameters
-    ----------
-    provided : collections.abc.Mapping[stack_records.PullRequestIdentity, Supplied]
-        What the test supplied, keyed by the pull request's repository and
-        number.
-    identity : stack_records.PullRequestIdentity
-        Pull request the ladder asked about.
-    asking : str
-        Question the ladder put, phrased to read after ``the ladder``.
-
     Returns
     -------
     Supplied
@@ -105,7 +76,6 @@ def _supplied[Supplied](
     ------
     NotImplementedError
         If the test supplied nothing for ``identity``.
-
     """
     try:
         return provided[identity]
