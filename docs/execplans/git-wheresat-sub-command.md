@@ -7817,13 +7817,16 @@ Run everything from the repository root:
 cd "$(git rev-parse --show-toplevel)"
 ```
 
-Set the log prefix once per shell so gate output is captured per branch.
-Replace any `/` in the branch name, or `tee` will try to write into a directory
-that does not exist:
+Set the log prefix once per shell so gate output is captured per branch. Keep
+the branch name as Git reports it for any ref or configuration key, and a
+separate `/`-free token for the log filename, or `tee` would try to write into
+a directory that does not exist and a removal recipe would target the wrong
+branch:
 
 ```shell
-BRANCH="$(git branch --show-current | tr '/' '-')"
-LOG() { printf '/tmp/%s-git-donkey-%s.out' "$1" "$BRANCH"; }
+BRANCH="$(git branch --show-current)"
+BRANCH_SLUG="${BRANCH//\//-}"
+LOG() { printf '/tmp/%s-git-donkey-%s.out' "$1" "$BRANCH_SLUG"; }
 ```
 
 Install and refresh the environment:
@@ -7848,11 +7851,16 @@ Run the full gate set before each commit, sequentially and never in parallel,
 so the build cache is used:
 
 ```shell
+set -euo pipefail
 make check-fmt 2>&1 | tee "$(LOG check-fmt)"
 make lint      2>&1 | tee "$(LOG lint)"
 make typecheck 2>&1 | tee "$(LOG typecheck)"
 make test      2>&1 | tee "$(LOG test)"
 ```
+
+`pipefail` is what makes `tee` report the gate's status rather than its own, so
+a failed `make` stops the sequence instead of letting the next gate run over a
+tree the previous one rejected.
 
 For any commit that touches Markdown:
 
@@ -8303,7 +8311,7 @@ The stack record, written by `git donkey` at birth and refreshed by
 
 ```shell
 git update-ref --create-reflog "refs/stack-bases/$BRANCH" "$OLD_BASE" ""
-git config --local "branch.$BRANCH.stackParent" "v1:$PARENT_REPOSITORY#$PARENT_PR"
+git config --local "branch.$BRANCH.stackParent" "v1:pr:$PARENT_REPOSITORY#$PARENT_PR"
 git config --local "branch.$BRANCH.stackBase" "$OLD_BASE"
 git config --local "branch.$BRANCH.stackBaseRecordedFrom" "$CHILD_TIP"
 git config --local "branch.$BRANCH.stackBaseEvidence" "pull-request-head"
