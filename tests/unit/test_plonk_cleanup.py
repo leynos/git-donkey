@@ -32,7 +32,9 @@ from tests.unit.plonk_cleanup_helpers import (
     FailingGitAdapter,
     FailingStackStore,
     RecordingGitAdapter,
+    RecordingStackStore,
     candidate,
+    cleanup_surfaces,
     marker_for,
     run_cleanup,
 )
@@ -174,21 +176,35 @@ def test_two_worktrees_on_one_branch_report_one_deletion() -> None:
 
 
 def test_sweep_passes_recorded_identity_to_the_adapter() -> None:
-    """The guards only work if the sweep supplies the recorded identity."""
+    """The preflight guards only work if the sweep supplies the recorded identity.
+
+    The conditional deletion is bound to the tip the tombstone preserves rather
+    than to the recorded commit, so that the commit removed is the commit kept
+    reachable however the branch moved in between; that ordering is pinned in
+    ``test_plonk_record_lifecycle.py``. Here the branch is at the recorded
+    commit throughout, so the two agree and the preflight's identity is the
+    recorded one.
+    """
     recorded = "a" * 40
     completed = dataclasses.replace(
         candidate("issue-123-fix", 123),
         commit_id=recorded,
     )
     adapter = RecordingGitAdapter([marker_for(completed)])
+    records = RecordingStackStore(branch_tips={"issue-123-fix": recorded})
 
-    run_cleanup([completed], adapter, mode=plonk._PlonkMode.HARD)
+    run_cleanup(
+        [completed],
+        cleanup_surfaces(adapter, records),
+        mode=plonk._PlonkMode.HARD,
+    )
 
     assert adapter.preflight_identities == [("issue-123-fix", recorded)], (
         "expected the preflight to receive the recorded branch and commit"
     )
     assert adapter.deletion_commits == [recorded], (
-        "expected the conditional deletion to receive the recorded commit"
+        "and the deletion to be conditioned on the tip preserved, which is that "
+        "same commit while the branch has not moved"
     )
 
 

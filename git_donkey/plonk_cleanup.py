@@ -303,7 +303,13 @@ def _delete_candidate_branch(
     if refusal is not None:
         return _CandidateOutcome(entomb_failed=True)
 
-    if not adapter.delete_branch(branch_name, expected_commit=candidate.commit_id):
+    # The deletion is conditioned on the tip the tombstone just preserved, not
+    # on the commit the sweep recorded. The branch can move between the two
+    # reads, and conditioning on the recorded commit would let the branch move
+    # away and back so the deletion removes a commit the tombstone does not hold.
+    # A branch that gained commits after the sweep is still refused by the
+    # preflight, which compares its current state with the recorded identity.
+    if not adapter.delete_branch(branch_name, expected_commit=tip):
         _record_failure("branch_deletion", state.mode, error_kind="git_command_error")
         return _CandidateOutcome(branch_deletion_failed=True, entombed=True)
     state.handled_branches.add(branch_name)

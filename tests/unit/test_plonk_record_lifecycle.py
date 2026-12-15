@@ -17,6 +17,7 @@ builders all three share in ``plonk_cleanup_helpers``.
 
 from __future__ import annotations
 
+import dataclasses
 import typing as typ
 
 import pytest
@@ -476,3 +477,38 @@ def test_a_failed_entombment_is_forgotten_when_a_later_candidate_deletes() -> No
     assert not result.is_incomplete(), (
         "and the run is complete, because every branch it owed a deletion for is gone"
     )
+
+
+def test_the_deletion_is_bound_to_the_tip_the_tombstone_preserves() -> None:
+    """The commit a deletion removes is the commit its tombstone preserves.
+
+    The sweep records commit E for the branch, and ``branch_tip`` can later read
+    P — a commit the branch moved to before the deletion. Conditioning the
+    deletion on E would let the branch move E to P and back to E before the
+    delete, so the deletion removes E while the tombstone preserves P, losing
+    E's tip. Binding the deletion to the preserved tip means the two name one
+    commit whatever the branch did in between; the preflight still refuses a
+    branch that gained commits after the sweep.
+    """
+    recorded = "a" * 40
+    preserved = "b" * 40
+    completed = dataclasses.replace(
+        candidate(WORKTREE_BRANCH, 123),
+        commit_id=recorded,
+    )
+    adapter = RecordingGitAdapter([marker_for(completed)])
+    records = RecordingStackStore(branch_tips={WORKTREE_BRANCH: preserved})
+
+    result = run_cleanup(
+        [completed],
+        cleanup_surfaces(adapter, records),
+        plonk._PlonkMode.HARD,
+    )
+
+    assert records.entombed == [(WORKTREE_BRANCH, preserved)], (
+        "the tombstone preserves the tip the branch held at deletion"
+    )
+    assert adapter.deletion_commits == [preserved], (
+        "and the deletion is conditioned on that same tip, not the recorded one"
+    )
+    assert result.removed_branches == (WORKTREE_BRANCH,), "the branch was deleted"
