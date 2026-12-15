@@ -151,9 +151,12 @@ def commit_on(repo: Repo, branch: str) -> str:
     """
     previous = repo.head.ref.name
     repo.git.checkout(branch)
-    commit = advance(repo, message=f"Advance {branch}")
-    repo.git.checkout(previous)
-    return commit
+    try:
+        return advance(repo, message=f"Advance {branch}")
+    finally:
+        # Restore the caller's branch whether the commit succeeded or not, so a
+        # caught failure does not leave the repository on the wrong branch.
+        repo.git.checkout(previous)
 
 
 def repo_with_remote_default(
@@ -366,11 +369,26 @@ def ref_value(repo: Repo, ref: str) -> str | None:
     str | None
         The commit the ref names, or ``None`` when no such ref exists.
 
+    Raises
+    ------
+    GitCommandError
+        If Git could not inspect the repository for a reason other than the ref
+        being absent, so an unreadable repository cannot satisfy an absence
+        check.
+
     """
     try:
-        return str(repo.git.rev_parse("--verify", "--quiet", ref))
-    except GitCommandError:
-        return None
+        object_id = repo.git.rev_parse("--verify", "--quiet", ref)
+    except GitCommandError as exc:
+        # ``--verify --quiet`` exits 1 for a ref that does not exist, which is
+        # the absence this returns ``None`` for. Any other status is Git unable
+        # to inspect the repository, which must not satisfy an absence check.
+        if exc.status == 1:
+            return None
+        raise
+    # Peel an annotated tag to the commit it points at, so the answer is always
+    # a commit object ID as the contract promises; a branch ref is unchanged.
+    return str(repo.git.rev_parse("--verify", "--quiet", f"{object_id}^{{commit}}"))
 
 
 def config_section(repo: Repo, branch: str) -> dict[str, str]:
@@ -394,7 +412,7 @@ def config_section(repo: Repo, branch: str) -> dict[str, str]:
         ``branch.<branch>.`` prefix, as Git's own ``--list`` reports them.
 
     """
-    prefix = f"branch.{branch}."
+    section = f"branch.{branch}"
     # ``--list -z`` separates entries with NUL and each entry's key from its
     # value with a newline, so an entry is split on that newline and the whole
     # of the value is kept however many newlines it holds.
@@ -403,8 +421,13 @@ def config_section(repo: Repo, branch: str) -> dict[str, str]:
         if not entry:
             continue
         key, _, value = entry.partition("\n")
-        if key.startswith(prefix):
-            settings[key[len(prefix) :]] = value
+        # Git treats the last dot-separated component of a key as the variable
+        # name; everything before it is the subsection. A deeper subsection such
+        # as ``branch.topic.next.stackBase`` is a setting for
+        # ``branch.topic.next``, never for ``branch.topic``.
+        subsection, _, variable = key.rpartition(".")
+        if subsection == section:
+            settings[variable] = value
     return settings
 
 
