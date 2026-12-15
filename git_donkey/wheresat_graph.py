@@ -131,9 +131,6 @@ class GitWheresatGraph:
     """
 
     repo: Repo
-    _shallowness: bool | None = dataclasses.field(
-        default=None, init=False, repr=False, compare=False
-    )
 
     def resolve(self, rev: str) -> str:
         """Return the full commit object ID for a revision.
@@ -734,7 +731,14 @@ class GitWheresatGraph:
     def _is_shallow(self) -> bool:
         """Return whether a graft cuts Git's traversal short.
 
-        The first answer is remembered: five questions ask it, and nothing here writes.
+        The question is asked afresh at every read that depends on it rather
+        than remembered from the first. This port writes nothing, but the
+        repository is shared: a depth-limited fetch, or a clone finishing
+        beside it, can make it shallow between two reads, and a remembered
+        ``False`` would then let a listing that stops at the new graft report
+        itself as the whole history. ``git rev-parse
+        --is-shallow-repository`` reads one file, so asking it per read costs
+        little against the question it protects.
 
         Returns
         -------
@@ -747,22 +751,24 @@ class GitWheresatGraph:
             If Git cannot say whether the history is shallow.
 
         """
-        if self._shallowness is not None:
-            return self._shallowness
         try:
             answer = self.repo.git.rev_parse("--is-shallow-repository")
         except GitCommandError as exc:
             reported = failure_line(exc.stderr, exc.status)
             msg = f"cannot tell whether the history is shallow: {reported}"
             raise WheresatGraphError(msg) from exc
-        shallowness = str(answer).strip() == "true"
-        object.__setattr__(self, "_shallowness", shallowness)
-        return shallowness
+        return str(answer).strip() == "true"
 
     def _range_diff(self, base: str, tip: str) -> str:
         """Return the patch that turns ``base``'s tree into ``tip``'s."""
         status, output, stderr = self.repo.git.diff(
             "--no-ext-diff",
+            # ``--no-ext-diff`` keeps a configured external diff out of the
+            # pipeline but not ``textconv``, which replaces a blob's text
+            # before the diff is computed: a converter that maps two revisions
+            # to one rendering makes a real change compare equal, and the
+            # patch comparison would read that as a range that changed nothing.
+            "--no-textconv",
             "--no-color",
             "--full-index",
             "--end-of-options",
@@ -781,16 +787,28 @@ class GitWheresatGraph:
         """Return the identifier ``git patch-id`` reports for ``patch``."""
         # The patch is staged in an unnamed temporary file because patch-id
         # reads it from standard input, and GitPython hands that input to the
-        # process as an open file rather than as a buffer it writes itself.
-        with tempfile.TemporaryFile() as staged:
-            staged.write(patch.encode())
-            staged.seek(0)
-            status, output, stderr = self.repo.git.patch_id(
-                "--stable",
-                istream=staged,
-                with_extended_output=True,
-                with_exceptions=False,
+        # process as an open file rather than as a buffer it writes itself. A
+        # storage failure at either step is a fault of this port rather than
+        # an answer about the repository, so it is raised as one: the deep
+        # scan's change-pass handler keeps the tree matches it already found
+        # when it catches a graph fault, and an ``OSError`` would escape that
+        # handler and abort the command without a result.
+        try:
+            with tempfile.TemporaryFile() as staged:
+                staged.write(patch.encode())
+                staged.seek(0)
+                status, output, stderr = self.repo.git.patch_id(
+                    "--stable",
+                    istream=staged,
+                    with_extended_output=True,
+                    with_exceptions=False,
+                )
+        except OSError as exc:
+            msg = (
+                f"cannot identify the patch {base}..{tip} introduces: "
+                f"could not stage it: {exc}"
             )
+            raise WheresatGraphError(msg) from exc
         if status != GIT_ANSWERED_YES:
             reported = failure_line(stderr, status)
             msg = f"cannot identify the patch {base}..{tip} introduces: {reported}"
