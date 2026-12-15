@@ -21,12 +21,12 @@ leaves behind when Git refuses it in ``test_stack_store_refusals.py``.
 from __future__ import annotations
 
 import time
-import typing as typ
+from pathlib import Path
 
 import pytest
 from git import Git
 
-from git_donkey import stack_records, stack_store
+from git_donkey import stack_records, stack_store, stack_writes
 from tests.git_repo_helpers import config_section
 from tests.unit.stack_store_helpers import (
     CHILD,
@@ -45,9 +45,6 @@ from tests.unit.stack_store_helpers import (
     namespace_violations,
     tombstone_log,
 )
-
-if typ.TYPE_CHECKING:
-    from pathlib import Path
 
 
 def test_sweep_converts_an_orphan_into_a_tombstone(tmp_path: Path) -> None:
@@ -367,6 +364,128 @@ def test_prune_keeps_a_tombstone_rewritten_after_the_age_check(
         "the tombstone written after classification, and the tip it alone "
         "preserves, survive the prune"
     )
+
+
+def test_sweep_keeps_the_record_when_no_tombstone_stands(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refused tombstone write leaves the record, because it is the only tip.
+
+    ``_sweep_one`` writes the tombstone create-only and suppresses the
+    refusal, because one legitimate refusal exists: a competing tombstone that
+    appeared after classification is the stronger evidence and is kept. Any
+    other refusal — a held ref lock, a bad object — means no tombstone stands,
+    and a sweep that went on to clear the record would destroy the tip's only
+    recorded reference while reporting a tombstone it never wrote.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+    delete_ref_surgically(repo, CHILD)
+
+    def refuse(
+        _writer: stack_writes.GitStackRecordWriter,
+        branch: str,
+        _tip: str,
+        *,
+        expected_old: str | None,
+    ) -> None:
+        """Refuse the create-only write for a reason that writes no tombstone."""
+        msg = f"cannot write the tombstone for {branch!r}: the ref is locked"
+        raise stack_store.StackRecordError(msg)
+
+    monkeypatch.setattr(stack_writes.GitStackRecordWriter, "_preserve_tip", refuse)
+
+    with pytest.raises(
+        stack_store.StackRecordError, match="record that names its tip is left"
+    ):
+        store.sweep(store.orphans())
+
+    assert store.tombstone(CHILD) is None, "no tombstone was written"
+    assert anchor(repo, CHILD) == base, (
+        "the record survives with the tip it alone still names"
+    )
+    assert config_section(repo, CHILD), "and so do the values that carry the tip"
+
+
+def test_sweep_keeps_the_record_when_git_refuses_the_tombstone_ref(
+    tmp_path: Path,
+) -> None:
+    """A tombstone ref another writer holds is a fault, not a competing tombstone.
+
+    The create-only write is refused for a reason that leaves no tombstone
+    standing: a lock file beside the ref, which is a writer mid-update. The
+    record is the tip's only remaining reference, so the sweep reports the
+    refusal and leaves it rather than clearing a record whose tip would then
+    survive nowhere. The lock is planted because nothing short of another
+    process can put Git in that state.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+    delete_ref_surgically(repo, CHILD)
+    ref = stack_records.tombstone_ref_path(CHILD)
+    lock = Path(repo.common_dir) / f"{ref}.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("")
+
+    with pytest.raises(
+        stack_store.StackRecordError, match="record that names its tip is left"
+    ):
+        store.sweep(store.orphans())
+
+    assert store.tombstone(CHILD) is None, "no tombstone stands"
+    assert anchor(repo, CHILD) == base, "and the record that names the tip survives"
+    assert config_section(repo, CHILD), "with the values that carry the tip"
+
+
+def test_sweep_clears_the_record_when_a_competing_tombstone_stands(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A tombstone that appeared after classification is kept, not replaced.
+
+    The create-only write is refused because the tombstone already holds a tip
+    observed later than the one this sweep read. That is the refusal the
+    suppression exists for: the tombstone is the stronger evidence, so the
+    record is cleared and the newer tip survives. The competing write is made
+    from inside the create-only attempt, which is the only way to put it
+    between the sweep's classification and its write.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+    later = commit_on(repo, CHILD)
+    delete_ref_surgically(repo, CHILD)
+    real = stack_writes.GitStackRecordWriter._preserve_tip
+
+    def race(
+        writer: stack_writes.GitStackRecordWriter,
+        branch: str,
+        tip: str,
+        *,
+        expected_old: str | None,
+    ) -> None:
+        """Write the competitor first, then make the real create-only attempt."""
+        if expected_old == "":
+            real(writer, branch, later, expected_old=None)
+        real(writer, branch, tip, expected_old=expected_old)
+
+    monkeypatch.setattr(stack_writes.GitStackRecordWriter, "_preserve_tip", race)
+
+    assert store.sweep(store.orphans()) == (CHILD,), "the orphan is cleared"
+
+    assert store.tombstone(CHILD) == later, (
+        "the tombstone observed later than the sweep's read is kept"
+    )
+    assert anchor(repo, CHILD) is None, "and the live record it replaces is gone"
 
 
 def test_sweep_clears_an_orphan_whose_recorded_tip_was_collected(

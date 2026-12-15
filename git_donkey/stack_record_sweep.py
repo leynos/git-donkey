@@ -12,7 +12,10 @@ a moment another command can overtake: a branch recreated between the listing
 and the clear must keep the record that attests its own boundary. It preserves
 a recorded tip only while no tombstone has appeared since it classified the
 orphan, and it clears an orphan whose recorded tip Git has collected without
-inventing a tombstone for a missing object.
+inventing a tombstone for a missing object. A tip it could not preserve — for
+any reason other than a tombstone already standing — leaves the record in place
+and is reported, because that record is then the tip's only remaining
+reference.
 
 A prune deletes tombstones past a retention window. It carries each tombstone's
 generation from the age check to the deletion, so a tombstone rewritten in
@@ -175,6 +178,9 @@ def _sweep_one(
 
     Raises
     ------
+    stack_store.StackRecordError
+        If the tip could not be preserved and no tombstone stands, which leaves
+        the record, and the tip it alone names, in place for a later run.
     ValueError
         If the branch name would be unsafe in a ref path.
 
@@ -191,14 +197,37 @@ def _sweep_one(
             # for, but no tombstone is invented for a missing object.
             writer.clear_record(branch)
             return False
-        # A tombstone that appeared after classification names a tip observed
-        # later than the one this sweep read, so it is the stronger evidence and
-        # is kept rather than replaced: the expected-old value makes Git refuse,
-        # and the refusal is the answer this call wanted.
-        with contextlib.suppress(stack_store.StackRecordError):
-            writer._preserve_tip(branch, tip, expected_old="")
+        _write_create_only_tombstone(writer, branch, tip)
+        if writer.tombstone(branch) is None:
+            # The create-only write was refused and no tombstone appeared, so
+            # this branch's record holds the only reference to the tip. Clearing
+            # it would destroy that reference while claiming a tombstone stands,
+            # so the record is left for a later run and the fault is reported.
+            msg = (
+                f"the tombstone of {branch!r} could not be written, so the "
+                "record that names its tip is left as it is"
+            )
+            raise stack_store.StackRecordError(msg)
     writer.clear_record(branch)
     return tip is not None
+
+
+def _write_create_only_tombstone(
+    writer: stack_writes.GitStackRecordWriter,
+    branch: str,
+    tip: str,
+) -> None:
+    """Write the tombstone only while none has appeared since classification.
+
+    A tombstone written after the sweep classified the orphan names a tip
+    observed later than the one this sweep read, so it is the stronger evidence
+    and is kept rather than replaced. The expected-old value makes Git refuse in
+    that case, and the caller weighs the refusal against what actually stands;
+    every other refusal is left for the caller to report, which is why nothing
+    is suppressed here.
+    """
+    with contextlib.suppress(stack_store.StackRecordError):
+        writer._preserve_tip(branch, tip, expected_old="")
 
 
 def _commit_tip(
