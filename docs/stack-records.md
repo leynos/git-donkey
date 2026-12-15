@@ -275,6 +275,13 @@ twenty runs a refresh was reached in fifteen of them. The negative control is a
 record written beside a tombstone by hand, which the exclusivity check must
 reject.
 
+The four ways a record write is refused — the store's conflict class, its base
+error, the ``ValueError`` its ref-path validation raises, and an unwrapped
+``GitCommandError`` — are pinned apart in
+`tests/integration/test_stack_record_refusal.py`, which runs the whole
+`git donkey` command against a store that refuses the write and asserts the
+refusal is reported as a missing record rather than a failed worktree.
+
 The three commands' use of the record is pinned behaviourally:
 `tests/integration/features/git_donkey_stack.feature` covers birth in both
 directions, `tests/integration/features/git_plonk_stack.feature` covers
