@@ -33,8 +33,10 @@ from tests.integration.plonk_stack_helpers import (
     stacked_completed_worktree,
     trunk_completed_worktree,
 )
+from tests.output_assertions import require_stream, stream
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
     import pytest
@@ -65,28 +67,25 @@ def _rescuable(scenario: PlonkStackScenario) -> tuple[str, ...]:
     return reader.rescuable((scenario.orphan,))
 
 
-def _assert_reported(output: str, heading: str, entry: str) -> None:
-    """Assert ``output`` reports ``entry`` under ``heading``.
+def _require_report(output: str, *lines: str) -> None:
+    """Assert the run printed exactly ``lines``, each terminated by a newline.
 
-    The entry is matched as a whole bullet, and only among the bullets of the
-    heading's own section. The scan starts after the line the heading was found
-    on, because the remainder of that line is the heading's own tail rather
-    than a bullet of the section, and it ends at the first line that is not a
-    bullet — a blank line included, so the bullets of one section have to be
-    consecutive for the section to be read as one. A branch that shares a prefix
-    with another is therefore not read as the one named, and neither is a branch
-    the summary reports under a different heading.
+    A heading and a bullet checked by membership would accept a report that
+    also carried another section, or that lost its final newline; the summary is
+    the command's user-visible contract, so the whole stream is compared.
     """
-    assert heading in output, f"expected {heading!r} in the git plonk summary"
-    remainder = output.partition(heading)[2].splitlines()
-    bullets: list[str] = []
-    for line in remainder[1:]:
-        if not line.startswith("- "):
-            break
-        bullets.append(line)
-    assert f"- {entry}" in bullets, (
-        f"expected the summary to report {entry!r} under {heading!r}"
-    )
+    require_stream(output, stream(*lines), context="git plonk stdout")
+
+
+def _worktree(scenario: PlonkStackScenario, branch: str) -> str:
+    """Return the absolute path the report names for ``branch``'s worktree."""
+    return str(scenario.worktree_path(branch).resolve())
+
+
+def _marker(branch: str) -> str:
+    """Return the completion-marker label the summary reports for ``branch``."""
+    number = branch.removeprefix("issue-").split("-", 1)[0]
+    return f"(completed by marker (#{number}))"
 
 
 @given(
@@ -229,16 +228,39 @@ def tombstone_older_than_the_retention_window(
     return scenario
 
 
+def _captured_report(
+    capsys: pytest.CaptureFixture[str],
+    call: cabc.Callable[[], int],
+) -> str:
+    """Run ``call`` and return the report it wrote, without the fixture's output.
+
+    The fixture's own seeding writes to the same stream, so the capture is
+    drained before the command runs. A whole-stream comparison then sees the
+    run's report alone, including the newline it ends with.
+
+    Returns
+    -------
+    str
+        Standard output the command wrote, and nothing written before it.
+
+    Raises
+    ------
+    AssertionError
+        If the command did not succeed.
+    """
+    capsys.readouterr()
+    exit_code = call()
+    assert exit_code == 0, "expected git plonk to succeed"
+    return capsys.readouterr().out
+
+
 @when("I run git plonk in hard mode", target_fixture="plonk_output")
 def run_hard_plonk(
     scenario: PlonkStackScenario,
     capsys: pytest.CaptureFixture[str],
 ) -> str:
     """Run the hard cleanup mode and capture its report."""
-    exit_code = plonk.run_git_plonk(hard=True)
-
-    assert exit_code == 0, "expected hard git plonk to succeed"
-    return capsys.readouterr().out
+    return _captured_report(capsys, lambda: plonk.run_git_plonk(hard=True))
 
 
 @when("I run git plonk in hard mode as a dry run", target_fixture="plonk_output")
@@ -247,10 +269,9 @@ def run_hard_dry_run_plonk(
     capsys: pytest.CaptureFixture[str],
 ) -> str:
     """Run the hard cleanup mode as a preview and capture its report."""
-    exit_code = plonk.run_git_plonk(hard=True, dry_run=True)
-
-    assert exit_code == 0, "expected hard dry-run git plonk to succeed"
-    return capsys.readouterr().out
+    return _captured_report(
+        capsys, lambda: plonk.run_git_plonk(hard=True, dry_run=True)
+    )
 
 
 @when("I run git plonk in default mode", target_fixture="plonk_output")
@@ -259,10 +280,7 @@ def run_default_plonk(
     capsys: pytest.CaptureFixture[str],
 ) -> str:
     """Run the default cleanup mode and capture its report."""
-    exit_code = plonk.run_git_plonk()
-
-    assert exit_code == 0, "expected default git plonk to succeed"
-    return capsys.readouterr().out
+    return _captured_report(capsys, plonk.run_git_plonk)
 
 
 @then("the branch is deleted")
@@ -270,6 +288,46 @@ def the_branch_is_deleted(scenario: PlonkStackScenario) -> None:
     """Assert the completed branch is gone, so the tombstone is not the branch."""
     assert scenario.completed_branch not in scenario.repo.heads, (
         f"expected {scenario.completed_branch!r} to be deleted by the sweep"
+    )
+
+
+@then("the summary reports the removal and the entombment")
+def summary_reports_the_removal_and_entombment(
+    scenario: PlonkStackScenario,
+    plonk_output: str,
+) -> None:
+    """Assert the hard run's whole report, including the sections it omits."""
+    branch = scenario.completed_branch
+    _require_report(
+        plonk_output,
+        "git-plonk: mode=hard",
+        "Removed worktrees:",
+        f"- {_worktree(scenario, branch)} {_marker(branch)}",
+        "Removed branches:",
+        f"- {branch}",
+        "Entombed branches:",
+        f"- {branch}",
+    )
+
+
+@then("the summary reports the entombment beside the child it could not verify")
+def summary_reports_the_entombment_beside_the_child(
+    scenario: PlonkStackScenario,
+    plonk_output: str,
+) -> None:
+    """Assert the hard run's whole report, including the child it left alone."""
+    branch = scenario.completed_branch
+    _require_report(
+        plonk_output,
+        "git-plonk: mode=hard",
+        "Removed worktrees:",
+        f"- {_worktree(scenario, branch)} {_marker(branch)}",
+        "Removed branches:",
+        f"- {branch}",
+        "Entombed branches:",
+        f"- {branch}",
+        "Unverified worktrees:",
+        f"- {_worktree(scenario, _CHILD)} (no completion signal found)",
     )
 
 
@@ -302,11 +360,17 @@ def summary_names_the_planned_tombstone(
     scenario: PlonkStackScenario,
     plonk_output: str,
 ) -> None:
-    """Assert a dry run reports the entombment it did not perform."""
-    _assert_reported(
+    """Assert a dry run's whole report describes the plan and nothing done."""
+    branch = scenario.completed_branch
+    _require_report(
         plonk_output,
+        "git-plonk: mode=hard dry-run",
+        "Planned worktree removals:",
+        f"- {_worktree(scenario, branch)} {_marker(branch)}",
+        "Planned branch deletions:",
+        f"- {branch}",
         "Planned branch entombments:",
-        scenario.completed_branch,
+        f"- {branch}",
     )
 
 
@@ -350,12 +414,13 @@ def summary_names_the_swept_record(
     scenario: PlonkStackScenario,
     plonk_output: str,
 ) -> None:
-    """Assert the swept orphan is reported as the rescue it was."""
+    """Assert the swept orphan is reported as the rescue it was, and nothing else."""
     assert scenario.orphan is not None, "expected the scenario to name an orphan"
-    _assert_reported(
+    _require_report(
         plonk_output,
+        "git-plonk: mode=default",
         "Swept records (tip preserved):",
-        scenario.orphan,
+        f"- {scenario.orphan}",
     )
 
 
@@ -379,15 +444,17 @@ def summary_reports_the_orphan_with_no_tip(
     scenario: PlonkStackScenario,
     plonk_output: str,
 ) -> None:
-    """Assert the orphan Git deleted alone is not reported as a rescue."""
+    """Assert the orphan Git deleted alone is reported apart from a rescue.
+
+    The whole stream is compared, so the absence of the ``tip preserved``
+    section is asserted by the report containing only the ``no tip`` one.
+    """
     assert scenario.orphan is not None, "expected the scenario to name an orphan"
-    _assert_reported(
+    _require_report(
         plonk_output,
+        "git-plonk: mode=default",
         "Swept records (no tip to preserve):",
-        scenario.orphan,
-    )
-    assert "Swept records (tip preserved):" not in plonk_output, (
-        "expected an orphan with no tip left to be reported apart from a rescue"
+        f"- {scenario.orphan}",
     )
 
 
@@ -404,11 +471,12 @@ def summary_names_the_pruned_tombstone(
     scenario: PlonkStackScenario,
     plonk_output: str,
 ) -> None:
-    """Assert the prune names both the tombstone it took and the window it used."""
-    _assert_reported(
+    """Assert the prune's whole report names the tombstone and the window used."""
+    _require_report(
         plonk_output,
+        "git-plonk: mode=default",
         f"Pruned tombstones (older than {stack_records.DEFAULT_TOMBSTONE_EXPIRE}):",
-        scenario.completed_branch,
+        f"- {scenario.completed_branch}",
     )
 
 

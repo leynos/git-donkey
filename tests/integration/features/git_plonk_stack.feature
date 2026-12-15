@@ -6,6 +6,7 @@ Feature: Preserve stack evidence through cleanup
     Then the branch is deleted
     And a tombstone names the tip the branch had
     And no live stack record remains for that branch
+    And the summary reports the removal and the entombment
 
   Scenario: A branch with no record of its own is still entombed
     Given a completed git donkey worktree for a branch created from the trunk
@@ -13,6 +14,7 @@ Feature: Preserve stack evidence through cleanup
     When I run git plonk in hard mode
     Then the branch is deleted
     And a tombstone names the tip the branch had
+    And the summary reports the entombment beside the child it could not verify
 
   Scenario: A dry run reports the tombstone without writing it
     Given a completed git donkey worktree for a branch with a stack record
