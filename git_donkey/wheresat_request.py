@@ -347,11 +347,23 @@ def _default_branch_ref(remote: str, graph: WheresatGraph) -> str:
     ------
     WheresatUsageError
         If the remote-tracking ``HEAD`` is not a symbolic ref, which is the case
-        for a remote that was never fetched from.
+        for a remote that was never fetched from, or if Git cannot be asked. The
+        question is put before there is any evidence to assess, so an
+        unanswerable one is a configuration failure rather than an indeterminate
+        result — and it is reported here rather than left to escape, because
+        the run's handler catches only a usage failure and a graph fault would
+        abort the command without its report.
 
     """
     alias = f"refs/remotes/{remote}/HEAD"
-    ref = graph.symbolic_ref(alias)
+    try:
+        ref = graph.symbolic_ref(alias)
+    except WheresatGraphError as exc:
+        msg = (
+            f"{alias} could not be read, so the default branch of {remote!r} "
+            f"cannot be named locally; pass --onto to name the replay target: {exc}"
+        )
+        raise WheresatUsageError(msg) from exc
     if ref is None:
         msg = (
             f"{alias} is not a symbolic ref, so the default branch of {remote!r} "

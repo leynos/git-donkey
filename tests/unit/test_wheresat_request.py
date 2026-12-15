@@ -117,6 +117,41 @@ def test_a_target_that_names_no_ref_is_still_a_target(tmp_path: Path) -> None:
     assert ref is None, "a name that is not a ref has no reflog to read"
 
 
+def test_a_symbolic_ref_git_cannot_read_is_a_usage_failure(tmp_path: Path) -> None:
+    """A question the graph cannot put is a failure to start, not a traceback.
+
+    The remote's symbolic ``HEAD`` is read to name the default branch, and that
+    read is the same kind of question as resolving the target. A graph fault
+    there has to be caught and reported as a usage failure, or it escapes the
+    run's own handler and the command aborts with no report — including no JSON
+    envelope for the run asked for one.
+    """
+
+    class _FaultingGraph(_Graph):
+        """The resolving double, whose symbolic ref read is not answerable."""
+
+        @staticmethod
+        def symbolic_ref(name: str) -> str | None:
+            """Report that the remote's symbolic ref cannot be read."""
+            msg = f"cannot read what {name} points at: bad symbolic ref"
+            raise WheresatGraphError(msg)
+
+    repo = git_repo_helpers.seed_repo(tmp_path / "local")
+    repo.create_remote("origin", "https://github.com/acme/widget")
+
+    with pytest.raises(WheresatUsageError) as refusal:
+        wheresat_request._default_branch_ref(
+            "origin", typ.cast("wheresat_graph.WheresatGraph", _FaultingGraph())
+        )
+
+    assert isinstance(refusal.value.__cause__, WheresatGraphError), (
+        "the graph's own failure is kept as the cause"
+    )
+    assert "refs/remotes/origin/HEAD" in str(refusal.value), (
+        "the refusal should name the ref that could not be read"
+    )
+
+
 def test_a_branch_no_ref_may_carry_is_a_usage_failure(tmp_path: Path) -> None:
     """A branch the record's refs cannot hold is refused before anything is read.
 
