@@ -887,6 +887,24 @@ Stop and escalate rather than improvising when any of these is reached.
       proposal that a default run make no local changes contradicts INV-8, which
       retains `refs/wheresat/boundary/<branch>` so a later `git gc` cannot
       collect a reported boundary.
+  - The full review of the merged head — the first to see the whole diff
+    against `origin/main`, where the earlier rounds saw slices — reported 88
+    findings: 23 major, 62 minor, 3 trivial. They are being remediated
+    test-first and grouped by the two boundaries they sit on. The stack-record
+    core: a bare branch base now freezes through branch precedence so a
+    same-named tag cannot shadow it; a base that names no branch (a tag, an
+    object ID) creates the worktree but writes no record; and the crash,
+    concurrency, sweep, prune, and tombstone-namespace races in
+    `stack_writes` are being closed. The evidence model: the fault-preserves-an-
+    establishment rule, the merge-commit replay caveat, the revert-to-boundary
+    case in gate 7, the child's stronger-claims precedence, the target-reset
+    reflog hazard, and the inferred-evidence cap. Two shared-fixture defects
+    are fixed (a runner's `prepare-commit-msg` hook could reach a fixture
+    commit; `ref_value` masked a repository it could not read as an absent
+    ref), as are three shell snippets in this plan's own commands (a
+    `stackParent` example missing `pr:`, a gate sequence without `pipefail`,
+    and a log variable that slugged the branch name it then used for record
+    removal).
   - AXIOM-10 resolved by measurement, and what it measured narrows the axiom.
     The plan's open question was what a **non-empty** stack's response looks
     like; the answer is that the pull request's own payload carries enough to
