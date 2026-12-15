@@ -114,11 +114,14 @@ case-insensitive and the canonical spellings above are the lower-case ones. The
 object IDs are full, never abbreviated; a record that named an abbreviation
 would stop resolving as soon as an unrelated object shared the prefix.
 
-The branch name in a `v1:branch:` value is the base ref **as it was selected**,
-not a normalized branch name. When a caller names a base explicitly the stored
-value is that name — so a base selected as `refs/remotes/origin/main` is stored
-as such, and so is a local `main`. Reads treat it as the name of a ref, which
-is what it is, and never as a name to be looked up in one particular namespace.
+The branch name in a `v1:branch:` value is a ref name, not a branch short name.
+It is stored as the base resolved, after the one normalisation the resolver
+applies: a qualified base such as `origin/main` whose remote-tracking ref
+exists is rewritten to its canonical form `refs/remotes/origin/main` before the
+record is written, while a `refs/` value, a local branch name such as `main`,
+or a tag is stored as it was selected. Reads treat the stored value as the name
+of a ref, which is what it is, and never as a name to be looked up in one
+particular namespace.
 
 ## Who writes what
 
