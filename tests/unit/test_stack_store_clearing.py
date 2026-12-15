@@ -474,7 +474,9 @@ def test_sweep_clears_the_record_when_a_competing_tombstone_stands(
         expected_old: str | None,
     ) -> None:
         """Write the competitor first, then make the real create-only attempt."""
-        if expected_old == "":
+        if not expected_old:
+            # The create-only write is the one the sweep makes after
+            # classification, and `""` states "no tombstone must exist".
             real(writer, branch, later, expected_old=None)
         real(writer, branch, tip, expected_old=expected_old)
 
