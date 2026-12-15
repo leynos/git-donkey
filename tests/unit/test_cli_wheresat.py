@@ -13,6 +13,7 @@ alone.
 from __future__ import annotations
 
 import json
+from unittest import mock
 
 import pytest
 
@@ -138,9 +139,7 @@ def test_an_assigned_no_json_still_turns_an_earlier_request_off(
     assert not captured.out, f"{off} turned the earlier --json off"
 
 
-def test_a_run_that_parses_is_left_to_the_command(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_run_that_parses_is_left_to_the_command() -> None:
     """A parse that succeeds reaches the command, envelope asked for or not."""
     seen: list[wheresat.WheresatOptions] = []
 
@@ -149,9 +148,10 @@ def test_a_run_that_parses_is_left_to_the_command(
         seen.append(options)
         return 0
 
-    monkeypatch.setattr(wheresat, "run_git_wheresat", run_wheresat_stub)
-
-    with pytest.raises(SystemExit) as exc_info:
+    with (
+        mock.patch.object(wheresat, "run_git_wheresat", run_wheresat_stub),
+        pytest.raises(SystemExit) as exc_info,
+    ):
         cli._wheresat_main(["--json", "--limit", str(_LIMIT)])
 
     assert exc_info.value.code == 0, "the run's own status is untouched"

@@ -40,6 +40,7 @@ import dataclasses
 import functools
 import itertools
 import typing as typ
+from unittest import mock
 
 import pytest
 
@@ -712,7 +713,6 @@ def test_a_refused_write_is_observed_as_a_conflict(
 def test_only_a_record_run_builds_the_commands_writer(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``--record`` is the only path that builds the command's writer.
 
@@ -731,12 +731,11 @@ def test_only_a_record_run_builds_the_commands_writer(
         built.append(repo)
         return original(repo)
 
-    monkeypatch.setattr(wheresat_refs, "GitWheresatRefWriter", counting)
+    with mock.patch.object(wheresat_refs, "GitWheresatRefWriter", counting):
+        run_wheresat_in(scenario, wheresat.WheresatOptions(), capsys)
+        assert not built, "a run that was asked for no write builds no writer"
 
-    run_wheresat_in(scenario, wheresat.WheresatOptions(), capsys)
-    assert not built, "a run that was asked for no write builds no writer"
-
-    _record(scenario, capsys, expected=scenario.boundary)
+        _record(scenario, capsys, expected=scenario.boundary)
     assert len(built) == 1, (
         "and the run that was asked to record builds exactly one writer"
     )
