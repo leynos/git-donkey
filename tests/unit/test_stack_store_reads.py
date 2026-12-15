@@ -341,6 +341,35 @@ def test_a_branch_tip_read_refuses_a_name_unsafe_in_a_ref_path(
         reader.branch_tip(branch)
 
 
+def test_a_live_branch_shadowed_by_a_tag_is_still_reported_as_gone(
+    tmp_path: Path,
+) -> None:
+    """A ref lookup answers for the exact ref, never for a same-named tag.
+
+    ``git rev-parse --verify refs/heads/child`` resolves a tag literally named
+    ``refs/tags/refs/heads/child`` when the branch is absent, so a record whose
+    branch has gone would look live and its orphaned anchor would never be
+    swept. The reader asks Git for the exact ref instead, and the absence it
+    reports is the branch's own.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+    repo.git.tag(f"refs/heads/{CHILD}", base)
+    delete_ref_surgically(repo, CHILD)
+
+    assert store.orphans() == (CHILD,), (
+        "the branch is absent however a same-named tag resolves"
+    )
+    assert store.branch_tip(CHILD) is None, "and it has no tip to read"
+    assert store.sweep(store.orphans()) == (CHILD,), (
+        "so the record it left behind is swept rather than read as live"
+    )
+    assert store.tombstone(CHILD) == base, "and its tip is preserved"
+
+
 def test_expiry_defaults_to_the_documented_window(tmp_path: Path) -> None:
     """An unset key is not an error: it is the ninety day window."""
     repo = make_repo(tmp_path)

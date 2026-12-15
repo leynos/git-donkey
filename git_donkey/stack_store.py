@@ -61,7 +61,6 @@ if typ.TYPE_CHECKING:
 
 _ENTRY_SEPARATOR: typ.Final = "\0"
 _ABSENT_CONFIG_KEY: typ.Final = 1
-_MISSING_REF: typ.Final = 1
 _UNKNOWN_REVISION: typ.Final = 128
 """What Git exits with when a revision it was handed does not resolve."""
 TOMBSTONE_EXPIRE_KEY: typ.Final = "stack.tombstoneExpire"
@@ -483,22 +482,61 @@ class GitStackRecordReader:
         yield from self._refs_in(stack_records.TOMBSTONE_NAMESPACE)
 
     def _refs_in(self, namespace: str) -> cabc.Iterator[str]:
-        """Yield the branch names recorded under ``namespace``."""
+        r"""Yield the branch names recorded under ``namespace``.
+
+        The listing is split on ``"\n"`` alone, because a ref name may hold
+        U+2028 and ``str.splitlines`` would break on it: a branch named
+        ``old<U+2028>topic`` would be read as ``old`` and the rest of the name
+        lost, so its record would survive as an orphan the sweep never sees.
+
+        Parameters
+        ----------
+        namespace : str
+            Ref namespace to list, such as ``refs/stack-bases``.
+
+        Yields
+        ------
+        str
+            Branch name of each ref under ``namespace``.
+
+        """
         prefix = f"{namespace}/"
         output = self.repo.git.for_each_ref(REF_NAME_FORMAT, prefix)
-        for line in output.splitlines():
+        for line in output.split("\n"):
             if line.startswith(prefix):
                 yield line[len(prefix) :]
 
     def _ref_value(self, ref: str) -> str | None:
-        """Return the commit ``ref`` names, or ``None`` when it does not exist."""
-        try:
-            value = self.repo.git.rev_parse("--verify", "--quiet", ref)
-        except GitCommandError as exc:
-            if exc.status == _MISSING_REF:
-                return None
-            raise
-        return str(value).strip()
+        """Return the commit the exact ref ``ref`` names, or ``None`` when absent.
+
+        The lookup is exact rather than a revision resolution. ``rev-parse
+        --verify refs/heads/child`` resolves a tag literally named
+        ``refs/tags/refs/heads/child`` when the branch is absent, which would
+        make a record whose branch has gone look live and leave its anchor
+        unswept; it would also let the anchor and tombstone readers substitute a
+        similarly named ref. ``show-ref --verify`` is exact but exits non-zero
+        for an absent ref as well as for a Git that could not read the
+        repository, so the two cannot be told apart by its status.
+        ``for-each-ref`` given the exact name answers the one ref that is there,
+        and exits zero with no output when it is not.
+
+        Parameters
+        ----------
+        ref : str
+            Full ref path.
+
+        Returns
+        -------
+        str | None
+            The commit the ref names, or ``None`` when no ref of that exact name
+            exists.
+
+        """
+        output = self.repo.git.for_each_ref("--format=%(objectname)", ref)
+        values = tuple(filter(None, str(output).split("\n")))
+        if not values:
+            return None
+        return values[0].strip()
 
     def _branch_exists(self, branch: str) -> bool:
         """Return whether ``refs/heads/<branch>`` exists."""
