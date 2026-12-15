@@ -63,6 +63,7 @@ from tests.integration.wheresat_helpers import (
     run_wheresat_in,
     stacked_child,
 )
+from tests.output_assertions import require_line
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -468,8 +469,12 @@ class TestThePathsTheVectorsReach:
             and observation.outcome == "not_requested"
             for observation in observations
         ), f"expected the fetch to be reported as not requested, got {observations}"
-        assert "--no-fetch" in run.stdout, (
-            "and the report names the flag that stopped it"
+        require_line(
+            run.stdout,
+            "  - the parent's head was not fetched: --no-fetch was given and the "
+            "durable cache holds no head for it; the cache is filled by a run "
+            "that may fetch, so run once without --no-fetch to fill it",
+            context="git wheresat stdout",
         )
         assert before.refs == after.refs, "and nothing is written in the head's place"
         assert not before.differences(after), (
@@ -585,9 +590,14 @@ class TestThePathsTheVectorsReach:
         run = run_wheresat_in(scenario, vector.options, capsys, where=vector.where)
         gate = wheresat_records.GateName.REPLAY_RANGE_NON_EMPTY.value
 
-        assert any(
-            line.split()[:2] == ["failed", gate] for line in run.stdout.splitlines()
-        ), f"expected {gate} to be reported as failed, got:\n{run.stdout}"
+        # The gate table renders one row per gate and one detail line under it,
+        # so the row is pinned as that whole line rather than by its fields:
+        # a padded row and an unpadded one are different reports.
+        row = f"  {'failed':<15} {gate}"
+
+        assert run.stdout.splitlines().count(row) >= 1, (
+            f"expected {gate} to be reported as failed, got:\n{run.stdout}"
+        )
         assert "git rebase --onto" not in run.stdout, "a refusal offers nothing to run"
 
 
@@ -612,7 +622,12 @@ class TestWarnedStates:
         assert run.exit_code == Status.ESTABLISHED, (
             "a dirty worktree warns but does not change the verdict"
         )
-        assert "has uncommitted changes" in run.stdout, "the warning names the obstacle"
+        require_line(
+            run.stdout,
+            f"  - the worktree holding {CHILD} has uncommitted changes, so no "
+            "replay can run there until they are committed or stashed",
+            context="git wheresat stdout",
+        )
         assert not before.differences(reading(dirtied)), (
             "and the worktree is left exactly as it was"
         )
@@ -643,10 +658,18 @@ class TestWarnedStates:
         assert run.exit_code == Status.ESTABLISHED, (
             "a stopped rebase warns but does not change the verdict"
         )
-        assert "a rebase is already in progress" in run.stdout, (
-            "the warning names the rebase"
+        require_line(
+            run.stdout,
+            f"  - a rebase is already in progress in the worktree holding {CHILD}, "
+            "so no replay can run there until it is finished or aborted",
+            context="git wheresat stdout",
         )
-        assert "has uncommitted changes" in run.stdout, "and the conflict it stopped on"
+        require_line(
+            run.stdout,
+            f"  - the worktree holding {CHILD} has uncommitted changes, so no "
+            "replay can run there until they are committed or stashed",
+            context="git wheresat stdout",
+        )
         assert not before.differences(reading(rebasing)), (
             "and the rebase is left running where it was"
         )

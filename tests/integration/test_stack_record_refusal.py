@@ -29,6 +29,7 @@ from git_donkey import (
 )
 from tests.integration import donkey_helpers
 from tests.integration.test_stack_record_lifecycle import _TRUNK
+from tests.output_assertions import require_stream, stream
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -139,6 +140,69 @@ class _RefusedBirth:
     refusal: _Refusal
 
 
+def _refusal_stderr_lines(scenario: donkey_helpers.DonkeyScenario) -> tuple[str, ...]:
+    """Return the progress lines the command prints before it refuses a record."""
+    return (
+        "Using remote: origin",
+        f"Creating new branch '{scenario.branch}' from 'parent' in a new worktree",
+    )
+
+
+def _refusal_diagnostic(failure: Exception) -> str:
+    """Return the refusal diagnostic, which carries ``failure``'s own text.
+
+    The text is taken from the exception this suite constructs rather than
+    restated, so a ``GitCommandError``'s multi-line GitPython rendering is
+    pinned exactly without this module depending on its wording.
+
+    Parameters
+    ----------
+    failure : Exception
+        The error every record write raised.
+
+    Returns
+    -------
+    str
+        The diagnostic, without its newline.
+
+    """
+    return (
+        "git-donkey: 💀 the branch was created but its stack record was not "
+        f"written: {failure}"
+    )
+
+
+def _refusal_stderr(
+    scenario: donkey_helpers.DonkeyScenario,
+    failure: Exception,
+    *,
+    template_dir: Path | None = None,
+) -> str:
+    """Return the complete error stream a refused record write must produce.
+
+    Parameters
+    ----------
+    scenario : donkey_helpers.DonkeyScenario
+        The clone the run was made in, which names the branch and its base.
+    failure : Exception
+        The error every record write raised.
+    template_dir : Path | None, optional
+        Template directory the run reported it applied. A run that applies the
+        overlay reports it after the refusal, because the worktree the refusal
+        left on disk is the one it sets up.
+
+    Returns
+    -------
+    str
+        The whole expected stream, ending with its final newline.
+
+    """
+    lines = [*_refusal_stderr_lines(scenario), _refusal_diagnostic(failure)]
+    if template_dir is not None:
+        lines.append(f"Applying template overlay from: {template_dir}")
+    return stream(*lines)
+
+
 @pytest.fixture
 def refused_birth(
     tmp_path: Path,
@@ -205,12 +269,10 @@ def test_a_refused_record_write_is_reported_as_a_failed_record(
 
     stderr = capsys.readouterr().err
     assert excinfo.value.code == 1, "a record that cannot be written is an error"
-    assert "the branch was created but its stack record was not written" in stderr, (
-        "the failure names the record write rather than the worktree creation"
-    )
-    assert str(failure) in stderr, "the store's own message is carried through"
-    assert "worktree add failed" not in stderr, (
-        "the record write is not reported as a failed worktree"
+    require_stream(
+        stderr,
+        _refusal_stderr(scenario, failure),
+        context="git donkey stderr",
     )
     assert scenario.branch in scenario.repo.heads, (
         "the message is true: the branch really was created"
@@ -265,8 +327,14 @@ def test_a_refused_record_write_still_applies_the_template_overlay(
         donkey.run_git_donkey(scenario.branch, "parent", no_pull=True)
 
     assert excinfo.value.code == 1, "the record refusal is still a failure"
-    assert "its stack record was not written" in capsys.readouterr().err, (
-        "and its diagnostic is still reported"
+    require_stream(
+        capsys.readouterr().err,
+        _refusal_stderr(
+            scenario,
+            refused_birth.refusal.failure,
+            template_dir=template_dir,
+        ),
+        context="git donkey stderr",
     )
     worktree = scenario.local_path.parent / f"{scenario.local_path.name}.worktrees"
     assert (worktree / scenario.branch / ".editorconfig").is_file(), (

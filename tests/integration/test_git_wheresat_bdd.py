@@ -44,9 +44,9 @@ from tests.integration.wheresat_helpers import (
     anchor,
     configuration,
     reading,
-    report_tokens,
 )
 from tests.integration.wheresat_scenarios import PULL_REQUEST, Journey
+from tests.output_assertions import require_line
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -117,28 +117,29 @@ def _reported(scenario: WheresatJourney) -> WheresatRun:
 
 
 def _rows(run: WheresatRun, *leading: str) -> list[tuple[str, ...]]:
-    """Return the report's lines whose first tokens are ``leading``.
-
-    Parameters
-    ----------
-    run : WheresatRun
-        The run whose standard output is read.
-    leading : str
-        Tokens the line must start with, compared as a whole so a row is
-        identified by its fields rather than by where its columns fall.
-
-    Returns
-    -------
-    list[tuple[str, ...]]
-        One token tuple per matching line, deduplicated and in no particular
-        order, because the rows are read out of a token set.
-
-    """
+    """Return the report's lines whose first fields are ``leading``."""
+    # Read from the stream's own lines rather than from a token set, so a
+    # duplicated row stays duplicated and a caller can refuse the repetition.
     return [
         tokens
-        for tokens in report_tokens(run.stdout)
+        for tokens in (tuple(line.split()) for line in run.stdout.splitlines())
         if tokens[: len(leading)] == leading
     ]
+
+
+def _require_rows(
+    run: WheresatRun,
+    *leading: str,
+    count: int = 1,
+) -> list[tuple[str, ...]]:
+    """Return the report's rows beginning with ``leading``, requiring ``count``."""
+    rows = _rows(run, *leading)
+
+    assert len(rows) == count, (
+        f"expected exactly {count} row(s) starting {leading} in the report, "
+        f"got {len(rows)}:\n{run.stdout}"
+    )
+    return rows
 
 
 def _sole_boundary(scenario: WheresatJourney) -> str:
@@ -503,12 +504,16 @@ def replay_is_fully_specified(scenario: WheresatJourney) -> None:
     command that may stop meaning what the report meant.
     """
     checkout = scenario.journey.scenario
-    tokens = report_tokens(_reported(scenario).stdout)
     replay = _replay(scenario)
 
-    assert ("git", "update-ref", "--create-reflog", _BACKUP_REF, checkout.tip) in (
-        tokens
-    ), f"expected the report to advise backing the child tip up as {_BACKUP_REF}"
+    _require_rows(
+        _reported(scenario),
+        "git",
+        "update-ref",
+        "--create-reflog",
+        _BACKUP_REF,
+        checkout.tip,
+    )
     assert replay[3] == scenario.journey.trunk_tip, (
         "the replay must name the commit it replays onto in full"
     )
@@ -540,12 +545,15 @@ def evidence_is_the_pull_request_head(scenario: WheresatJourney) -> None:
     cites it in is the report's account of the ancestry the boundary rests on.
     """
     head = scenario.journey.parent_head
-    expected = (*_HEAD_ROW, _short(head), "the", "head", "of", PULL_REQUEST)
-    tokens = report_tokens(_reported(scenario).stdout)
 
-    assert expected in tokens, (
-        f"expected the report to cite {head} as {PULL_REQUEST}'s head, got:\n"
-        f"{_reported(scenario).stdout}"
+    _require_rows(
+        _reported(scenario),
+        *_HEAD_ROW,
+        _short(head),
+        "the",
+        "head",
+        "of",
+        PULL_REQUEST,
     )
 
 
@@ -559,19 +567,19 @@ def parent_history_gate_failed(scenario: WheresatJourney) -> None:
     content comparison alone. Asserting both is what ties the refusal to the
     commit the run weighed rather than to the gate's name.
     """
-    lines = _reported(scenario).stdout.splitlines()
+    run = _reported(scenario)
+    lines = run.stdout.splitlines()
     names = [line.split()[:2] for line in lines]
     failed = ["failed", _PARENT_HISTORY]
 
-    assert failed in names, (
-        f"expected {_PARENT_HISTORY} to be reported as failed, got:\n"
-        f"{_reported(scenario).stdout}"
+    assert names.count(failed) == 1, (
+        f"expected {_PARENT_HISTORY} to be reported as failed exactly once, "
+        f"got:\n{run.stdout}"
     )
     position = names.index(failed) + 1
 
     assert position < len(lines), (
-        f"expected a detail line under {_PARENT_HISTORY}, got:\n"
-        f"{_reported(scenario).stdout}"
+        f"expected a detail line under {_PARENT_HISTORY}, got:\n{run.stdout}"
     )
     detail = lines[position]
 
@@ -583,10 +591,7 @@ def parent_history_gate_failed(scenario: WheresatJourney) -> None:
         f"got: {detail}"
     )
     refused = detail.split()[0]
-
-    assert ("inferred", "tree-identity", refused) in [
-        tokens[:3] for tokens in report_tokens(_reported(scenario).stdout)
-    ], f"expected {refused} to be cited as content-comparison evidence"
+    _require_rows(run, *_INFERRED_ROW, refused)
 
 
 @then("the report proposes no rebase command")
@@ -614,13 +619,9 @@ def both_candidates_are_listed(scenario: WheresatJourney) -> None:
     is that content comparison named two commits and could not choose between
     them; a report that listed one would be answering a question it cannot.
     """
-    rows = _rows(_reported(scenario), *_INFERRED_ROW)
+    rows = _require_rows(_reported(scenario), *_INFERRED_ROW, count=_CANDIDATE_COUNT)
     commits = {tokens[2] for tokens in rows}
 
-    assert len(rows) == _CANDIDATE_COUNT, (
-        f"expected two candidates at the same evidence tier, got {rows}:\n"
-        f"{_reported(scenario).stdout}"
-    )
     assert len(commits) == len(rows), (
         f"expected the candidates to be distinct commits, got {rows}"
     )
@@ -686,9 +687,18 @@ def ancestry_is_indeterminate(scenario: WheresatJourney) -> None:
     """
     run = _reported(scenario)
 
-    assert ("indeterminate", "boundary-is-ancestor-of-child") in report_tokens(
-        run.stdout
-    ), f"expected an indeterminate ancestry check, got:\n{run.stdout}"
+    _require_rows(run, "indeterminate", "boundary-is-ancestor-of-child")
+    # The reason is printed under the gate row, so it is read as a whole line
+    # with the commit the question was about.
+    boundary = _short(scenario.journey.scenario.boundary)
+    tip = _short(scenario.journey.scenario.tip)
+    reason = f"Git could not answer whether {boundary} is an ancestor of {tip}"
+
+    require_line(
+        run.stdout,
+        f"  {'':<15} {reason}",
+        context="git wheresat stdout",
+    )
     assert any(_ANCESTRY_UNKNOWN.search(line) for line in run.stdout.splitlines()), (
         f"expected the report to say Git could not answer, got:\n{run.stdout}"
     )

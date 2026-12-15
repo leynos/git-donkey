@@ -65,6 +65,7 @@ from tests.integration.wheresat_helpers import (
     run_wheresat_in,
     stacked_child,
 )
+from tests.output_assertions import require_line, require_stream, stream
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -326,11 +327,15 @@ def test_an_existing_anchor_is_not_replaced_without_an_expectation(
     assert run.exit_code == Status.UNUSABLE, (
         f"expected the write to be refused, not exit {run.exit_code}"
     )
-    assert "an expected old object ID is required" in run.stderr, (
-        f"the refusal names what is missing, got: {run.stderr.strip()}"
-    )
-    assert scenario.boundary in run.stderr, (
-        "and names the commit the anchor holds, so the user can pass it"
+    require_stream(
+        run.stderr,
+        stream(
+            "git-wheresat: an expected old object ID is required: the branch "
+            f"'{CHILD}' already has a stack record whose anchor ref is "
+            f"{scenario.boundary}; pass --expected-old with that commit to "
+            "replace it"
+        ),
+        context="git wheresat stderr",
     )
     assert not before.differences(reading(scenario)), (
         "a refused write changes nothing at all"
@@ -418,11 +423,14 @@ def test_a_stale_expectation_is_refused_and_changes_nothing(
     assert run.exit_code == Status.UNUSABLE, (
         f"expected the stale expectation to be refused, not exit {run.exit_code}"
     )
-    assert "--expected-old does not match" in run.stderr, (
-        f"the refusal says which comparison failed, got: {run.stderr.strip()}"
+    require_stream(
+        run.stderr,
+        stream(
+            "git-wheresat: --expected-old does not match: the branch "
+            f"'{CHILD}' holds {scenario.boundary}, not {scenario.tip}"
+        ),
+        context="git wheresat stderr",
     )
-    assert scenario.boundary in run.stderr, "and names the commit the anchor holds"
-    assert scenario.tip in run.stderr, "as well as the one that was expected"
     assert not before.differences(reading(scenario)), (
         "a refused write changes nothing at all"
     )
@@ -452,8 +460,10 @@ def test_an_unresolved_run_records_nothing_and_says_so(
     assert run.exit_code == Status.REFUSED, (
         f"expected the refusal vector to be refused, not exit {run.exit_code}"
     )
-    assert _NOTHING_TO_RECORD in run.stdout, (
-        f"the run says what it left unwritten, got:\n{run.stdout}"
+    require_line(
+        run.stdout,
+        f"  - {_NOTHING_TO_RECORD}",
+        context="git wheresat stdout",
     )
     assert not before.differences(reading(scenario)), (
         "an unresolved run writes nothing, warning or not"
@@ -485,8 +495,10 @@ def test_a_boundary_no_record_attests_is_not_written_back(
         f"expected the surviving history to establish the boundary, not exit "
         f"{run.exit_code}: {run.stdout.strip()}"
     )
-    assert _UNATTESTED_TO_RECORD in run.stdout, (
-        f"and the run to say only a claim is written back, got:\n{run.stdout}"
+    require_line(
+        run.stdout,
+        f"  - {_UNATTESTED_TO_RECORD}",
+        context="git wheresat stdout",
     )
     assert trace == _Trace(outcomes=("rejected",), error_kinds=(), timed=False), (
         "the write is observed as rejected rather than skipped, and having "
@@ -588,8 +600,10 @@ def test_a_record_the_branch_has_moved_past_is_not_written_back(
         f"expected the restacked branch's history to establish a boundary, not "
         f"exit {run.exit_code}: {run.stdout.strip()}"
     )
-    assert _UNATTESTED_TO_RECORD in run.stdout, (
-        f"and the superseded record to be read as derived evidence, got:\n{run.stdout}"
+    require_line(
+        run.stdout,
+        f"  - {_UNATTESTED_TO_RECORD}",
+        context="git wheresat stdout",
     )
     assert trace == _Trace(outcomes=("rejected",), error_kinds=(), timed=False), (
         "the write is observed as rejected rather than skipped, and having "

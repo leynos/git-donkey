@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from git_donkey import plonk, plonk_records
+from tests.output_assertions import require_stream, stream
 from tests.unit.plonk_cleanup_helpers import (
     PLANNED_ORPHAN,
     PLANNED_STALE_TOMBSTONE,
@@ -394,6 +395,42 @@ def test_refused_removal_and_deletion_record_bounded_failures(
     )
 
 
+def _partial_sweep_summary(
+    failed_branch_deletions: tuple[str, ...],
+    failed_entombments: tuple[str, ...],
+) -> str:
+    """Return the summary a hard sweep reports for the branches it left behind.
+
+    The sections are written in the order the renderer appends them: the
+    removals, then a branch Git would not delete, then an entombment that could
+    not preserve its tip. A section with no entries is absent, because a run
+    with nothing to say about it prints no heading.
+
+    Returns
+    -------
+    str
+        The complete expected stream, ending in its final newline.
+
+    """
+    lines = [
+        "git-plonk: mode=hard",
+        "Removed worktrees:",
+        "- /repo.worktrees/issue-123-fix",
+    ]
+    if failed_branch_deletions:
+        lines += ["Failed branch deletions:"]
+        lines += [
+            f"- {branch} (branch deletion failed)" for branch in failed_branch_deletions
+        ]
+    if failed_entombments:
+        lines += ["Failed entombments:"]
+        lines += [
+            f"- {branch} (tip not preserved, branch kept)"
+            for branch in failed_entombments
+        ]
+    return stream(*lines)
+
+
 @pytest.mark.parametrize(
     ("failed_branch_deletions", "failed_entombments"),
     [
@@ -428,12 +465,10 @@ def test_run_git_plonk_reports_partial_sweeps(
     exit_code = plonk.run_git_plonk(hard=True)
 
     assert exit_code == expected_exit_code, "the sweep reports what it left behind"
-    summary = capsys.readouterr().out
-    assert ("Failed branch deletions:" in summary) is bool(failed_branch_deletions), (
-        "the summary names the branch that survived, and only then"
-    )
-    assert ("Failed entombments:" in summary) is bool(failed_entombments), (
-        "the summary names the branch whose tip could not be preserved, and only then"
+    require_stream(
+        capsys.readouterr().out,
+        _partial_sweep_summary(failed_branch_deletions, failed_entombments),
+        context="git plonk stdout",
     )
 
 

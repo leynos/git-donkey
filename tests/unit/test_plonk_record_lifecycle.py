@@ -22,7 +22,8 @@ import typing as typ
 
 import pytest
 
-from git_donkey import plonk, stack_store
+from git_donkey import plonk, stack_records, stack_store
+from tests.output_assertions import require_stream, stream
 from tests.unit.plonk_cleanup_helpers import (
     RECORDED_TIP,
     WORKTREE_BRANCH,
@@ -157,8 +158,15 @@ def test_a_record_that_cannot_be_cleared_is_reported_and_the_run_continues(
     assert not result.is_incomplete(), (
         "the leftover anchor is the sweep's to repair rather than a step owed"
     )
-    assert cleaned.branch_name in capsys.readouterr().err, (
-        "and the refusal is reported where the run reports its other refusals"
+    require_stream(
+        capsys.readouterr().err,
+        stream(
+            f"git-plonk: the record of '{cleaned.branch_name}' could not be "
+            "cleared after its deletion: cannot delete "
+            f"'{stack_records.base_ref_path(cleaned.branch_name)}': the ref "
+            "is locked"
+        ),
+        context="git plonk stderr",
     )
     assert recording_recorder.outcomes("stack_record_sweep") == ["failure"], (
         "the refused clear is recorded as the failure it is"
@@ -369,8 +377,20 @@ def test_a_prune_names_the_window_it_applied() -> None:
         "the window actually used is reported beside them"
     )
     summary = plonk._render_summary(result)
-    assert "Pruned tombstones (older than 30.days.ago):" in summary, (
-        "a mistyped window is visible in the summary rather than silently effective"
+
+    # The renderer returns the summary without a final newline; ``print`` adds
+    # it when the command writes the report, so the comparison here is exact
+    # without one. The stream the command prints is pinned with the newline in
+    # ``test_plonk_cleanup``.
+    assert summary == "\n".join((
+        "git-plonk: mode=default",
+        "Removed worktrees:",
+        f"- {completed.worktree_path} (completed by marker (#123))",
+        "Pruned tombstones (older than 30.days.ago):",
+        "- issue-456-stale",
+    )), (
+        "a mistyped window is visible in the summary rather than silently "
+        f"effective, got:\n{summary}"
     )
 
 
@@ -396,8 +416,13 @@ def test_an_unusable_window_stops_the_run_before_anything_is_touched(
     assert not records.swept, "no orphan is swept behind a broken window"
     assert not records.pruned, "no tombstone is pruned behind a broken window"
     assert not records.entombed, "the branch is not entombed behind a broken window"
-    assert stack_store.TOMBSTONE_EXPIRE_KEY in capsys.readouterr().err, (
-        "the error names the configuration key the user has to fix"
+    require_stream(
+        capsys.readouterr().err,
+        stream(
+            "git-plonk: the stack record retention window is unusable: the "
+            f"configured {stack_store.TOMBSTONE_EXPIRE_KEY} names no past instant"
+        ),
+        context="git plonk stderr",
     )
 
 
@@ -437,8 +462,13 @@ def test_an_orphan_name_the_store_cannot_read_stops_the_run(
         "a record that cannot be read is a run that did not finish"
     )
     assert not adapter.removed, "no worktree is removed behind an unreadable name"
-    assert "the stack record sweep failed" in capsys.readouterr().err, (
-        "the error says which step could not finish"
+    require_stream(
+        capsys.readouterr().err,
+        stream(
+            "git-plonk: the stack record sweep failed: invalid ref path component "
+            "'--upload-pack=x': it begins with '-'"
+        ),
+        context="git plonk stderr",
     )
     assert recording_recorder.error_kinds("stack_record_sweep") == [
         "stack_record_malformed"

@@ -43,6 +43,7 @@ from tests.integration.wheresat_helpers import (
     run_wheresat,
     worktree_root,
 )
+from tests.output_assertions import require_stream, stream
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -208,6 +209,74 @@ def _assert_the_evidence_names(
     ) in lines, f"expected the tombstoned parent head to be used, got:\n{run.stdout}"
 
 
+def _exact_report(plonked: WheresatScenario) -> str:
+    """Return the whole report this scenario's run must print.
+
+    Every line is derived from the scenario and from Git, not copied from a
+    previous run: the boundary is the commit the two artefacts name, the target
+    is the trunk's head, the included side is the commit range the boundary
+    opens, and the excluded side is the rest of the child's history. The
+    evidence tiers and sources are the report's own contract, so they are
+    stated literally.
+
+    Parameters
+    ----------
+    plonked : WheresatScenario
+        Scenario whose boundary, tip, and refs the report has to state.
+
+    Returns
+    -------
+    str
+        The complete expected stream, ending in its final newline.
+
+    """
+    width = wheresat_records.COMMIT_ABBREVIATION
+    boundary = plonked.boundary[:width]
+    with plonked.repo() as repo:
+        target = repo.heads["main"].commit.hexsha
+        included = repo.git.rev_list(
+            "--reverse",
+            "--end-of-options",
+            f"{plonked.boundary}..{plonked.tip}",
+        ).split()
+        history = repo.git.rev_list(
+            "--reverse", "--end-of-options", plonked.tip
+        ).split()
+    excluded = [commit for commit in history if commit not in set(included)]
+    backup = wheresat_records.backup_ref(CHILD)
+    return stream(
+        f"git wheresat: boundary for {CHILD}",
+        f"  child tip   {plonked.tip[:width]}",
+        f"  target      {target[:width]}",
+        f"  boundary    {boundary}",
+        "",
+        "Evidence",
+        f"  derived   fork-point               {boundary}  fork point of "
+        f"{stack_records.tombstone_ref_path(PARENT)}",
+        f"  derived   merge-base               {boundary}  merge base of the "
+        "parent head and the child",
+        f"  attested  stack-record-birth       {boundary}  "
+        f"{stack_records.base_ref_path(CHILD)}",
+        "",
+        f"Included ({len(included)} commit{'s' if len(included) != 1 else ''})",
+        *(f"  {commit[:width]}" for commit in included),
+        "",
+        f"Excluded ({len(excluded)} commit{'s' if len(excluded) != 1 else ''})",
+        *(f"  {commit[:width]}" for commit in excluded),
+        "",
+        "Durability",
+        "  a ref that outlives this run already reaches the boundary",
+        "",
+        "Replay",
+        "  # back up the child tip first, then replay onto the target",
+        f"  git update-ref --create-reflog {backup} {plonked.tip}",
+        f"  git rebase --onto {target} {plonked.boundary} {CHILD}",
+        f"  # undo: git reset --hard {backup}",
+        "",
+        f"  Verify before running: the child tip must still be {plonked.tip[:width]}",
+    )
+
+
 def _assert_the_plan_is_pasteable(
     plonked: WheresatScenario,
     run: WheresatRun,
@@ -301,6 +370,7 @@ def test_the_boundary_comes_back_from_the_record_and_the_tombstone(
     run = _run(plonked, capsys)
     lines = report_tokens(run.stdout)
 
+    require_stream(run.stdout, _exact_report(plonked), context="git wheresat stdout")
     _assert_the_evidence_names(plonked, run, lines)
     _assert_the_plan_is_pasteable(plonked, run, lines)
 
