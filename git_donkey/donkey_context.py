@@ -86,11 +86,18 @@ class _Base:
     commit
         Commit that ref resolved to, or ``None`` when no ref of that name
         exists here.
+    is_branch
+        Whether the base names a branch. A tag, an object ID, or a revision
+        expression resolves to a commit without naming one, and the record's
+        parent grammar is the branch grammar, so only a branch base is
+        recorded. Declared after ``commit`` because its default keeps the
+        dataclass constructible by position where ``commit`` is given.
 
     """
 
     ref: str
     commit: str | None
+    is_branch: bool = True
 
 
 def _record_event(observation: Observation) -> None:

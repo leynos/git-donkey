@@ -119,6 +119,41 @@ def _remote_head_alias(context: _DonkeyContext) -> str:
     return target.removeprefix(prefix)
 
 
+def _resolve_base(context: _DonkeyContext, base_branch: str) -> _Base:
+    """Return the base as this run resolves it, with whether it names a branch.
+
+    A bare local branch, or a ``refs/heads/`` value, names a branch; every
+    other form — a tag, another ``refs/`` namespace, an object ID, or a
+    revision expression — resolves to a commit without naming a branch. The
+    distinction is what tells a record's stack parent, which must be a branch,
+    from a base that creates a worktree but describes no parent.
+
+    Parameters
+    ----------
+    context : _DonkeyContext
+        Resolved repository state.
+    base_branch : str
+        Base the new branch's base was selected by, in whatever form it was
+        given.
+
+    Returns
+    -------
+    _Base
+        The base's ref, the commit it resolved to, and whether it names a
+        branch.
+
+    """
+    is_branch = base_branch.startswith("refs/heads/") or (
+        not base_branch.startswith("refs/")
+        and helpers._local_branch_exists(context.repo_home, base_branch)
+    )
+    return _Base(
+        ref=base_branch,
+        commit=_base_commit(context, base_branch),
+        is_branch=is_branch,
+    )
+
+
 def _base_commit(context: _DonkeyContext, base_branch: str) -> str | None:
     """Return the commit ``base_branch`` resolves to, or ``None`` when it does not.
 
@@ -215,6 +250,8 @@ def _stack_context(
     # describe a stack parent, because the record's parent grammar is the
     # branch grammar. Recording it would fail the record's own round trip and
     # turn a working creation into a reported refusal.
+    if not base.is_branch:
+        return None
     if stack_records.ref_component_rejection(base.ref) is not None:
         return None
     if not stack_records.should_record(base.ref, base.commit, trunk.ref, trunk.commit):

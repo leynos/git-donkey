@@ -34,6 +34,7 @@ from git_donkey.donkey_birth import (
     _base_commit,
     _local_trunk,
     _remote_head_alias,
+    _resolve_base,
     _stack_context,
 )
 from git_donkey.donkey_context import (
@@ -58,13 +59,14 @@ if typ.TYPE_CHECKING:
 type _PullMode = typ.Literal["--rebase", "--ff-only"]
 
 
-__all__ = ["_local_branch_for_base"]
+__all__ = ["_base_commit", "_local_branch_for_base"]
 """Names re-exported for the unit suites that reach them through this module.
 
-``_local_branch_for_base`` lives in :mod:`git_donkey.donkey_pull`, and its
-unit suite reaches it as ``donkey._local_branch_for_base`` because that is
-where it was before the split. Naming it here keeps the re-export a deliberate
-interface rather than an unused import.
+``_local_branch_for_base`` lives in :mod:`git_donkey.donkey_pull` and
+``_base_commit`` in :mod:`git_donkey.donkey_birth`; their unit suites reach
+them as ``donkey.<name>`` because that is where they were before the splits
+that moved them. Naming them here keeps each re-export a deliberate interface
+rather than an unused import.
 """
 
 
@@ -457,7 +459,7 @@ def run_git_donkey(
     # one commit is both the start point the worktree is created from and the
     # boundary its birth record keeps, so neither can name a commit the other
     # never saw. A base that resolves to nothing records nothing.
-    base = _Base(ref=base_branch, commit=_base_commit(context, base_branch))
+    base = _resolve_base(context, base_branch)
 
     context.worktrees_root.mkdir(parents=True, exist_ok=True)
 

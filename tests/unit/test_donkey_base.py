@@ -184,6 +184,54 @@ def test_a_branch_base_wins_over_a_same_named_tag(
     )
 
 
+def test_a_tag_base_is_created_but_not_recorded(
+    context: donkey._DonkeyContext,
+) -> None:
+    """A tag resolves to a commit but names no branch, so no stack parent is written.
+
+    ``refs/tags/v1`` passes the ref-component syntax check, and its commit can
+    differ from the trunk's, so a record keyed only on those would store it as
+    ``StackParent.branch`` — a parent a later reader would try to reconcile
+    against a branch that does not exist. The base is still valid for worktree
+    creation; it just describes no stack parent.
+    """
+    repo = context.repo_home
+    (Path(repo.working_tree_dir or ".") / "tagged.txt").write_text("tagged")
+    repo.index.add(["tagged.txt"])
+    repo.index.commit("tagged commit")
+    repo.git.tag("v1")
+    tag_commit = repo.head.commit.hexsha
+
+    stack = donkey._stack_context(
+        context,
+        trunk=_TRUNK,
+        base=donkey._resolve_base(context, "refs/tags/v1"),
+    )
+
+    assert tag_commit != _TRUNK.commit, "the tag must be off-trunk for the test to bite"
+    assert stack is None, (
+        "a tag names a commit but no branch, so it is not a stack parent"
+    )
+
+
+def test_an_object_id_base_is_created_but_not_recorded(
+    context: donkey._DonkeyContext,
+) -> None:
+    """A commit ID resolves to a commit but names no branch, so it is unrecorded."""
+    repo = context.repo_home
+    commit = repo.head.commit.hexsha
+
+    stack = donkey._stack_context(
+        context,
+        trunk=_TRUNK,
+        base=donkey._resolve_base(context, commit),
+    )
+
+    assert stack is None, (
+        "an object ID names a commit but no branch, so it is not a stack parent"
+    )
+
+
 def test_a_base_named_for_the_trunk_is_still_weighed_by_commit(
     context: donkey._DonkeyContext,
 ) -> None:
