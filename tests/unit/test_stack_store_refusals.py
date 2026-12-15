@@ -58,7 +58,8 @@ def _refuse_after_one_value(
     record : stack_records.StackRecord
         The record the refused write was writing.
     values : dict[stack_records.RecordKey, str]
-        The values the refused write was handed, of which the first is written.
+        The values the refused write was handed. The base is written, because
+        it is the value a refresh changes.
 
     Raises
     ------
@@ -67,9 +68,13 @@ def _refuse_after_one_value(
         is being asked to survive.
 
     """
-    first = next(iter(values))
+    # The base is written first rather than whichever key the mapping yields
+    # first: a refresh usually changes the base and leaves the parent alone, and
+    # writing an unchanged value would make the rollback assertion vacuous,
+    # because restoring nothing looks the same as restoring the old value.
+    written = stack_records.RecordKey.BASE
     store.repo.git.config(
-        "--local", f"branch.{record.branch}.{first.value}", values[first]
+        "--local", f"branch.{record.branch}.{written.value}", values[written]
     )
     msg = f"the store could not write the rest of {record.branch!r}"
     raise stack_store.StackRecordError(msg)

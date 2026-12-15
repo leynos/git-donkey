@@ -404,14 +404,28 @@ def test_expiry_refuses_a_window_that_is_not_in_the_past(
 def test_orphans_finds_a_record_stored_under_a_dotted_branch_name(
     tmp_path: Path,
 ) -> None:
-    """The configuration key's last dot is not where the branch name ends."""
+    """The configuration key's last dot is not where the branch name ends.
+
+    The anchor is removed and the configuration is left, so the only way
+    ``orphans()`` can find this name is by parsing it out of the configuration
+    keys. ``git branch -d`` would have taken the configuration with it and left
+    the anchor, which the anchor listing finds whatever the parser does with a
+    dot -- a test that passes without the code under test.
+    """
     repo = make_repo(tmp_path)
     base = repo.head.commit.hexsha
     repo.git.branch("release-1.2.3", base)
     store = make_writer(repo)
     store.create(make_record("release-1.2.3", base))
-    delete_branch(repo, "release-1.2.3")
+    repo.git.update_ref("-d", stack_records.base_ref_path("release-1.2.3"))
+    delete_ref_surgically(repo, "release-1.2.3")
 
+    assert anchor(repo, "release-1.2.3") is None, (
+        "the anchor is gone, so the name cannot be found by the anchor listing"
+    )
+    assert store.branch_tip("release-1.2.3") is None, (
+        "and the branch is gone, so the record is genuinely an orphan"
+    )
     assert store.orphans() == ("release-1.2.3",), (
         "a dotted branch name is recognized in the configuration"
     )
