@@ -71,8 +71,9 @@ _Figure 1: a child stacked on a squash-merged parent._
 `S` incorporates the parent's `A+B` changes. The intended child series is
 `C,D`, so the repair is `git rebase --onto T B child`.
 
-Five commits in that picture are different objects that are easy to conflate,
-and the command names each one differently in code and in its report:
+Five names in that picture are easy to conflate, and the command keeps each one
+distinct in code and in its report. They resolve to four objects here, because
+`OLD_BASE` and `PARENT_HEAD` are both `B` in this graph:
 
 - **`child_tip`** — the child branch's current tip, `D`. The boundary is
   excluded from the replay range, so this is the tip of the range being
