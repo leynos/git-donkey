@@ -1,35 +1,27 @@
-"""The parent ladder: which rung answers, and what an unanswered question is.
+"""The walk the parent ladder takes once it asks the forge: which rung answers.
 
-Two claims are pinned here, and they are the two the ladder exists to keep
-apart. The first is the rung order: a parent the user named is consulted and no
-weaker question is asked, the child's own pull request is walked past rather
-than reported, and a stack GitHub records answers before the association search
-continues. The second is what a question that went unanswered *is* — a fault,
-which the run reports as an indeterminate result, and never a quieter walk to
-the next rung (ADR-006, INV-5). The credential case is the one that matters
-most, because the class it raises is a usage failure everywhere else and the
-ladder is the only caller for which the run's result is the evidence's rather
-than the environment's.
+The rungs that short-circuit the walk are pinned beside it. A parent the user
+named is read and no weaker question is asked; a checkout that names no GitHub
+repository, or a run told ``--offline``, asks nothing at all. The walk itself
+is what remains: the association search, the stack GitHub records, and the
+child's own pull request, which the walk must pass rather than report.
 
-Two things are deliberately *not* asked of a forge: a checkout that names no
-GitHub repository has no question to put, and a run told ``--offline`` may not
-put one. Both leave the walk skipped, because a question the run never asked is
-not a question the forge failed to answer. The offline decision comes before
-every rung, ``--parent`` included: a named parent is read from the forge as any
-other is, so a run that may not ask may not answer that one either.
+What the search may read is bounded, and a search that could not see the whole
+history is a refusal rather than a short answer: the bound the run set, the
+shallow clone, and the adapter's own truncation are three failures of the same
+question. The faults the walkers raise are reported as faults, never walked
+past (ADR-006, INV-5).
 
-The two rungs that read what the child itself carries — the stack record its
-branch holds and the shared record its pull request body carries — are stated
-in ``test_wheresat_parents_child.py``.
+The rungs that read what the child itself carries are stated in
+``test_wheresat_parents_child.py``, and the rungs that decide whether a forge
+may be asked at all are in ``test_wheresat_parents_named.py``.
 
-Nothing here opens a repository or a socket: the history, the record reader and
-the forge are doubles, one to a module named for what it answers —
-``wheresat_parents_history``, ``wheresat_parents_record`` and
-``wheresat_parents_forge``, over the values in ``wheresat_parents_corpus`` —
-with the builders that put a question to the ladder in
-``tests.unit.wheresat_parents_helpers``. Every rung is therefore driven without
-a network, and the assertions can be about what was asked as much as about what
-was answered.
+Nothing here opens a repository or a socket: the history and the forge are
+doubles, one to a module named for what it answers, over the values in
+``wheresat_parents_corpus``, with the builders that put a question to the
+ladder in ``tests.unit.wheresat_parents_helpers``. Every rung is therefore
+driven without a network, and the assertions can be about what was asked as
+much as about what was answered.
 """
 
 from __future__ import annotations
@@ -43,13 +35,10 @@ from git_donkey import (
 )
 from git_donkey.wheresat_errors import (
     ShallowHistoryError,
-    WheresatCredentialError,
-    WheresatGitHubError,
 )
 from tests.unit.wheresat_helpers import (
     CHILD_BELOW,
     CHILD_TIP,
-    PR_IDENTITY,
     parent_pull_request,
 )
 from tests.unit.wheresat_parents_corpus import (
@@ -57,7 +46,6 @@ from tests.unit.wheresat_parents_corpus import (
     CHILD_BRANCH,
     CHILD_IDENTITY,
     DECOY_IDENTITY,
-    FOREIGN_IDENTITY,
     PARENT_IDENTIFICATION,
     PARENT_IDENTITY,
     SECOND_CHILD_IDENTITY,
@@ -76,209 +64,9 @@ from tests.unit.wheresat_parents_payloads import (
     child_payload,
     parent_payload,
 )
-from tests.unit.wheresat_parents_record import Records, stacked_on
 
 if typ.TYPE_CHECKING:
     from tests.observability_helpers import RecordingRecorder
-
-
-def test_a_named_parent_is_read_from_the_forge(
-    recording_recorder: RecordingRecorder,
-) -> None:
-    """A parent the user named is the whole of the ladder's work."""
-    forge = Forge(payloads={PR_IDENTITY: parent_pull_request()})
-    opener = Opener(forge=forge)
-    records = Records(record=stacked_on(PR_IDENTITY))
-
-    identified = ask(
-        boundary_request(parent=PR_IDENTITY),
-        search_bounds(repository=None),
-        run=Run(records=records, opener=opener),
-    )
-
-    assert identified.parent is not None, "the named parent should have been read"
-    assert identified.parent.identity == PR_IDENTITY, (
-        "the run should answer about the pull request it was told to consult"
-    )
-    assert identified.faults == (), "a parent the forge named is no fault"
-    assert forge.read == [PR_IDENTITY], (
-        "a named parent should be the only pull request read"
-    )
-    assert not records.reads, (
-        "a stronger rung answered, so the child's record should not be read"
-    )
-    assert recording_recorder.outcomes(PARENT_IDENTIFICATION) == ["found"], (
-        "the identification should be recorded as found"
-    )
-
-
-def test_a_named_parent_carries_the_answer_its_own_repository_holds(
-    recording_recorder: RecordingRecorder,
-) -> None:
-    """A pull request number names a pull request only within its repository.
-
-    The child's own pull request and the parent named here share a number and
-    differ in repository, so the forge holds two answers that a mapping keyed by
-    number could not hold at once: a question about either would be answered
-    with the other's payload. The named parent is the shortest rung that reaches
-    a payload, so it is where the two are told apart, and the child's answer is
-    seeded last so that a forge holding one answer for the shared number would
-    be holding that one.
-    """
-    foreign_head = "parent-of-another-repository"
-    forge = Forge(
-        payloads={
-            FOREIGN_IDENTITY: parent_pull_request(
-                identity=FOREIGN_IDENTITY,
-                head_ref=foreign_head,
-                head_repository=FOREIGN_IDENTITY.repository,
-            ),
-            CHILD_IDENTITY: child_payload(),
-        }
-    )
-
-    identified = ask(
-        boundary_request(parent=FOREIGN_IDENTITY),
-        search_bounds(),
-        run=Run(opener=Opener(forge=forge)),
-    )
-
-    assert identified.parent is not None, "the named parent should have been read"
-    assert identified.parent.head_ref == foreign_head, (
-        "the payload read is the one held for the repository the number was "
-        "asked under, not the child's payload for the same number"
-    )
-    assert forge.read == [FOREIGN_IDENTITY], (
-        "the question is recorded as the pull request whole, so two repositories "
-        "that share a number are two questions rather than one"
-    )
-
-
-def test_a_named_parent_is_skipped_when_no_opener_is_offered(
-    recording_recorder: RecordingRecorder,
-) -> None:
-    """A caller with no forge to offer leaves every question unasked."""
-    identified = ask(boundary_request(parent=PR_IDENTITY), search_bounds())
-
-    assert identified.parent is None, "no forge means no parent"
-    assert identified.faults == (), "asking nothing is not a question gone unanswered"
-    assert recording_recorder.outcomes(PARENT_IDENTIFICATION) == ["skipped"], (
-        "the skip should be recorded rather than passed over in silence"
-    )
-
-
-def test_a_credential_that_cannot_be_opened_is_a_fault(
-    recording_recorder: RecordingRecorder,
-) -> None:
-    """A missing credential is an unanswered question, not a refusal to start.
-
-    The run's result is the evidence's, so the ladder reports the refusal as a
-    fault rather than letting the class reach the usage handler: the exit
-    status is Table 3's row for a credential that is not there, which is ``3``,
-    and the reason the message carries is the one naming every source that was
-    tried.
-    """
-    opener = Opener(refusal=WheresatCredentialError("no GitHub credential: set …"))
-
-    identified = ask(
-        boundary_request(parent=PR_IDENTITY), search_bounds(), run=Run(opener=opener)
-    )
-
-    assert identified.parent is None, "a credential that is not there names no parent"
-    assert len(identified.faults) == 1, "the refusal should be reported once"
-    assert "the forge could not be opened" in identified.faults[0], (
-        "the fault should say which step failed"
-    )
-    assert "no GitHub credential" in identified.faults[0], (
-        "the fault should carry the refusal's own account of what was missing"
-    )
-    assert identified.error_kind == "credential_unavailable", (
-        "the run should report the credential as the bounded class of the fault"
-    )
-    assert recording_recorder.error_kinds(PARENT_IDENTIFICATION) == [
-        "credential_unavailable"
-    ], "the observation should carry the same class the identification reports"
-
-
-def test_a_forge_that_will_not_answer_is_a_fault(
-    recording_recorder: RecordingRecorder,
-) -> None:
-    """A forge that fails to open stops the ladder rather than the run."""
-    opener = Opener(refusal=WheresatGitHubError("GitHub did not answer"))
-
-    identified = ask(
-        boundary_request(parent=PR_IDENTITY), search_bounds(), run=Run(opener=opener)
-    )
-
-    assert identified.parent is None, "a fault is never read as a parent"
-    assert identified.error_kind == "github_api_error", (
-        "a transport failure is the GitHub class of fault"
-    )
-    assert recording_recorder.outcomes(PARENT_IDENTIFICATION) == ["unavailable"], (
-        "an unanswered question should be recorded as unavailable"
-    )
-
-
-def test_a_checkout_that_names_no_repository_asks_nothing(
-    recording_recorder: RecordingRecorder,
-) -> None:
-    """No GitHub repository to ask about is no question to put."""
-    opener = Opener(forge=Forge())
-
-    identified = ask(
-        boundary_request(), search_bounds(repository=None), run=Run(opener=opener)
-    )
-
-    assert identified.parent is None, "a checkout with no repository names no parent"
-    assert identified.faults == (), "having nothing to ask is not a failure to answer"
-    assert not opener.opened, (
-        "a run with no question should not open the forge to ask it"
-    )
-
-
-def test_an_offline_run_asks_nothing_of_an_offered_forge(
-    recording_recorder: RecordingRecorder,
-) -> None:
-    """``--offline`` is a property of the run, not a promise the ladder keeps."""
-    opener = Opener(forge=Forge())
-
-    identified = ask(
-        boundary_request(offline=True), search_bounds(), run=Run(opener=opener)
-    )
-
-    assert identified.parent is None, "an offline run names no parent from the forge"
-    assert identified.faults == (), "declining to ask is not a question unanswered"
-    assert not opener.opened, "an offline run should not open the forge at all"
-    assert recording_recorder.outcomes(PARENT_IDENTIFICATION) == ["skipped"], (
-        "the skip should be recorded as such"
-    )
-
-
-def test_an_offline_run_does_not_read_a_parent_it_was_told_about(
-    recording_recorder: RecordingRecorder,
-) -> None:
-    """``--offline`` outranks ``--parent``, because a named parent is a read.
-
-    The strongest rung is still a question put to the forge — the address came
-    from the user, but the pull request it names is read as any other — so a
-    run that may not ask must not answer this one either. The parent is
-    skipped rather than read, and the walk never reaches the opener it was
-    offered.
-    """
-    opener = Opener(forge=Forge())
-
-    identified = ask(
-        boundary_request(parent=PR_IDENTITY, offline=True),
-        search_bounds(),
-        run=Run(opener=opener),
-    )
-
-    assert identified.parent is None, "an offline run names no parent, named or not"
-    assert identified.faults == (), "declining to ask is not a question unanswered"
-    assert not opener.opened, "an offline run should not open the forge at all"
-    assert recording_recorder.outcomes(PARENT_IDENTIFICATION) == ["skipped"], (
-        "the skip should be recorded as such"
-    )
 
 
 def test_a_history_longer_than_the_window_refuses_the_search(

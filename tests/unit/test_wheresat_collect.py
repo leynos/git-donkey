@@ -34,6 +34,7 @@ Run this module directly with pytest::
 
 from __future__ import annotations
 
+import dataclasses
 import typing as typ
 
 import pytest
@@ -54,7 +55,7 @@ from git_donkey.wheresat_records import (
     EvidenceTier,
 )
 from tests import git_repo_helpers
-from tests.unit.wheresat_candidates import derived
+from tests.unit.wheresat_candidates import attested, derived, inferred
 from tests.unit.wheresat_helpers import (
     DEFAULT_WINDOW,
     PR_IDENTITY,
@@ -449,6 +450,70 @@ def test_a_rung_that_fills_the_bound_is_reported_as_a_cut_set(tmp_path: Path) ->
     bound = str(wheresat_collect.MAX_CANDIDATES)
     assert any(bound in fault.reason for fault in collected.faults), (
         "the reason names the bound the set was cut at"
+    )
+
+
+def _crowded_but_establishable(
+    context: wheresat_collect.CollectionContext,
+) -> wheresat_collect.CollectionResult:
+    """Return one attested candidate and more inferred ones than the bound allows.
+
+    The inferred candidates are what a ``--deep`` comparison adds, and none of
+    them can establish a boundary: the policy reads inferred evidence as support
+    for a boundary another source names, never as the boundary itself. They are
+    therefore not evidence a cut can have lost, so the bound counts only the
+    candidates that could establish one.
+
+    Returns
+    -------
+    wheresat_collect.CollectionResult
+        The rung's result, with one establishing candidate and the inferred
+        tails beyond the bound.
+    """
+    return wheresat_collect.CollectionResult(
+        candidates=(
+            attested(f"{0:040x}", EvidenceKind.STACK_RECORD_BIRTH),
+            *(
+                inferred(f"{index + 1:040x}", EvidenceKind.TREE_IDENTITY)
+                for index in range(wheresat_collect.MAX_CANDIDATES)
+            ),
+        )
+    )
+
+
+def test_inferred_candidates_do_not_fill_the_establishing_bound(
+    tmp_path: Path,
+) -> None:
+    """A ``--deep`` run cannot have its verdict changed by the candidate bound.
+
+    The cap exists because a set cut at the bound is not known to be complete,
+    and an incomplete set cannot be read as "nothing here names a boundary".
+    Inferred evidence cannot name a boundary in the first place, so cutting a
+    run at the bound because of inferred candidates alone would turn an
+    established answer into an indeterminate one for evidence that could never
+    have established anything. That is the ADR's promise that ``--deep`` cannot
+    change a verdict, and the bound is where it was being broken.
+    """
+    repo = git_repo_helpers.seed_repo(tmp_path / "repo")
+    # The rung is labelled with a kind a ``--deep`` run keeps either way, so the
+    # rung answers; the candidates inside it are what the comparison infers.
+    context = dataclasses.replace(
+        _context(repo, parent=parent_pull_request(), head=None),
+        request=dataclasses.replace(
+            _context(repo, parent=parent_pull_request(), head=None).request,
+            deep=True,
+        ),
+    )
+
+    collected = wheresat_collect.collect_evidence(
+        context, ((EvidenceKind.MERGE_BASE, _crowded_but_establishable),)
+    )
+
+    assert not collected.capped, (
+        "a set whose only excess is inferred evidence was not cut at the bound"
+    )
+    assert len(collected.candidates) > wheresat_collect.MAX_CANDIDATES, (
+        "and every candidate the rung offered is kept, because none was cut"
     )
 
 

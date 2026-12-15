@@ -60,6 +60,7 @@ from git_donkey.wheresat_records import (
     BoundaryRequest,
     Candidate,
     EvidenceKind,
+    InferredCandidate,
     ParentPullRequest,
     candidate_for,
     record_evidence_kind,
@@ -588,6 +589,15 @@ def _capped(
 ) -> tuple[tuple[Candidate, ...], tuple[str, ...], bool]:
     """Return the candidates within the bound, and whether the bound was exceeded.
 
+    The bound counts only the candidates that could establish a boundary.
+    Inferred evidence cannot: the policy reads it as support for a boundary
+    another source names, so a ``--deep`` comparison's candidates are never what
+    a cut set could have established from, and counting them would let an
+    opt-in cost control change a verdict the run had already reached. That is
+    exactly what the ADR's "``--deep`` can never change the verdict" rules out.
+    A cut is therefore measured over the establishing candidates, and the
+    inferred ones are carried whole beside them.
+
     Returns
     -------
     tuple[tuple[Candidate, ...], tuple[str, ...], bool]
@@ -598,13 +608,19 @@ def _capped(
         survive.
 
     """
-    if len(candidates) <= MAX_CANDIDATES:
+    remaining = MAX_CANDIDATES
+    reported = []
+    for one in candidates:
+        remaining -= not isinstance(one, InferredCandidate)
+        if remaining >= 0 or isinstance(one, InferredCandidate):
+            reported.append(one)
+    if remaining >= 0:
         return candidates, (), False
     reason = (
         f"more than {MAX_CANDIDATES} boundary candidates were collected, so the "
         f"evidence set is not known to be complete"
     )
-    return candidates[:MAX_CANDIDATES], (reason,), True
+    return tuple(reported), (reason,), True
 
 
 def _rung_results(
