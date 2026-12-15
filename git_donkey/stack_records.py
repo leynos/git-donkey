@@ -219,7 +219,10 @@ _COMPONENT_RULES: typ.Final = (
     (re.compile(r"@\{"), "it holds '@{'"),
     (re.compile(r"(?:^|/)[.]"), "a path component may not begin with '.'"),
     (re.compile(r"[.]lock(?:/|$)"), "a path component ends with '.lock'"),
-    (re.compile(r"[.](?:/|$)"), "a path component ends with '.'"),
+    # Git refuses ``refs/heads/release/child.`` but accepts
+    # ``refs/heads/release./child``: an intermediate component may end with a
+    # dot, so only the ref's own last character is refused here.
+    (re.compile(r"[.]$"), "it ends with '.'"),
     (re.compile(r"[\x00-\x20\x7f]"), "it holds a control character or a space"),
     (re.compile(r"[~^:?*\[\\]"), "it holds a character git refuses in a ref"),
 )
@@ -513,7 +516,13 @@ def parse_pull_request_identity(text: str) -> PullRequestIdentity | None:
     owner, slash, name = repository.partition("/")
     if not is_repository_slug(owner, slash, name):
         return None
-    return PullRequestIdentity(repository=repository, number=int(number))
+    try:
+        return PullRequestIdentity(repository=repository, number=int(number))
+    except ValueError:
+        # CPython refuses to convert a decimal string past its int-conversion
+        # limit, so a number that passes the grammar can still be one this
+        # cannot read. It is an unreadable value like any other, not a crash.
+        return None
 
 
 def parse_parent(value: str) -> StackParent | None:
@@ -783,7 +792,10 @@ def reconcile(
             return record
         case StackRecord():
             pass
-    if anchor is not None and anchor != record.base:
+    # A record parser accepts an uppercase object ID and the writer keeps the
+    # spelling it was given, while Git reports a ref's ID in lower case. Two
+    # spellings of one object are not a disagreement; two different IDs are.
+    if anchor is not None and anchor.lower() != record.base.lower():
         return RecordMalformed(
             f"the anchor for {branch!r} names {anchor} but the configuration "
             f"names {record.base}"

@@ -110,6 +110,7 @@ def test_parent_values_round_trip_through_render_and_parse(
         "v1:pr:owner/repository#0",
         "v1:pr:owner/repository#²",
         "v1:pr:owner/repository#٣",
+        "v1:pr:owner/repository#" + "9" * 4301,
     ],
     ids=[
         "empty",
@@ -124,6 +125,7 @@ def test_parent_values_round_trip_through_render_and_parse(
         "zero-number",
         "superscript-number",
         "arabic-indic-number",
+        "number-beyond-the-int-conversion-limit",
     ],
 )
 def test_unparsable_parent_values_are_rejected_rather_than_guessed(value: str) -> None:
@@ -221,6 +223,26 @@ def test_an_anchor_disagreeing_with_the_configuration_is_malformed() -> None:
     assert _SEED in result.reason or _OTHER in result.reason, (
         "the reason names the values that disagreed"
     )
+
+
+def test_an_anchor_disagreeing_only_in_letter_case_is_the_same_object() -> None:
+    """An uppercase full ID names the object Git reports in lower case.
+
+    The record parser accepts an uppercase object ID, and ``record_values``
+    keeps the spelling it was given, so a boundary written that way is read
+    back against an anchor Git reports in lower case. Two spellings of one
+    object are not a disagreement, so they reconcile to the record. A genuinely
+    different ID still is one, which the test below reports.
+    """
+    lower = "abcdef0123456789" * 2 + "abcdef01"
+    shouted = _complete_config(base=lower.upper())
+
+    result = stack_records.reconcile("child", shouted, lower, branch_exists=True)
+
+    assert isinstance(result, stack_records.StackRecord), (
+        "an ID differing only by letter case names the same object"
+    )
+    assert result.base == lower.upper(), "the configuration's spelling is kept"
 
 
 def test_an_anchor_without_configuration_is_malformed() -> None:
@@ -372,6 +394,7 @@ _GIT_ACCEPTS = [
     "A",
     "@",
     "a.LOCK",
+    "release./child",
 ]
 
 
