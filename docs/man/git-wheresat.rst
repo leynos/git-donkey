@@ -122,8 +122,10 @@ OPTIONS
     Defaults to the principal remote, which is the first configured one.
     Today it names the remote whose local ``refs/remotes/``\ *NAME*\ ``/HEAD``
     symbolic ref supplies the default target when **--onto** is absent.
-    A parent's head is fetched from this remote when the run has a parent whose
-    head it needs, and the repository is identified from the remote's URL.
+    When the run has a parent whose head it needs, that head is fetched from a
+    configured remote whose URL names the parent head's repository, which need
+    not be this one: a parent pull request that comes from a fork names the
+    fork's repository, and the child's own remote is not that fork.
 
 --limit N
     Commits the commit-to-pull-request association search examines: how many
