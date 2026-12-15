@@ -73,6 +73,32 @@ def test_sweep_converts_an_orphan_into_a_tombstone(tmp_path: Path) -> None:
     assert not store.sweep((CHILD,)), "sweeping a stale name changes nothing"
 
 
+def test_sweep_finds_a_record_whose_branch_name_holds_a_line_separator(
+    tmp_path: Path,
+) -> None:
+    r"""A ref listing is split only at LF, which is what separates its entries.
+
+    Git permits U+2028 in a ref name, and ``str.splitlines`` also breaks on it,
+    so a naive split reads ``old<U+2028>topic`` as ``old`` and discards the
+    rest: the orphan's full name never reaches the sweep and its anchor is left
+    standing. The listing is split on ``"\n"`` alone, so the whole name is read.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    branch = "old\u2028topic"
+    repo.git.branch(branch, base)
+    store = make_writer(repo)
+    store.create(make_record(branch, base))
+    delete_ref_surgically(repo, branch)
+
+    assert store.orphans() == (branch,), (
+        "the whole ref name is read, not the part before U+2028"
+    )
+    assert store.sweep(store.orphans()) == (branch,), "so the orphan is swept"
+    assert store.tombstone(branch) == base, "and its tip is preserved"
+    assert namespace_violations(repo) == set(), "INV-9 holds again"
+
+
 def test_sweep_clears_an_anchor_left_by_a_deletion_through_git(
     tmp_path: Path,
 ) -> None:

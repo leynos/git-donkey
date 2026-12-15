@@ -158,9 +158,11 @@ class _Snapshot:
             stack_records.TOMBSTONE_NAMESPACE,
             "refs/heads",
         )
+        # Split on LF alone: a ref name may hold U+2028, which ``splitlines``
+        # would also break on and thereby truncate the name.
         for line in repo.git.for_each_ref(
             "--format=%(refname) %(objectname)", *namespaces
-        ).splitlines():
+        ).split("\n"):
             ref, _, value = line.partition(" ")
             refs[ref] = value
         return cls(

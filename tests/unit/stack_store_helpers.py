@@ -129,8 +129,10 @@ def branch_names_in(repo: Repo, namespace: str) -> set[str]:
     """Return every branch named by a ref under ``namespace``."""
     prefix = f"{namespace}/"
     output = repo.git.for_each_ref("--format=%(refname)", prefix)
+    # Split on LF alone: a ref name may hold U+2028, which ``splitlines`` would
+    # also break on and thereby truncate the name.
     return {
-        line[len(prefix) :] for line in output.splitlines() if line.startswith(prefix)
+        line[len(prefix) :] for line in output.split("\n") if line.startswith(prefix)
     }
 
 
