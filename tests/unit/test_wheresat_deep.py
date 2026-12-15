@@ -124,6 +124,9 @@ class _Graph:
     refusals: cabc.Mapping[_Question, Exception] = dataclasses.field(
         default_factory=dict
     )
+    introduced_refusals: cabc.Mapping[str, Exception] = dataclasses.field(
+        default_factory=dict
+    )
     limits: list[int | None] = dataclasses.field(default_factory=list)
     ranges: list[tuple[str, str]] = dataclasses.field(default_factory=list)
     merges: list[tuple[str, str]] = dataclasses.field(default_factory=list)
@@ -184,13 +187,40 @@ class _Graph:
         return self.children
 
     def tree_of(self, rev: str) -> str:
-        """Return the tree the case gave ``rev``, or refuse the question."""
+        """Return the tree the case gave ``rev``, or refuse the question.
+
+        A revision naming a commit's first parent resolves to that commit's
+        own tree, as it would in a repository. The oldest windowed commit is
+        the one this double treats as the root, so its parent resolves to
+        nothing and the comparison can tell a root from a failed read.
+
+        Returns
+        -------
+        str
+            The tree object ID the case gave that revision.
+
+        Raises
+        ------
+        WheresatGraphError
+            If the case gave no tree for the revision, or the revision is the
+            root's parent.
+
+        """
         self._refuse(_Question.TREE)
+        if rev.endswith("^"):
+            return self._parent_tree(rev[:-1])
         try:
             return self.trees[rev]
         except KeyError as exc:
             msg = f"cannot read the tree of {rev}"
             raise WheresatGraphError(msg) from exc
+
+    def _parent_tree(self, commit: str) -> str:
+        """Return the tree of ``commit``'s first parent, or refuse when it has none."""
+        if not self.commits or commit == self.commits[0]:
+            msg = f"cannot read the tree of {commit}^"
+            raise WheresatGraphError(msg)
+        return self.trees[commit]
 
     def merge_bases(self, left: str, right: str) -> tuple[str, ...]:
         """Return the best common ancestors the case gave ``left``."""
@@ -199,9 +229,23 @@ class _Graph:
         return self.bases.get(left, ())
 
     def cumulative_patch_identifier(self, base: str, tip: str) -> str | None:
-        """Return the patch identifier the case gave ``tip``."""
+        """Return the patch identifier the case gave ``tip``.
+
+        A case may also refuse the change of one commit on its own, through
+        ``introduced_refusals``, which is how a case distinguishes a diff the
+        repository would not read from a patch it read and found empty.
+
+        Returns
+        -------
+        str | None
+            The identifier the case gave, or ``None`` when it gave none.
+
+        """
         self._refuse(_Question.PATCH)
         self.diffs.append((base, tip))
+        refusal = self.introduced_refusals.get(tip)
+        if refusal is not None:
+            raise refusal
         return self.patches.get(tip)
 
 
@@ -482,6 +526,39 @@ def test_a_child_the_repository_would_not_list_is_a_caveat() -> None:
     assert len(found.warnings) == 1, "the refusal is carried once"
     assert "cannot list" in found.warnings[0], (
         "the caveat quotes what the repository said, as every fault does"
+    )
+
+
+def test_a_windowed_commits_unreadable_change_is_a_caveat_not_a_silence() -> None:
+    """A failed diff of a windowed commit is not read as a commit with no change.
+
+    The index leaves a commit out when its own change cannot be identified, and
+    that is honest for a root commit, which has no parent to introduce anything
+    over. Any other failure is a comparison the scan did not make: if it were
+    read as "no change here", a windowed commit carrying the landed content
+    would be silently absent from the index, the change pass would report no
+    twin, and a window that covered the whole history would claim it had
+    compared everything. The failure belongs to the change-pass handler, which
+    keeps the tree matches and reports the comparison as incomplete.
+    """
+    graph = _Graph(
+        commits=(_WINDOW_OLDEST, _WINDOW_NEWEST),
+        children=(_CHILD_BELOW, _CHILD_TIP),
+        trees={_CHILD_BELOW: _TREE_ONE, _WINDOW_NEWEST: _TREE_ONE},
+        bases={_CHILD_TIP: (_WINDOW_OLDEST,)},
+        introduced_refusals={
+            _WINDOW_NEWEST: WheresatGraphError("cannot read the change")
+        },
+    )
+
+    found = _scan(graph)
+
+    assert found.tree == (_twin(_CHILD_BELOW, _WINDOW_NEWEST),), (
+        "the tree pass's answer is kept"
+    )
+    assert not found.patch, "the change pass could not be completed"
+    assert any("change pass" in warning for warning in found.warnings), (
+        "the scan reports that the change pass was not taken"
     )
 
 

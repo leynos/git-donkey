@@ -420,12 +420,15 @@ def _introduced(graph: WheresatGraph, commit: str) -> str | None:
     the target is the empty diff, every windowed commit being an ancestor of
     the target — so what a windowed commit offers is the change it introduces.
 
-    A commit whose own change cannot be read is indexed under nothing, so no
-    lookup finds it. That costs a twin nothing may claim, and it is not a
-    fault: the window's commits were read once already, by the tree pass, so a
-    commit that fails here is one with no parent to introduce anything over —
-    the repository's root commit. A window that reached the root is a window
-    that reached the end of the history, which is a complete scan.
+    ``None`` is only a commit with no change to identify: the repository's root
+    commit, whose ``^`` Git will not resolve, and a commit whose diff produced
+    no patch at all. Every other failure is raised, not swallowed. The
+    difference matters because the index drops a commit with no key: a diff the
+    repository would not read, read as "no change here", would leave a windowed
+    commit carrying the landed content silently out of the index, and a window
+    that covered the whole history would then claim a comparison it never made.
+    Raised, it reaches the change-pass handler, which keeps the tree matches and
+    reports the comparison as incomplete.
 
     Parameters
     ----------
@@ -438,13 +441,44 @@ def _introduced(graph: WheresatGraph, commit: str) -> str | None:
     -------
     str | None
         The patch identifier of the change the commit introduces, or ``None``
-        when there is no such change to identify.
+        when the commit has no parent and introduces nothing.
+
+    Raises
+    ------
+    WheresatGraphError
+        If Git cannot read the commit's tree or identify its change, other
+        than because the commit is the root.
 
     """
     try:
         return graph.cumulative_patch_identifier(f"{commit}^", commit)
     except WheresatGraphError:
+        if not _is_root(graph, commit):
+            raise
         return None
+
+
+def _is_root(graph: WheresatGraph, commit: str) -> bool:
+    """Return whether ``commit`` is the repository's root, with no parent.
+
+    The port has no question about a commit's parents, and one need not be
+    added: a root's first parent does not resolve to a tree any more than its
+    diff does, and this module already asks the port for a commit's tree. A
+    parent that resolves to a tree is one the diff failure was about something
+    else — a missing blob, a broken object — which is a comparison that was not
+    made rather than a commit with nothing to introduce.
+
+    Returns
+    -------
+    bool
+        Whether ``commit`` has no parent tree, and so introduces nothing.
+
+    """
+    try:
+        graph.tree_of(f"{commit}^")
+    except WheresatGraphError:
+        return True
+    return False
 
 
 def _caveats(listing: cabc.Sequence[str], window: int) -> tuple[str, ...]:
