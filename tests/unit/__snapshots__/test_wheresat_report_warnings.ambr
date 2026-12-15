@@ -1,0 +1,144 @@
+# serializer version: 1
+# ---
+# name: test_an_unreadable_worktree_is_warned_about_rather_than_dropped
+  'the worktree holding child could not be read, so whether a replay can run there is not known: fatal: bad object'
+# ---
+# name: test_the_envelope_carries_the_warnings_match_snapshot
+  '''
+  {
+    "schema": "git-wheresat/1",
+    "verdict": "established",
+    "exitCode": 0,
+    "error": null,
+    "child": {
+      "branch": "child",
+      "tip": "1111111111111111111111111111111111111111"
+    },
+    "target": "7777777777777777777777777777777777777777",
+    "parent": null,
+    "parentHead": null,
+    "landed": null,
+    "oldBase": "8888888888888888888888888888888888888888",
+    "durableRef": null,
+    "included": {
+      "commits": [
+        "1111111111111111111111111111111111111111",
+        "2222222222222222222222222222222222222222"
+      ],
+      "count": 2,
+      "withheld": 0,
+      "cutShort": false
+    },
+    "excluded": {
+      "commits": [
+        "3333333333333333333333333333333333333333",
+        "4444444444444444444444444444444444444444"
+      ],
+      "count": 2,
+      "withheld": 0,
+      "cutShort": false
+    },
+    "support": [
+      {
+        "commit": "8888888888888888888888888888888888888888",
+        "kind": "stack-record-birth",
+        "tier": "attested"
+      }
+    ],
+    "candidates": [],
+    "gates": [
+      {
+        "name": "parent-identity-matches",
+        "outcome": "indeterminate",
+        "detail": "the run did not set out to consult a parent pull request",
+        "applicable": false
+      },
+      {
+        "name": "parent-merged",
+        "outcome": "indeterminate",
+        "detail": "the run did not set out to consult a parent pull request",
+        "applicable": false
+      },
+      {
+        "name": "landed-reachable-from-target",
+        "outcome": "indeterminate",
+        "detail": "the run did not set out to consult a parent pull request",
+        "applicable": false
+      },
+      {
+        "name": "boundary-is-ancestor-of-child",
+        "outcome": "passed",
+        "detail": "8888888 is an ancestor of 1111111",
+        "applicable": true
+      },
+      {
+        "name": "replay-range-non-empty",
+        "outcome": "passed",
+        "detail": "the replay range 8888888888888888888888888888888888888888..1111111111111111111111111111111111111111 holds 2 commit(s)",
+        "applicable": true
+      },
+      {
+        "name": "parent-history-intact",
+        "outcome": "passed",
+        "detail": "8888888 is an ancestor of 5555555",
+        "applicable": true
+      },
+      {
+        "name": "replay-range-excludes-landed-work",
+        "outcome": "passed",
+        "detail": "8888888888888888888888888888888888888888..1111111111111111111111111111111111111111 holds no commit the parent head reaches",
+        "applicable": true
+      },
+      {
+        "name": "record-not-superseded",
+        "outcome": "passed",
+        "detail": "the record was written from the child's current tip",
+        "applicable": true
+      }
+    ],
+    "reasons": [],
+    "warnings": [
+      "the worktree holding child could not be read, so whether a replay can run there is not known: fatal: no such worktree"
+    ],
+    "includedMerges": [],
+    "rebaseCommand": "git rebase --onto 7777777777777777777777777777777777777777 8888888888888888888888888888888888888888 child",
+    "backupRef": "refs/wheresat-backup/child"
+  }
+  
+  '''
+# ---
+# name: test_the_warnings_a_replay_cannot_run_under_match_snapshot
+  '''
+  git wheresat: boundary for child
+    child tip   1111111
+    target      7777777
+    boundary    8888888
+  
+  Warnings
+    - a rebase is already in progress in the worktree holding child, so no replay can run there until it is finished or aborted
+    - the worktree holding child has uncommitted changes, so no replay can run there until they are committed or stashed
+  
+  Evidence
+    attested  stack-record-birth       8888888  stack record
+  
+  Included (2 commits)
+    1111111
+    2222222
+  
+  Excluded (2 commits)
+    3333333
+    4444444
+  
+  Durability
+    a ref that outlives this run already reaches the boundary
+  
+  Replay
+    # back up the child tip first, then replay onto the target
+    git update-ref --create-reflog refs/wheresat-backup/child 1111111111111111111111111111111111111111
+    git rebase --onto 7777777777777777777777777777777777777777 8888888888888888888888888888888888888888 child
+    # undo: git reset --hard refs/wheresat-backup/child
+  
+    Verify before running: the child tip must still be 1111111
+  
+  '''
+# ---
