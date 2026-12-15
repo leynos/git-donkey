@@ -544,8 +544,8 @@ def test_a_branch_name_that_a_shell_would_expand_is_quoted() -> None:
     assert f"'{backup_ref('x$(cmd)')}'" in rendered, (
         "the backup ref is built from the same hostile name and quoted too"
     )
-    assert f"'{backup_ref('x$(cmd)')}'" in payload["backupRef"], (
-        "and the envelope reports the quoted ref a consumer will use"
+    assert payload["backupRef"] == backup_ref("x$(cmd)"), (
+        "and the envelope's ref field stays the ref itself, not a shell word"
     )
 
 

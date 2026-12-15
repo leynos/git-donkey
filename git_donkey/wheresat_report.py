@@ -607,10 +607,11 @@ def _json_payload(assessment: Assessment, request: BoundaryRequest) -> _Payload:
         # The ref the text report tells the user to create first. It is the
         # same string the plan prints, read from one helper, so a consumer that
         # performs the backup itself cannot be sent to a different ref than a
-        # reader of the report was. A branch name may carry shell
-        # metacharacters, so the ref is quoted exactly as the text plan quotes
-        # it; a consumer passing it to a shell gets the ref the plan names.
-        payload["backupRef"] = shlex.quote(backup_ref(request.branch))
+        # reader of the report was. It is left unquoted: this field is the ref
+        # itself, which a consumer passes to Git as one argument, so quoting it
+        # would name a ref with quotes in it. Only the rendered shell command
+        # is quoted.
+        payload["backupRef"] = backup_ref(request.branch)
     return payload
 
 
