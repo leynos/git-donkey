@@ -120,6 +120,51 @@ def test_a_fence_quotes_what_is_inside_it() -> None:
     ), "only the lines outside a fence are the author's own claim"
 
 
+def test_a_short_fence_inside_a_longer_one_does_not_close_it() -> None:
+    """CommonMark ends a fence only on its own character and at least its length.
+
+    A body that shows a record inside a four-backtick block, with a shorter
+    backtick fence nested inside it to quote something else, is quoting the
+    whole example. A parser that toggled on any fence line would end the block
+    at the nested one and read the rest of the example as the author's claim.
+    """
+    body = (
+        f"{_block()}\n\n"
+        "The form is:\n\n"
+        "````markdown\n"
+        "```\n"
+        f"{_block(boundary=_OTHER_BOUNDARY)}\n"
+        "```\n"
+        "````\n"
+    )
+
+    assert parse_shared_record(body) == SharedRecord(
+        parent=_PARENT, boundary=_BOUNDARY
+    ), "the record inside the longer fence is quoted material"
+
+
+def test_a_fence_closes_only_on_its_own_character() -> None:
+    """A tilde fence is not closed by a backtick fence, or the reverse.
+
+    The two characters open two different blocks, and a parser that closed one
+    on the other's delimiter would end the quoted example early and read what
+    followed as a claim.
+    """
+    body = (
+        f"{_block()}\n\n"
+        "The form is:\n\n"
+        "```markdown\n"
+        "~~~\n"
+        f"{_block(boundary=_OTHER_BOUNDARY)}\n"
+        "~~~\n"
+        "```\n"
+    )
+
+    assert parse_shared_record(body) == SharedRecord(
+        parent=_PARENT, boundary=_BOUNDARY
+    ), "the backtick block runs to its own closing fence"
+
+
 def test_a_body_with_no_record_at_all_is_absent() -> None:
     """Prose that never claims a label leaves the body without a record."""
     body = "A branch created from the trunk is not recorded, whatever it is called."

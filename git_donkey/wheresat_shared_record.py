@@ -38,8 +38,11 @@ BOUNDARY_LABEL: typ.Final = "Replay boundary (exclusive)"
 _DECORATION: typ.Final = "-*> \t"
 """What a Markdown decoration may put before a label or around a value."""
 
-_FENCES: typ.Final = ("```", "~~~")
-"""What a line uses to open and to close a fenced code block."""
+_FENCE_CHARACTERS: typ.Final = ("`", "~")
+"""The characters a fenced code block opens with, one of them per block."""
+
+_FENCE_LENGTH: typ.Final = 3
+"""The shortest fence CommonMark accepts, which is the length of an opener."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -399,17 +402,64 @@ def _content(body: str) -> list[str]:
     -------
     list[str]
         One stripped line per line outside a fence, in the order the body
-        gives them. A fence opens and closes on a line that begins with three
-        backticks or three tildes, and a fence left open quotes the rest of
-        the body rather than opening it.
+        gives them. A fence opens on a line that begins with three or more
+        backticks or tildes, and closes only on a line that uses the same
+        character for at least as many of them, which is CommonMark's rule: the
+        block may hold a shorter fence of either character, and a tilde block
+        is never ended by a backtick fence. A fence left open quotes the rest
+        of the body rather than opening it.
 
     """
     lines: list[str] = []
-    fenced = False
+    fence: tuple[str, int] | None = None
     for line in body.splitlines():
         text = line.strip()
-        if text.startswith(_FENCES):
-            fenced = not fenced
-        elif not fenced:
+        fence = _fence_state(text, fence)
+        if fence is None:
             lines.append(text)
     return lines
+
+
+def _fence_state(text: str, fence: tuple[str, int] | None) -> tuple[str, int] | None:
+    """Return the fence in effect after ``text``, or ``None`` outside a block.
+
+    Parameters
+    ----------
+    text : str
+        One stripped line of the body.
+    fence : tuple[str, int] | None
+        The character and length of the block in effect before this line, or
+        ``None`` when the line is outside one.
+
+    Returns
+    -------
+    tuple[str, int] | None
+        The block this line leaves in effect: the opener's character and
+        length, or ``None`` when the line leaves the reader outside a block.
+
+    """
+    opening = _fence(text)
+    if fence is None:
+        return opening
+    character, length = fence
+    if _closes(text, character, length):
+        return None
+    return fence
+
+
+def _fence(text: str) -> tuple[str, int] | None:
+    """Return the character and length of a fence ``text`` opens, if it opens one."""
+    for character in _FENCE_CHARACTERS:
+        run = len(text) - len(text.lstrip(character))
+        if run >= _FENCE_LENGTH:
+            return character, run
+    return None
+
+
+def _closes(text: str, character: str, length: int) -> bool:
+    """Return whether ``text`` closes a block opened by ``length`` of ``character``."""
+    run = len(text) - len(text.lstrip(character))
+    # A closing fence may be longer than its opener but must be no shorter, and
+    # it may carry no text of its own: CommonMark permits trailing whitespace
+    # only, which the caller has already stripped.
+    return run >= length and not text[run:].strip()
