@@ -181,7 +181,9 @@ def parent_branch(record: stack_records.RecordResult) -> str | None:
 
     """
     match record:
-        case stack_records.StackRecord(parent=stack_records.StackParent(branch=branch)):
+        case stack_records.StackRecord(
+            parent=stack_records.StackParent(branch=str() as branch)
+        ):
             return _branch_identity(branch)
     return None
 

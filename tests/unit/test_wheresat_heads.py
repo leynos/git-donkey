@@ -39,7 +39,9 @@ def test_a_qualified_parent_ref_names_the_branch_it_qualifies() -> None:
 
 def test_a_plain_parent_ref_is_returned_unchanged() -> None:
     """A record naming a bare branch is not rewritten."""
-    assert wheresat_heads.parent_branch(_record("topic")) == "topic"
+    assert wheresat_heads.parent_branch(_record("topic")) == "topic", (
+        "a bare branch name is already the identity and is returned as given"
+    )
 
 
 def test_a_remote_qualified_parent_names_no_local_branch() -> None:

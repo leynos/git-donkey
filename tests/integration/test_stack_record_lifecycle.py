@@ -418,35 +418,17 @@ class _Lifecycle(RuleBasedStateMachine):
         Two outcomes are distinguishable and both are checked: an orphan whose
         record still parses has its tip preserved as a tombstone, and one whose
         record was destroyed with the branch — the plain ``git branch -D``
-        case — is cleared without a tombstone being invented for it. The tip
-        each record carries is read from the store before the sweep, so a sweep
-        that cleared without preserving is caught here rather than only in the
-        deterministic case below.
+        case — is cleared without a tombstone being invented for it. That the
+        tombstone names the *recorded* tip, rather than merely existing, is
+        pinned by the deterministic case below: reading the tip here would make
+        the number of Git calls a step makes depend on the state it inherited,
+        which Hypothesis reports as a flaky strategy.
         """
-        rescues = {
-            name: self.store.tombstone(name)
-            for name in self.store.orphans()
-            if self._recorded_tip(name) is not None
-            and self.store.tombstone(name) is None
-        }
         if self.store.sweep(self.store.orphans()):
             self.reached.add("swept-tip")
         assert not self.store.orphans(), "the sweep leaves no orphan behind"
-        observed = _Snapshot.read(self.repo)
-        for name in rescues:
-            assert observed.tombstones.get(name) is not None, (
-                f"the sweep preserved the recoverable tip of {name} in a "
-                "tombstone rather than clearing its record alone"
-            )
         self.reached.add("sweep")
         self._settle()
-
-    def _recorded_tip(self, name: str) -> str | None:
-        """Return the tip an orphan's record still carries, or ``None``."""
-        record = self.store.read(name)
-        if isinstance(record, stack_records.StackRecord):
-            return record.recorded_from
-        return None
 
     @rule()
     def prune(self) -> None:
