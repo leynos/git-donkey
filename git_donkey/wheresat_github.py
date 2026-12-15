@@ -333,24 +333,7 @@ class ApiWheresatGitHub:
                 f"of a stack that lists {len(neighbours)} pull requests"
             )
             raise WheresatGitHubError(msg)
-        below = pull_identity(identity.repository, neighbours[position - 2])
-        if below is None:
-            msg = (
-                f"GitHub's stack for {identity_text(identity)} lists no pull "
-                f"request number at position {position - 1}"
-            )
-            raise WheresatGitHubError(msg)
-        if below == identity:
-            # The members listing is a second request, so the stack can change
-            # between it and the child's payload; a listing that moved the child
-            # to its predecessor's place would name it as its own parent.
-            msg = (
-                f"GitHub's stack for {identity_text(identity)} lists the pull "
-                f"request as its own parent, so the stack changed while it was "
-                f"read"
-            )
-            raise WheresatGitHubError(msg)
-        return below
+        return _predecessor(identity, neighbours[position - 2], position)
 
     def associated_pull_requests(
         self, repository: str, commits: cabc.Sequence[str]
@@ -551,6 +534,46 @@ class ApiWheresatGitHub:
             return ()
         members = list_field(nested(stacks[0], "pull_requests"))
         return tuple(mapping(member) for member in members)
+
+
+def _predecessor(
+    identity: stack_records.PullRequestIdentity,
+    member: cabc.Mapping[str, object],
+    position: int,
+) -> stack_records.PullRequestIdentity:
+    """Return the pull request one below ``identity``, refusing a bad member.
+
+    The members listing is a second request, so the stack can change between it
+    and the child's own payload. A member that names no number would answer with
+    nothing while reading as the bottom of a stack; a member that resolves to
+    the child itself would name the child as stacked on itself. Both are refused
+    rather than answered, because either would feed the gates a parent this run
+    never found.
+
+    Returns
+    -------
+    stack_records.PullRequestIdentity
+        The pull request below ``identity``.
+
+    Raises
+    ------
+    WheresatGitHubError
+        If the member names no number, or names ``identity`` itself.
+
+    """
+    below = pull_identity(identity.repository, member)
+    if below is not None and below != identity:
+        return below
+    what = (
+        "the pull request as its own parent"
+        if below is not None
+        else f"no pull request number at position {position - 1}"
+    )
+    msg = (
+        f"GitHub's stack for {identity_text(identity)} lists {what}, so the "
+        f"stack changed while it was read"
+    )
+    raise WheresatGitHubError(msg)
 
 
 def _slug(repository: str) -> tuple[str, str]:
