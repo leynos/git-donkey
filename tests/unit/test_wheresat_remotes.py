@@ -208,6 +208,24 @@ def test_an_instead_of_rewrite_is_not_read_as_a_repository(tmp_path: Path) -> No
     assert not _names(repo), "the short form names no repository to this reader"
 
 
+def test_a_repository_is_matched_however_its_slug_is_capitalised(
+    tmp_path: Path,
+) -> None:
+    """GitHub's owner and repository names are case-insensitive.
+
+    A remote is configured by hand and the API reports the stored casing, so a
+    remote spelled ``Acme/Widget`` still holds ``acme/widget``. An exact
+    comparison would report that no remote is configured for the parent's head,
+    and the fetch would be refused with a fault about the user's own setup.
+    """
+    repo = _repo(tmp_path)
+    _configure(repo, ("origin", "https://github.com/Acme/Widget"))
+
+    assert wheresat_remotes.named_remote(repo, "acme/widget") == "origin", (
+        "the remote holding the repository is found however it is capitalised"
+    )
+
+
 def test_a_repository_with_no_remotes_names_nothing(tmp_path: Path) -> None:
     """A checkout with no remote at all is a run with no question to ask.
 

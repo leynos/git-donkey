@@ -31,7 +31,9 @@ if typ.TYPE_CHECKING:
     from git_donkey.wheresat_records import ParentPullRequest
 
 
-def child_payload(*, stacked: bool = False) -> ParentPullRequest:
+def child_payload(
+    *, stacked: bool = False, head_repository: str = PR_REPOSITORY
+) -> ParentPullRequest:
     """Return the child's own pull request, as GitHub would report it.
 
     Parameters
@@ -39,6 +41,10 @@ def child_payload(*, stacked: bool = False) -> ParentPullRequest:
     stacked : bool, optional
         Whether GitHub records the child in a stack, which is what makes the
         ladder ask the forge for the stack at all.
+    head_repository : str, optional
+        The ``OWNER/REPOSITORY`` the child's head lives in, spelled as the API
+        stores it. A case that states it names the casing the walk has to
+        match against the slug the checkout's remote supplied.
 
     Returns
     -------
@@ -49,7 +55,7 @@ def child_payload(*, stacked: bool = False) -> ParentPullRequest:
     return parent_pull_request(
         identity=CHILD_IDENTITY,
         head_ref=CHILD_BRANCH,
-        head_repository=PR_REPOSITORY,
+        head_repository=head_repository,
         stacked=stacked,
     )
 

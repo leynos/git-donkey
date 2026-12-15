@@ -232,6 +232,13 @@ def associated(
 ) -> tuple[stack_records.PullRequestIdentity, ...]:
     """Return the pull requests one commit was associated with.
 
+    Every entry is read, and one that is not a pull request refuses the whole
+    body: an entry without a number, or one that is not an object at all, is a
+    list this version does not understand, and dropping it would report a
+    successful search of a body that was never read. An empty list is the one
+    empty answer, because that is the body's own shape and it says what it
+    means.
+
     Parameters
     ----------
     payload : object
@@ -248,13 +255,43 @@ def associated(
     ------
     WheresatGitHubError
         If GitHub answered a question it does not answer that way. A body that
-        is not the list its endpoint promises is a question that went
-        unanswered, not an absence of pull requests.
+        is not the list its endpoint promises, or a list holding an entry that
+        names no pull request, is a question that went unanswered rather than
+        an absence of pull requests.
 
     """
-    identities = (
-        pull_identity(repository, entry)
-        for entry in sequence(payload, "a list of pull requests")
-        if isinstance(entry, dict)
-    )
-    return tuple(identity for identity in identities if identity is not None)
+    entries = sequence(payload, "a list of pull requests")
+    return tuple(_association(repository, entry) for entry in entries)
+
+
+def _association(repository: str, entry: object) -> stack_records.PullRequestIdentity:
+    """Return the pull request one association entry names, or refuse it.
+
+    Parameters
+    ----------
+    repository : str
+        Slug the association was asked about.
+    entry : object
+        One entry of an association endpoint's list.
+
+    Returns
+    -------
+    stack_records.PullRequestIdentity
+        The pull request the entry names.
+
+    Raises
+    ------
+    WheresatGitHubError
+        If the entry is not an object naming a pull request number, which is a
+        list this version cannot read rather than a commit with no pull
+        requests.
+
+    """
+    identity = pull_identity(repository, entry) if isinstance(entry, dict) else None
+    if identity is None:
+        msg = (
+            "GitHub answered with a pull request association this version does "
+            "not understand"
+        )
+        raise WheresatGitHubError(msg)
+    return identity

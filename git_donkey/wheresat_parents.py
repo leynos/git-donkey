@@ -465,7 +465,7 @@ def _walk(
         read = _read(port, identity)
         if isinstance(read, ParentIdentification):
             return read
-        if read.head_ref != branch or read.head_repository != repository:
+        if not _is_the_child(read, branch=branch, repository=repository):
             return answered(read, "found")
         if child_pull is not None:
             continue
@@ -474,6 +474,28 @@ def _walk(
         if beneath is not None:
             return beneath
     return answered(None, "empty")
+
+
+def _is_the_child(read: ParentPullRequest, *, branch: str, repository: str) -> bool:
+    """Return whether a payload is the child's own pull request.
+
+    The head ref is matched exactly, because a branch name is case-sensitive in
+    Git. The repository is not: the walk's slug comes from the checkout's own
+    remote URL, which a person configured, while the payload names it as GitHub
+    stores it, and GitHub treats the two spellings as one repository. Matching
+    the slug exactly would read the child's own pull request as another pull
+    request and report it as the parent.
+
+    Returns
+    -------
+    bool
+        Whether the payload heads the child branch in the child's repository.
+
+    """
+    return (
+        read.head_ref == branch
+        and read.head_repository.casefold() == repository.casefold()
+    )
 
 
 def _beneath_the_child(

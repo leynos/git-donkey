@@ -519,6 +519,46 @@ def test_a_same_named_branch_from_another_repository_is_the_parent(
     )
 
 
+def test_the_child_is_matched_however_its_repository_is_capitalised(
+    recording_recorder: RecordingRecorder,
+) -> None:
+    """A checkout's URL spelling and the API's stored spelling name one repository.
+
+    The child's repository comes from a configured remote, while every payload
+    the walk compares it with comes from the API's own stored casing. GitHub
+    treats the two as the same repository, so an exact comparison would read
+    the child's own pull request as a different pull request and report it as
+    the parent — the one answer this walk must never give.
+    """
+    forge = Forge(
+        payloads={
+            CHILD_IDENTITY: child_payload(head_repository="Acme/Widget"),
+            PARENT_IDENTITY: parent_pull_request(identity=PARENT_IDENTITY),
+        },
+        stacks={CHILD_IDENTITY: None},
+        bodies={CHILD_IDENTITY: SILENT_BODY},
+        page=association_page({
+            CHILD_TIP: (CHILD_IDENTITY,),
+            CHILD_BELOW: (PARENT_IDENTITY,),
+        }),
+    )
+    history = graph_over(CHILD_BELOW, CHILD_TIP)
+
+    identified = ask(
+        boundary_request(),
+        search_bounds(),
+        run=Run(history=history, opener=Opener(forge=forge)),
+    )
+
+    assert identified.parent is not None, "the parent below the child is reported"
+    assert identified.parent.identity == PARENT_IDENTITY, (
+        "a child whose repository is spelled with capitals is still the child"
+    )
+    assert forge.read == [CHILD_IDENTITY, PARENT_IDENTITY], (
+        "the child is walked past and the next association is the parent"
+    )
+
+
 def test_a_search_that_found_nothing_is_empty_and_not_a_fault(
     recording_recorder: RecordingRecorder,
 ) -> None:

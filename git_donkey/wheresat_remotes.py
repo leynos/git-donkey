@@ -103,11 +103,15 @@ def named_remote(repo: Repo, repository: str) -> str | None:
     str | None
         The remote's name, or ``None`` when no configured remote names that
         repository. The first remote that names it wins, because two remotes
-        naming one repository are the same repository to fetch from.
+        naming one repository are the same repository to fetch from. The slug
+        is compared without regard to case: a remote is configured by hand,
+        while the slug it is looked up by comes from the API's own stored
+        spelling, and GitHub treats the two as the same repository.
 
     """
+    wanted = repository.casefold()
     for named in remote_repositories(repo):
-        if named.repository == repository:
+        if named.repository.casefold() == wanted:
             return named.remote
     return None
 
