@@ -322,13 +322,36 @@ class GitStackRecordReader:
             If ``expire`` is empty or Git reports no cutoff for it.
 
         """
+        return tuple(sorted(self._expired_generations(expire)))
+
+    def _expired_generations(self, expire: str) -> dict[str, str]:
+        """Return each expired tombstone's branch and the tip it held then.
+
+        The tip is the generation that was classified. A tombstone rewritten
+        after it was read holds a different tip, so returning the tip as well
+        lets a prune delete only the tombstone it aged rather than whatever
+        tombstone now has that name.
+
+        Returns
+        -------
+        dict[str, str]
+            Each expired tombstone's branch name mapped to the tip its ref held
+            when it was read.
+        """
         cutoff = self._expiry_cutoff(expire)
-        stale: list[str] = []
-        for branch in self._tombstoned_branches():
+        stale: dict[str, str] = {}
+        for branch, tip in self._tombstone_generations():
             timestamp = self._tombstone_timestamp(branch)
             if timestamp is not None and timestamp < cutoff:
-                stale.append(branch)
-        return tuple(sorted(stale))
+                stale[branch] = tip
+        return stale
+
+    def _tombstone_generations(self) -> cabc.Iterator[tuple[str, str]]:
+        """Yield each tombstone's branch name and the exact tip its ref holds."""
+        for branch in self._tombstoned_branches():
+            tip = self._ref_value(stack_records.tombstone_ref_path(branch))
+            if tip is not None:
+                yield branch, tip
 
     def expiry(self) -> str:
         """Return the configured retention window for tombstones.

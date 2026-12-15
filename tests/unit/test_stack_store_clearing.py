@@ -26,7 +26,7 @@ import typing as typ
 import pytest
 from git import Git
 
-from git_donkey import stack_records
+from git_donkey import stack_records, stack_store
 from tests.git_repo_helpers import config_section
 from tests.unit.stack_store_helpers import (
     CHILD,
@@ -197,6 +197,41 @@ def test_sweep_clears_an_unreadable_record_without_inventing_a_tombstone(
     assert namespace_violations(repo) == set(), "INV-9 holds again"
 
 
+def test_sweep_leaves_a_record_whose_branch_was_recreated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A branch recreated between classification and mutation is not entombed.
+
+    ``orphans`` can report a name just before another command recreates
+    ``refs/heads/<name>``. A sweep that acted on the stale list would write a
+    tombstone and clear the record of a branch that is live again, deleting the
+    only attestation of its boundary. The head is revalidated at the mutation
+    boundary, so the recreated branch keeps its record.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+    delete_ref_surgically(repo, CHILD)
+
+    names = store.orphans()
+    assert names == (CHILD,), "the branch is gone when the sweep starts"
+    # Recreate the branch between the listing and the sweep's mutation.
+    repo.git.branch(CHILD, base)
+
+    assert not store.sweep(names), (
+        "a branch that exists again is not cleared, whatever the list said"
+    )
+
+    assert store.tombstone(CHILD) is None, "no tombstone was written for a live branch"
+    assert isinstance(store.read(CHILD), stack_records.StackRecord), (
+        "the record that attests the recreated branch's boundary survives"
+    )
+    assert anchor(repo, CHILD) == base, "and its anchor still reaches that boundary"
+    assert namespace_violations(repo) == set(), "INV-9 still holds"
+
+
 def test_prune_keeps_a_tombstone_inside_the_retention_window(tmp_path: Path) -> None:
     """The default window must not delete a tombstone written seconds ago."""
     repo = make_repo(tmp_path)
@@ -280,6 +315,87 @@ def test_prune_deletes_a_tombstone_written_before_an_explicit_instant(
     assert store.prune(future) == (CHILD,), (
         "a tombstone written before the cutoff is pruned"
     )
+
+
+def test_prune_keeps_a_tombstone_rewritten_after_the_age_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A tombstone replaced after it was classified is not the one pruned.
+
+    ``prune`` classifies each tombstone by its age and then deletes it. Another
+    operation can replace that tombstone with a fresher tip in between, and the
+    tip a tombstone names is its only record, so deleting by name would lose it.
+    The deletion is bound to the generation that was classified, so a tombstone
+    rewritten after the check survives while an unchanged old one is pruned.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    other = advance(repo)
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.preserve_tip(CHILD, base)
+    store.clear_record(CHILD)
+    backdate_tombstone(repo, CHILD, days=100)
+    aged = store.expired(EXPIRE)
+    assert aged == (CHILD,), "the tombstone is past the window when classified"
+    # A later operation replaces the same tombstone with a fresher tip between
+    # the classification and the delete, which is the race the sweep has to
+    # tolerate. The rewrite is staged from the classification itself, so the
+    # aged generation is known before the tombstone moves.
+    classify = stack_store.GitStackRecordReader._expired_generations
+
+    def classify_then_rewrite(
+        reader: stack_store.GitStackRecordReader, expire: str
+    ) -> dict[str, str]:
+        """Classify the tombstone, then replace it with a fresher tip."""
+        generations = classify(reader, expire)
+        store.preserve_tip(CHILD, other)
+        return generations
+
+    monkeypatch.setattr(
+        stack_store.GitStackRecordReader,
+        "_expired_generations",
+        classify_then_rewrite,
+    )
+
+    assert not store.prune(EXPIRE), (
+        "the tombstone that passed the age check is no longer there to prune"
+    )
+
+    assert store.tombstone(CHILD) == other, (
+        "the tombstone written after classification, and the tip it alone "
+        "preserves, survive the prune"
+    )
+
+
+def test_sweep_clears_an_orphan_whose_recorded_tip_was_collected(
+    tmp_path: Path,
+) -> None:
+    """An anchor keeps the boundary alive, not the tip the record recorded.
+
+    A record whose branch was deleted can name a tip Git has since collected.
+    Preserving that tip cannot succeed, so a sweep that stopped there would fail
+    on the same record on every run. The tip is checked first: when the object
+    is confirmed missing the orphan is cleared without inventing a tombstone,
+    and the sweep moves on.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+    collected = "1111111111111111111111111111111111111111"
+    repo.git.config("--local", f"branch.{CHILD}.stackBaseRecordedFrom", collected)
+    delete_ref_surgically(repo, CHILD)
+
+    assert not store.sweep(store.orphans()), (
+        "an orphan whose tip was collected has no tip to preserve"
+    )
+
+    assert store.tombstone(CHILD) is None, "and no tombstone is invented for it"
+    assert anchor(repo, CHILD) is None, "the anchor is cleared all the same"
+    assert namespace_violations(repo) == set(), "so INV-9 holds again"
 
 
 def test_prune_refuses_an_empty_expiry(tmp_path: Path) -> None:
