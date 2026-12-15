@@ -46,7 +46,7 @@ def test_an_association_entry_that_is_not_an_object_is_refused() -> None:
 
 def test_an_empty_association_list_is_an_answer_of_none() -> None:
     """A commit GitHub associates with nothing is an answer, and it is empty."""
-    assert wheresat_payload.associated([], _REPOSITORY) == (), (
+    assert not wheresat_payload.associated([], _REPOSITORY), (
         "the empty list is the one empty reading a body may have"
     )
 

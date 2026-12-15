@@ -58,6 +58,7 @@ from git_donkey.wheresat_errors import (
     failure_line,
 )
 from git_donkey.wheresat_records import Ancestry, WorktreeState
+from git_donkey.wheresat_shallowness import is_shallow, shallow_refusal
 from git_donkey.wheresat_worktrees import worktree_state
 
 _PER_RUN_NAMESPACE: typ.Final = f"{WHERESAT_OPERATION_NAMESPACE}/"
@@ -66,12 +67,6 @@ _PER_RUN_NAMESPACE: typ.Final = f"{WHERESAT_OPERATION_NAMESPACE}/"
 No console run creates one: the fetch this command performs writes the durable
 cache ref, so nothing a run does puts a commit under this namespace.
 """
-
-_SHALLOW_REFUSAL: typ.Final = (
-    "the repository's history is shallow, so Git's traversal stops at the "
-    "graft: deepen the clone and retry"
-)
-"""Why a history question is refused in a shallow repository."""
 
 
 class WheresatGraph(typ.Protocol):
@@ -207,7 +202,7 @@ class GitWheresatGraph:
             question = f"cannot tell whether {ancestor} is an ancestor of {descendant}"
             msg = f"{question}: {failure_line(stderr, status)}"
             raise WheresatGraphError(msg)
-        if self._is_shallow():
+        if is_shallow(self.repo):
             return Ancestry.UNKNOWN
         return Ancestry.NOT_ANCESTOR
 
@@ -253,8 +248,10 @@ class GitWheresatGraph:
             reported = failure_line(stderr, status)
             msg = f"cannot find the merge bases of {left} and {right}: {reported}"
             raise WheresatGraphError(msg)
-        if self._is_shallow():
-            msg = f"cannot trust a merge base of {left} and {right}: {_SHALLOW_REFUSAL}"
+        if is_shallow(self.repo):
+            msg = (
+                f"cannot trust a merge base of {left} and {right}: {shallow_refusal()}"
+            )
             raise ShallowHistoryError(msg)
         return tuple(str(output).split())
 
@@ -300,10 +297,10 @@ class GitWheresatGraph:
             reported = failure_line(stderr, status)
             msg = f"cannot find the fork point of {head} and {upstream_ref}: {reported}"
             raise WheresatGraphError(msg)
-        if self._is_shallow():
+        if is_shallow(self.repo):
             msg = (
                 f"cannot trust a fork point of {head} and {upstream_ref}: "
-                f"{_SHALLOW_REFUSAL}"
+                f"{shallow_refusal()}"
             )
             raise ShallowHistoryError(msg)
         if status == GIT_ANSWERED_NO:
@@ -496,8 +493,8 @@ class GitWheresatGraph:
             reported = failure_line(stderr, status)
             msg = f"cannot list the history of {rev}: {reported}"
             raise WheresatGraphError(msg)
-        if self._is_shallow():
-            msg = f"cannot trust the history of {rev}: {_SHALLOW_REFUSAL}"
+        if is_shallow(self.repo):
+            msg = f"cannot trust the history of {rev}: {shallow_refusal()}"
             raise ShallowHistoryError(msg)
         return tuple(str(output).split())
 
@@ -556,8 +553,8 @@ class GitWheresatGraph:
             reported = failure_line(stderr, status)
             msg = f"cannot list the commits {exclude}..{include}: {reported}"
             raise WheresatGraphError(msg)
-        if self._is_shallow():
-            msg = f"cannot trust the range {exclude}..{include}: {_SHALLOW_REFUSAL}"
+        if is_shallow(self.repo):
+            msg = f"cannot trust the range {exclude}..{include}: {shallow_refusal()}"
             raise ShallowHistoryError(msg)
         return tuple(str(output).split())
 
@@ -727,37 +724,6 @@ class GitWheresatGraph:
             f"refs/remotes/{remote.name}/{branch}" for remote in self.repo.remotes
         )
         return tuple(candidates)
-
-    def _is_shallow(self) -> bool:
-        """Return whether a graft cuts Git's traversal short.
-
-        The question is asked afresh at every read that depends on it rather
-        than remembered from the first. This port writes nothing, but the
-        repository is shared: a depth-limited fetch, or a clone finishing
-        beside it, can make it shallow between two reads, and a remembered
-        ``False`` would then let a listing that stops at the new graft report
-        itself as the whole history. ``git rev-parse
-        --is-shallow-repository`` reads one file, so asking it per read costs
-        little against the question it protects.
-
-        Returns
-        -------
-        bool
-            Whether a graft cuts Git's traversal short.
-
-        Raises
-        ------
-        WheresatGraphError
-            If Git cannot say whether the history is shallow.
-
-        """
-        try:
-            answer = self.repo.git.rev_parse("--is-shallow-repository")
-        except GitCommandError as exc:
-            reported = failure_line(exc.stderr, exc.status)
-            msg = f"cannot tell whether the history is shallow: {reported}"
-            raise WheresatGraphError(msg) from exc
-        return str(answer).strip() == "true"
 
     def _range_diff(self, base: str, tip: str) -> str:
         """Return the patch that turns ``base``'s tree into ``tip``'s."""
