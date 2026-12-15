@@ -458,16 +458,36 @@ def _walk(
         The parent pull request, or ``empty`` when nothing named one.
 
     """
-    branch, repository = child
-    reads: list[ParentPullRequest] = []
-    seen: set[stack_records.PullRequestIdentity] = set()
-    child_read = False
-    child_pull: ParentPullRequest | None = None
     # Every association is read before any is reported, because the child's
     # own pull request can appear anywhere in the page. Reporting the first
     # non-child association as the parent would answer from an inference while
     # the stronger rung — the stack GitHub records for the child — was still
     # unasked, whenever the child was not the first association.
+    reads = _read_associations(port, page, child, commits)
+    if isinstance(reads, ParentIdentification):
+        return reads
+    return _reported_parent(reads, child)
+
+
+def _read_associations(
+    port: WheresatGitHub,
+    page: AssociationPage,
+    child: tuple[str, str],
+    commits: tuple[str, ...],
+) -> list[ParentPullRequest] | ParentIdentification:
+    """Read every association, asking the child's stack when the child appears.
+
+    Returns
+    -------
+    list[ParentPullRequest] | ParentIdentification
+        The pull requests read, or the stack or body answer that short-circuits
+        the walk.
+
+    """
+    branch, repository = child
+    reads: list[ParentPullRequest] = []
+    seen: set[stack_records.PullRequestIdentity] = set()
+    child_read = False
     for identity in _reported(page, commits):
         if identity in seen:
             continue
@@ -476,12 +496,21 @@ def _walk(
         if isinstance(read, ParentIdentification):
             return read
         reads.append(read)
-        if not child_read and _is_the_child(read, branch=branch, repository=repository):
-            child_read = True
-            child_pull = read
-            beneath = _beneath_the_child(port, child_pull)
-            if beneath is not None:
-                return beneath
+        if child_read or not _is_the_child(read, branch=branch, repository=repository):
+            continue
+        child_read = True
+        beneath = _beneath_the_child(port, read)
+        if beneath is not None:
+            return beneath
+    return reads
+
+
+def _reported_parent(
+    reads: cabc.Sequence[ParentPullRequest],
+    child: tuple[str, str],
+) -> ParentIdentification:
+    """Return the first association that is not the child's own, or ``empty``."""
+    branch, repository = child
     for read in reads:
         if not _is_the_child(read, branch=branch, repository=repository):
             return answered(read, "found")
