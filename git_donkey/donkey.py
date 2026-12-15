@@ -427,6 +427,14 @@ def run_git_donkey(
     int
         The desired process exit code.
 
+    Raises
+    ------
+    donkey_worktrees.StackRecordRefusalError
+        If the branch and its worktree were created but the stack record could
+        not be written. The template overlay is applied to the worktree before
+        the refusal propagates, so the worktree left behind is set up as a
+        successful run would have left it.
+
     """
     pull_mode = _pull_mode(options, no_pull=no_pull)
     context, saved_cwd_branch = _load_donkey_context()
@@ -463,12 +471,22 @@ def run_git_donkey(
 
     context.worktrees_root.mkdir(parents=True, exist_ok=True)
 
-    target_path = _create_worktree(
-        context,
-        branch_name=branch_name,
-        base=base,
-        trunk=trunk,
-    )
+    try:
+        target_path = _create_worktree(
+            context,
+            branch_name=branch_name,
+            base=base,
+            trunk=trunk,
+        )
+    except donkey_worktrees.StackRecordRefusalError as refusal:
+        # The branch and its worktree exist and only the record was refused. The
+        # worktree is left on disk, so the configured template is applied to it
+        # before the failure is re-raised; a retry of the same command would
+        # otherwise be refused because the branch is already checked out. The
+        # worktree creation itself failing says nothing exists to overlay.
+        if refusal.worktree_path is not None:
+            _apply_template_overlay(context, refusal.worktree_path)
+        raise
 
     if not _apply_template_overlay(context, target_path):
         return 1

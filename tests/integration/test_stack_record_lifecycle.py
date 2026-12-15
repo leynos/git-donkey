@@ -61,9 +61,11 @@ from hypothesis.stateful import (
 from git_donkey import (
     donkey,
     observability,
+    slugs,
     stack_records,
     stack_store,
     stack_writes,
+    templates,
 )
 from tests import git_repo_helpers
 from tests.integration import donkey_helpers
@@ -763,4 +765,46 @@ def test_a_refused_record_write_is_reported_as_a_failed_record(
     ], (
         "a refusal of the record is not a failed creation: the worktree the "
         "branch was created in is there, and only the record is missing"
+    )
+
+
+@pytest.mark.parametrize(
+    "refused_birth",
+    _REFUSALS,
+    ids=["conflict", "store-error", "value-error", "git-error"],
+    indirect=True,
+)
+def test_a_refused_record_write_still_applies_the_template_overlay(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    refused_birth: _RefusedBirth,
+) -> None:
+    """The overlay runs even though the record write failed and the run stops.
+
+    A refused record leaves the worktree on disk, so a run that returned before
+    the overlay would leave it half set up; retrying the same command would then
+    fail because the branch is already checked out. The record diagnostic and
+    the failure status are kept, and the overlay is applied first, exactly as it
+    is on a run whose record was written.
+    """
+    scenario = refused_birth.scenario
+    template_base = tmp_path / "templates"
+    template_dir = template_base / slugs.slug_dash_adler32(
+        scenario.remote_path.as_posix()
+    )
+    template_dir.mkdir(parents=True)
+    (template_dir / ".editorconfig").write_text("[*]\nindent_size = 2\n")
+    monkeypatch.setattr(templates, "_get_template_base_dir", lambda: template_base)
+
+    with pytest.raises(SystemExit) as excinfo:
+        donkey.run_git_donkey(scenario.branch, "parent", no_pull=True)
+
+    assert excinfo.value.code == 1, "the record refusal is still a failure"
+    assert "its stack record was not written" in capsys.readouterr().err, (
+        "and its diagnostic is still reported"
+    )
+    worktree = scenario.local_path.parent / f"{scenario.local_path.name}.worktrees"
+    assert (worktree / scenario.branch / ".editorconfig").is_file(), (
+        "the template overlay was applied to the worktree that was created"
     )

@@ -124,7 +124,34 @@ class StackRecordRefusalError(SystemExit):
     still the one the process must end with, and the class is what lets a
     handler weigh it against the exits that report a worktree that was never
     created at all.
+
+    Parameters
+    ----------
+    status : int
+        The process status the run ends with.
+    worktree_path : pathlib.Path | None, optional
+        Directory the worktree was created at, so the caller can finish setting
+        it up. The path is computed once, where the worktree is created, and
+        carried here rather than recomputed: two computations of one path can
+        disagree about where the worktree is.
+
     """
+
+    worktree_path: Path | None
+
+    def __init__(self, status: int, worktree_path: Path | None = None) -> None:
+        """Carry the exit status and the created worktree's path.
+
+        Parameters
+        ----------
+        status : int
+            The process status the run ends with.
+        worktree_path : pathlib.Path | None, optional
+            Directory the worktree was created at, when one was.
+
+        """
+        super().__init__(status)
+        self.worktree_path = worktree_path
 
 
 def _record(observation: Observation) -> None:
@@ -361,6 +388,7 @@ def _write_birth_record(
     branch: str,
     stack: _StackContext,
     base: str,
+    worktree_path: Path,
 ) -> None:
     """Write ``branch``'s stack record, reporting a refusal as a failed record.
 
@@ -380,12 +408,15 @@ def _write_birth_record(
         Parent the branch is stacked on and the store the record is written to.
     base : str
         Commit the branch was created at, frozen before the branch existed.
+    worktree_path : pathlib.Path
+        Directory the branch's worktree was created at, carried on the refusal
+        so the caller can still finish setting it up.
 
     Raises
     ------
     StackRecordRefusalError
-        When the record could not be written, carrying the store's message and
-        the status the process ends with.
+        When the record could not be written, carrying the store's message, the
+        status the process ends with, and the created worktree's path.
 
     """
     try:
@@ -404,7 +435,7 @@ def _write_birth_record(
         # other exit here is reported under, and raised under this class so a
         # handler can weigh it against the exits that report a worktree which
         # was never created.
-        raise StackRecordRefusalError(1) from exc
+        raise StackRecordRefusalError(1, worktree_path) from exc
 
 
 def _add_worktree_for_new_branch(
@@ -458,6 +489,7 @@ def _add_worktree_for_new_branch(
             branch=request.branch_name,
             stack=request.stack,
             base=request.base_commit,
+            worktree_path=request.target_path,
         )
 
 
