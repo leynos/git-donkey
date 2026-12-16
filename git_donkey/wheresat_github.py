@@ -47,7 +47,7 @@ import urllib.parse
 import github3.session as github3_session
 import requests
 
-from git_donkey import github_credentials, stack_records
+from git_donkey import github_credentials, observability, stack_records
 from git_donkey.stack_records import identity_text
 from git_donkey.wheresat_errors import (
     WheresatCredentialError,
@@ -433,7 +433,11 @@ class ApiWheresatGitHub:
         """
         encoded = tuple(_path_component(part) for part in parts)
         url = "/".join((_API_ROOT, *encoded))
-        return _decoded(self._answered(url, params), url)
+        # A request to GitHub is a network boundary, so it is timed as well as
+        # observed: the caller records the outcome, and this records how long
+        # the answer took to arrive.
+        with observability.get_recorder().span("parent_identification"):
+            return _decoded(self._answered(url, params), url)
 
     def _payload(
         self, identity: stack_records.PullRequestIdentity

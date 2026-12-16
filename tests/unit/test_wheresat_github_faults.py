@@ -62,6 +62,8 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
+    from tests.observability_helpers import RecordingRecorder
+
 _IDENTITY = stack_records.PullRequestIdentity(repository="leynos/git-donkey", number=80)
 _URL = "https://api.github.com/repos/leynos/git-donkey/pulls/80"
 _STACKS_URL = "https://api.github.com/repos/leynos/git-donkey/stacks"
@@ -476,6 +478,25 @@ def test_a_reachable_host_that_never_answers_is_a_timeout() -> None:
     )
     assert "could not be reached" not in message, (
         f"a connect timeout should not read as a bad host; it says {message!r}"
+    )
+
+
+def test_a_request_times_the_network_boundary(
+    recording_recorder: RecordingRecorder,
+) -> None:
+    """A GitHub request is timed, not only observed.
+
+    The caller records whether the request answered, but only a span says how
+    long it took. Without one an operator can see that a run was slow and not
+    which request was slow, which is the question a network boundary's timing
+    exists to answer.
+    """
+    client = _client(_StubSession(_StubResponse(200, body={"number": 80})))
+
+    client.pull_request(_IDENTITY)
+
+    assert "parent_identification" in recording_recorder.span_operations(), (
+        f"the request is inside a timed span: {recording_recorder.span_operations()}"
     )
 
 

@@ -511,7 +511,11 @@ def _fetch_from(
         payload does not name.
 
     """
-    commit, failures = _fetched_commit(writer, parent, remote, destination)
+    # The fetch is a network boundary, so its duration is recorded beside the
+    # outcome the observation already carries; without the span an operator has
+    # the answer but not how long it took.
+    with observability.get_recorder().span(_FETCH_OPERATION):
+        commit, failures = _fetched_commit(writer, parent, remote, destination)
     if commit is None:
         return _fetch_failed(parent, remote, failures)
     if commit != parent.head_sha:
