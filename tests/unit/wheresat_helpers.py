@@ -147,6 +147,10 @@ def permissive_facts() -> GraphFacts:
         landed_twins={REPLAY_RANGE: (), OTHER_RANGE: ()},
         child_history=CommitRange(CHILD_HISTORY),
         cumulative_patch={OLD_BASE: BOUNDARY_PATCH, OTHER_BASE: BOUNDARY_PATCH},
+        prefix_patches={
+            REPLAY_RANGE: ("c" * 40, BOUNDARY_PATCH),
+            OTHER_RANGE: ("c" * 40, BOUNDARY_PATCH),
+        },
         landed_patch=LANDED_PATCH,
         record_recorded_from=CHILD_TIP,
     )

@@ -172,6 +172,39 @@ def with_patch(commit: str, identifier: str | None) -> GraphFacts:
     return dataclasses.replace(facts, cumulative_patch=identifiers)
 
 
+def with_prefix_patches(
+    key: str, prefixes: tuple[str | None, ...] | None
+) -> GraphFacts:
+    """Return the permissive facts with one range's prefix patches set.
+
+    Parameters
+    ----------
+    key : str
+        Range key the prefixes were computed for.
+    prefixes : tuple[str | None, ...] | None
+        One identifier per prefix length, or ``None`` to leave the question
+        out of the facts: an absent key is a question never put, which reads as
+        indeterminate rather than as a clear range.
+
+    Returns
+    -------
+    GraphFacts
+        The permissive facts, with that range's prefix answers recorded or
+        omitted.
+
+    """
+    facts = permissive_facts()
+    if prefixes is None:
+        trimmed = {
+            range_key_: value
+            for range_key_, value in facts.prefix_patches.items()
+            if range_key_ != key
+        }
+    else:
+        trimmed = {**facts.prefix_patches, key: prefixes}
+    return dataclasses.replace(facts, prefix_patches=trimmed)
+
+
 def with_recorded_from(
     commit: str | None, answer: Ancestry | None = None
 ) -> GraphFacts:

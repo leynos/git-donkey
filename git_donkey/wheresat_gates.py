@@ -464,6 +464,55 @@ def _patch_clause(commit: str, facts: GraphFacts) -> _Clause:
     )
 
 
+def _prefix_clause(commit: str, child_tip: str, facts: GraphFacts) -> _Clause:
+    """Whether a prefix of the replay range applies the patch the parent landed.
+
+    The three whole-range checks ask whether the range *as a whole* re-applies
+    landed work, which a range that inherits it beside its own does not: an
+    inherited ``a`` beside a child ``c`` reaches none of the rewritten head,
+    has a cumulative patch of ``a`` plus ``c``, and carries no landed tree. But
+    the range's first commit applies ``a`` alone, so replaying the range
+    re-applies exactly what the parent already landed. Asking each prefix is
+    what catches it.
+
+    The scan is the run's own window wide, because a prefix is a diff and a
+    patch identifier per position. A range longer than the window was not
+    scanned, and an unscanned range is not a clear one: the clause answers
+    that it could not tell rather than that the range is clean.
+
+    Returns
+    -------
+    _Clause
+        ``FAILED`` when a prefix applies the landed patch, ``INDETERMINATE``
+        when the range was never scanned, and ``PASSED`` otherwise.
+
+    """
+    prefixes = facts.prefix_patches.get(range_key(commit, child_tip))
+    if prefixes is None:
+        return _Clause(
+            GateOutcome.INDETERMINATE,
+            "the replay range is longer than the window, so no prefix of it "
+            "was compared with the landed patch",
+        )
+    theirs = _patch_identifier(facts.landed_patch)
+    if theirs is None:
+        return _Clause(
+            GateOutcome.INDETERMINATE,
+            "no landed patch identifier could be compared with the range's prefixes",
+        )
+    for length, identifier in enumerate(prefixes, start=1):
+        if _patch_identifier(identifier) == theirs:
+            return _Clause(
+                GateOutcome.FAILED,
+                f"the first {length} commit(s) of the replay range apply "
+                "exactly the patch the parent landed",
+            )
+    return _Clause(
+        GateOutcome.PASSED,
+        "no prefix of the replay range applies the patch the parent landed",
+    )
+
+
 def _tree_clause(commit: str, child_tip: str, facts: GraphFacts) -> _Clause:
     """Whether the range holds a commit carrying the landed commit's content.
 
@@ -549,6 +598,7 @@ def _replay_range_excludes_landed_gate(inputs: _GateInputs) -> GateResult:
         _suffix_clause(commit, child_tip, contents, without_parent),
         _patch_clause(commit, facts),
         _tree_clause(commit, child_tip, facts),
+        _prefix_clause(commit, child_tip, facts),
     )
     return GateResult(name, clause.outcome, clause.detail)
 

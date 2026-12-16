@@ -35,11 +35,14 @@ from git_donkey.wheresat_records import (
     Unresolved,
 )
 from tests.unit.wheresat_helpers import (
+    BOUNDARY_PATCH,
     CHILD_BELOW,
     CHILD_TIP,
     LANDED,
+    LANDED_PATCH,
     OLD_BASE,
     PARENT_GATES,
+    REPLAY_RANGE,
     Case,
     assessment_of,
     failed_gates,
@@ -50,6 +53,7 @@ from tests.unit.wheresat_spoilers import (
     changed,
     spoiled,
     with_ancestry,
+    with_prefix_patches,
     with_recorded_from,
 )
 
@@ -194,6 +198,63 @@ def test_every_applicable_gate_passing_establishes_the_boundary() -> None:
         "a run that named no parent pull request never consulted one, so the "
         "gates about the parent pull request and its integration do not apply "
         "and are reported as such"
+    )
+
+
+def test_a_replay_prefix_that_applies_the_landed_patch_refuses() -> None:
+    """A prefix of the range re-applying the landed work is landed work.
+
+    The three whole-range checks all miss the case review reproduced: a child
+    range that inherits the old parent's ``a`` beside its own ``c`` reaches none
+    of the rewritten head, its cumulative patch is ``a`` plus ``c`` rather than
+    ``a``, and no commit carries the landed tree ``a`` plus ``b``. A prefix of
+    that range — ``a`` alone — applies exactly the landed patch, and the gate
+    must refuse rather than pass on three whole-range non-matches.
+    """
+    case = changed(with_prefix_patches(REPLAY_RANGE, (LANDED_PATCH, BOUNDARY_PATCH)))
+    assessment = assessment_of(case)
+
+    assert not isinstance(assessment, Established), (
+        "a range whose prefix applies the landed patch must not establish a "
+        f"boundary: {assessment!r}"
+    )
+    assert GateName.REPLAY_RANGE_EXCLUDES_LANDED_WORK in failed_gates(assessment), (
+        f"the refusal must be gate 7: {failed_gates(assessment)}"
+    )
+
+
+def test_a_linear_child_range_still_passes_the_prefix_check() -> None:
+    """The control: no prefix applies the landed patch, so the gate passes.
+
+    Without this the prefix check could refuse every range and still pass the
+    case above.
+    """
+    case = changed(with_prefix_patches(REPLAY_RANGE, ("c" * 40, "d" * 40)))
+    assessment = assessment_of(case)
+
+    assert isinstance(assessment, Established), (
+        "a range whose every prefix differs from the landed patch is clear: "
+        f"{assessment!r}"
+    )
+    assert not failed_gates(assessment), (
+        f"no gate should answer against it: {failed_gates(assessment)}"
+    )
+
+
+def test_an_unchecked_range_is_indeterminate_not_clear() -> None:
+    """A range beyond the window was never scanned, which is not a pass.
+
+    A question not put to Git is not a negative answer, so the gate reports
+    that it could not tell rather than that the range is clear.
+    """
+    case = changed(with_prefix_patches(REPLAY_RANGE, None))
+    assessment = assessment_of(case)
+
+    assert not isinstance(assessment, Established), (
+        f"an unscanned range must not establish a boundary: {assessment!r}"
+    )
+    assert GateName.REPLAY_RANGE_EXCLUDES_LANDED_WORK in undecided_gates(assessment), (
+        f"gate 7 must be unanswered: {undecided_gates(assessment)}"
     )
 
 

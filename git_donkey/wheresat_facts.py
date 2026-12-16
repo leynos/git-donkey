@@ -81,6 +81,9 @@ class _PatchAnswers:
     identifiers: cabc.Mapping[str, str | None]
     landed: str | None
     faults: tuple[str, ...] = ()
+    prefixes: cabc.Mapping[str, tuple[str | None, ...]] = dataclasses.field(
+        default_factory=dict
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -153,6 +156,7 @@ def assemble_facts(
             child_history=history,
             cumulative_patch=patches.identifiers,
             landed_patch=patches.landed,
+            prefix_patches=patches.prefixes,
             record_recorded_from=evidence.recorded_from,
             range_merges=merges.answers,
         ),
@@ -358,7 +362,84 @@ def _patch_answers(
     )
     if fault is not None:
         faults.append(fault.reason)
-    return _PatchAnswers(identifiers=identifiers, landed=patch, faults=tuple(faults))
+    prefixes, prefix_faults = _prefix_answers(
+        context, identifiers=identifiers, child_tip=child_tip
+    )
+    faults.extend(prefix_faults)
+    return _PatchAnswers(
+        identifiers=identifiers,
+        landed=patch,
+        faults=tuple(faults),
+        prefixes=prefixes,
+    )
+
+
+def _prefix_answers(
+    context: CollectionContext,
+    *,
+    identifiers: cabc.Mapping[str, str | None],
+    child_tip: str,
+) -> tuple[cabc.Mapping[str, tuple[str | None, ...]], list[str]]:
+    """Return each replay range's per-prefix patch identifiers, within the window.
+
+    A prefix of the range is the range's first N commits, and its patch is the
+    cumulative change those commits make. Asking every prefix is what catches a
+    range that inherits the parent's landed work beside its own: no whole-range
+    check sees it, but its first commit alone applies exactly what the parent
+    landed.
+
+    A range is scanned only while it is no longer than the run's own window,
+    because a prefix is a diff and a patch identifier per position. A range past
+    the window is left out of the mapping: an absent key is a question never
+    put, which the gate reads as indeterminate rather than as a clear range.
+
+    Returns
+    -------
+    tuple[collections.abc.Mapping[str, tuple[str | None, ...]], list[str]]
+        The prefixes per range key and a reason for every range that could not
+        be scanned.
+
+    """
+    horizon = context.request.heuristic_window
+    answers: dict[str, tuple[str | None, ...]] = {}
+    faults: list[str] = []
+    for commit, identifier in identifiers.items():
+        if identifier is None:
+            continue
+        listed = _prefix_commits(context, commit, child_tip)
+        if listed is None or len(listed) > horizon:
+            continue
+        asked: list[str | None] = []
+        for position in range(1, len(listed) + 1):
+            answer, fault = ask(
+                f"cannot identify the cumulative patch of the first {position} "
+                f"commit(s) of {range_key(commit, child_tip)}",
+                functools.partial(
+                    context.graph.cumulative_patch_identifier,
+                    commit,
+                    listed[position - 1],
+                ),
+            )
+            if fault is not None:
+                faults.append(fault.reason)
+                break
+            asked.append(answer)
+        else:
+            answers[range_key(commit, child_tip)] = tuple(asked)
+    return answers, faults
+
+
+def _prefix_commits(
+    context: CollectionContext, commit: str, child_tip: str
+) -> tuple[str, ...] | None:
+    """Return the replay range's commits oldest first, or ``None`` if unlistable."""
+    answer, fault = ask(
+        f"cannot list the commits of {range_key(commit, child_tip)} for its prefixes",
+        functools.partial(context.graph.commits_in_range, commit, child_tip),
+    )
+    if fault is not None:
+        return None
+    return tuple(answer or ())
 
 
 def _tree_answers(

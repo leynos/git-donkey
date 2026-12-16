@@ -182,18 +182,22 @@ boundary under evaluation.
    parent's old commits reached by nothing, while the landed content survives
    in the range the child would replay. `FAILED` when any check finds landed
    work inside the proposed replay range; `INDETERMINATE` when `PARENT_HEAD` or
-   `LANDED` is unknown, or when the content comparison was never made. The gate
-   is named for what it can actually check: it cannot prove the suffix contains
-   only child work. All three checks compare the whole replay range, so a range
-   that both inherits the old parent's work and adds its own — say an inherited
-   `a` beside a child `c` — matches none of `LANDED`'s three signatures even
-   while the replay would re-apply `a`: the rewritten parent head reaches none
-   of the range, the range's patch is `a` plus `c` rather than `a`, and no
-   commit carries the landed tree `a` plus `b`. Catching that needs a
-   per-prefix patch comparison, which the gate does not make. Its patch
-   comparison is also not injective, and a content match names a commit without
-   deciding that the commit is the boundary. That limitation is why it is one
-   gate among eight rather than the whole answer.
+   `LANDED` is unknown, or when a comparison was never made. Those three checks
+   compare the whole replay range, so a range that both inherits the old
+   parent's work and adds its own — say an inherited `a` beside a child `c` —
+   matches none of `LANDED`'s three signatures even while the replay would
+   re-apply `a`: the rewritten parent head reaches none of the range, the
+   range's patch is `a` plus `c` rather than `a`, and no commit carries the
+   landed tree `a` plus `b`. A fourth check therefore compares each _prefix_ of
+   the range with the landed patch, and a prefix that applies it fails the
+   gate. The prefix check is bounded by the run's `--heuristic-window`, because
+   it is one diff and one patch identifier per position: a range longer than
+   the window is not scanned, and the gate answers `INDETERMINATE` naming the
+   window rather than treating an unscanned range as clear. The gate still
+   cannot prove the suffix contains only child work, its patch comparison is
+   still not injective, and a content match still names a commit without
+   deciding that the commit is the boundary. Those are why it is one gate among
+   eight rather than the whole answer.
 8. **`record-not-superseded`** — applies only to a stack-record candidate. The
    recorded child tip still exists and is an ancestor of the current
    `child_tip`, and no parent integration newer than the record is visible.

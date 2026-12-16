@@ -460,6 +460,13 @@ class GraphFacts:
     range_merges: cabc.Mapping[str, tuple[str, ...]] = dataclasses.field(
         default_factory=dict
     )
+    # The cumulative patch identifier of each prefix of a replay range, keyed
+    # the way the ranges are, one entry per prefix length. A key absent here is
+    # a range whose prefixes were never computed — every range longer than the
+    # run's window — and absent reads as indeterminate, never as a clear range.
+    prefix_patches: cabc.Mapping[str, tuple[str | None, ...]] = dataclasses.field(
+        default_factory=dict
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
