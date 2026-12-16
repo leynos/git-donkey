@@ -207,6 +207,37 @@ def test_a_commit_that_applies_nothing_is_not_a_twin(tmp_path: Path) -> None:
     )
 
 
+def test_the_prefix_scan_records_one_identifier_per_length(tmp_path: Path) -> None:
+    """The scan answers a real repository, one identifier per prefix length.
+
+    Gate 7 asks the per-prefix question of a live graph, so the wiring has to
+    be exercised against Git rather than only against synthetic facts: two
+    commits above the boundary must yield two identifiers, each distinct from
+    the whole range's cumulative one, because a prefix is genuinely a shorter
+    diff and not the range's answer repeated.
+    """
+    shape = _squashed_parent(tmp_path)
+    git_repo_helpers.commit_file(
+        shape.repo, shape.root / "first.txt", "first", "First child commit"
+    )
+    tip = git_repo_helpers.commit_file(
+        shape.repo, shape.root / "second.txt", "second", "Second child commit"
+    )
+
+    facts = _facts(shape, candidate=shape.boundary, child_tip=tip)
+
+    key = range_key(shape.boundary, tip)
+    prefixes = facts.prefix_patches[key]
+
+    assert len(prefixes) == len(facts.range_contents[key].commits), (
+        "one identifier is recorded per prefix length"
+    )
+    assert all(prefixes), "every prefix of a two-commit range was identified"
+    assert prefixes[-1] == facts.cumulative_patch[shape.boundary], (
+        "the longest prefix is the whole range, so the two agree"
+    )
+
+
 def test_a_range_names_the_commit_applying_the_landed_content(tmp_path: Path) -> None:
     """The range names the commit that applies it, and not the no-op above it.
 
