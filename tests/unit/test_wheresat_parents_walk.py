@@ -32,6 +32,7 @@ import pytest
 
 from git_donkey import (
     wheresat_github,
+    wheresat_parents,
 )
 from git_donkey.wheresat_errors import (
     ShallowHistoryError,
@@ -441,18 +442,34 @@ def test_the_window_is_capped_by_the_adapter_ceiling(
 
     ask(
         boundary_request(),
-        search_bounds(limit=wheresat_github.ASSOCIATION_SEARCH_LIMIT * 10),
+        search_bounds(limit=wheresat_parents.SEARCH_CEILING * 10),
         run=Run(
             history=history,
             opener=Opener(forge=Forge(page=association_page({CHILD_TIP: ()}))),
         ),
     )
 
-    assert history.limits == [wheresat_github.ASSOCIATION_SEARCH_LIMIT + 1], (
-        "the search should be bounded by the adapter's ceiling"
+    assert history.limits == [wheresat_parents.SEARCH_CEILING + 1], (
+        "the search is bounded by the domain's own ceiling, not the adapter's"
     )
     assert history.revisions == [CHILD_TIP], (
         "the bounded history should still be read from the child's tip"
+    )
+
+
+def test_the_domain_ceiling_matches_the_adapter_endpoint_limit() -> None:
+    """The two ceilings are one number, and this is what keeps them equal.
+
+    The domain clamps its own ``SEARCH_CEILING`` and the adapter clamps its own
+    endpoint limit; keeping the domain out of the adapter's constant is the
+    point. Two separately-declared numbers can drift, so the drift is what this
+    pins: a run must never ask the forge for more commits than it will examine.
+    """
+    assert (
+        wheresat_parents.SEARCH_CEILING == wheresat_github.ASSOCIATION_SEARCH_LIMIT
+    ), (
+        "the domain's search ceiling and the adapter's endpoint limit are one "
+        "number, and must move together"
     )
 
 

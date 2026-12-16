@@ -66,7 +66,6 @@ from git_donkey.wheresat_errors import (
     WheresatGraphError,
 )
 from git_donkey.wheresat_gates import short_commit
-from git_donkey.wheresat_github import ASSOCIATION_SEARCH_LIMIT
 from git_donkey.wheresat_ladder import (
     LadderReads,
     ParentIdentification,
@@ -74,6 +73,14 @@ from git_donkey.wheresat_ladder import (
     answered,
     faulted,
 )
+
+SEARCH_CEILING: typ.Final = 20
+"""How many of the child's commits one search may examine.
+
+A ceiling, not a default: ``--limit`` may ask for fewer and not for more. The
+adapter carries its own endpoint limit and a test keeps the two equal, so the
+domain clamps its own number and a transport change is not a rule here.
+"""
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -357,7 +364,7 @@ def _window(
         The commits to ask about, newest first, or the refusal to report.
 
     """
-    window = min(max(limit, 1), ASSOCIATION_SEARCH_LIMIT)
+    window = min(max(limit, 1), SEARCH_CEILING)
     try:
         history = graph.history(request.child_tip, limit=window + 1)
     except ShallowHistoryError as exc:
