@@ -241,6 +241,33 @@ def test_a_linear_child_range_still_passes_the_prefix_check() -> None:
     )
 
 
+def test_a_prefix_with_no_patch_is_a_non_match_not_an_unknown() -> None:
+    """A prefix whose diff holds no hunks applies nothing, so it cannot match.
+
+    ``git patch-id`` answers nothing for a diff with no hunks — a commit that
+    changes nothing, or a change such as a file's mode alone. That is a
+    comparison the run did make and which found no patch, so it is a non-match
+    and not a question it failed to put. Reading it as unknown would make every
+    range containing an empty commit indeterminate, which is a false refusal.
+    """
+    case = changed(with_prefix_patches(REPLAY_RANGE, (None, BOUNDARY_PATCH)))
+    assessment = assessment_of(case)
+
+    assert isinstance(assessment, Established), (
+        f"a range whose only odd prefix is a no-op is still clear: {assessment!r}"
+    )
+
+
+def test_a_blank_prefix_identifier_is_a_non_match_too() -> None:
+    """A blank identifier is the same absence as ``None``, read the same way."""
+    case = changed(with_prefix_patches(REPLAY_RANGE, ("", BOUNDARY_PATCH)))
+    assessment = assessment_of(case)
+
+    assert isinstance(assessment, Established), (
+        f"a blank identifier applies no patch either: {assessment!r}"
+    )
+
+
 def test_an_unchecked_range_is_indeterminate_not_clear() -> None:
     """A range beyond the window was never scanned, which is not a pass.
 

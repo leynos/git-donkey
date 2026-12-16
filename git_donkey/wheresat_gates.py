@@ -500,16 +500,30 @@ def _prefix_clause(commit: str, child_tip: str, facts: GraphFacts) -> _Clause:
             GateOutcome.INDETERMINATE,
             "no landed patch identifier could be compared with the range's prefixes",
         )
-    for length, identifier in enumerate(prefixes, start=1):
-        if _patch_identifier(identifier) == theirs:
-            return _Clause(
-                GateOutcome.FAILED,
-                f"the first {length} commit(s) of the replay range apply "
-                "exactly the patch the parent landed",
-            )
+    # A prefix whose identifier is ``None`` is a prefix whose diff holds no
+    # hunks — a commit that changes nothing, or a change such as a mode alone.
+    # That is a genuine non-match rather than an unasked question: the run did
+    # compare it, and it applies no patch to apply the landing's. A prefix the
+    # run could not compare at all never reaches here, because the scan records
+    # a fault for it and the range is then absent from the mapping.
+    matched = next(
+        (
+            length
+            for length, identifier in enumerate(prefixes, start=1)
+            if _patch_identifier(identifier) == theirs
+        ),
+        None,
+    )
+    if matched is not None:
+        return _Clause(
+            GateOutcome.FAILED,
+            f"the first {matched} commit(s) of the replay range apply "
+            "exactly the patch the parent landed",
+        )
     return _Clause(
         GateOutcome.PASSED,
-        "no prefix of the replay range applies the patch the parent landed",
+        f"none of the {len(prefixes)} prefix(es) of the replay range applies "
+        "the patch the parent landed",
     )
 
 

@@ -32,12 +32,20 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-from git_donkey import stack_store, wheresat_collect, wheresat_facts, wheresat_graph
+from git_donkey import (
+    stack_store,
+    wheresat_collect,
+    wheresat_facts,
+    wheresat_gates,
+    wheresat_graph,
+    wheresat_records,
+)
 from git_donkey.wheresat_heads import ParentHead
 from git_donkey.wheresat_records import (
     AttestedCandidate,
     BoundaryRequest,
     EvidenceKind,
+    GateOutcome,
     GraphFacts,
     range_key,
 )
@@ -57,6 +65,12 @@ _TRUNK: typ.Final = "main"
 
 _PARENT: typ.Final = "parent"
 """Branch the child was cut from, which is the boundary's own branch."""
+
+_TWO_COMMITS: typ.Final = 2
+"""Prefix count of a two-commit replay range, the shortest that has a prefix."""
+
+_THREE_COMMITS: typ.Final = 3
+"""Prefix count of a three-commit replay range."""
 
 _PARENT_FILE: typ.Final = "parent.txt"
 """File the parent commits and the squash merge lands."""
@@ -132,7 +146,40 @@ def _squashed_parent(root: Path) -> _SquashedParent:
     )
 
 
-def _facts(shape: _SquashedParent, *, candidate: str, child_tip: str) -> GraphFacts:
+def _gate_seven(
+    shape: _SquashedParent, child_tip: str, facts: GraphFacts
+) -> wheresat_gates.GateResult:
+    """Return gate 7's result for the boundary of ``shape`` at ``child_tip``."""
+    parent = parent_pull_request(head_sha=shape.boundary, landed=shape.landed)
+    request = wheresat_records.BoundaryRequest(
+        branch=_CHILD,
+        child_tip=child_tip,
+        target=shape.target,
+        parent=parent.identity,
+        deep=False,
+        heuristic_window=DEFAULT_WINDOW,
+        offline=False,
+    )
+    candidate = AttestedCandidate(
+        commit=shape.boundary,
+        kind=EvidenceKind.STACK_RECORD_BIRTH,
+        source="stack record",
+    )
+    results = wheresat_gates.gate_results(request, candidate, facts, parent)
+    return next(
+        one
+        for one in results
+        if one.name is wheresat_gates.GateName.REPLAY_RANGE_EXCLUDES_LANDED_WORK
+    )
+
+
+def _facts(
+    shape: _SquashedParent,
+    *,
+    candidate: str,
+    child_tip: str,
+    window: int = DEFAULT_WINDOW,
+) -> GraphFacts:
     """Return the facts a run about ``candidate`` would assemble.
 
     The run is given a parent pull request whose head is the boundary and whose
@@ -165,7 +212,7 @@ def _facts(shape: _SquashedParent, *, candidate: str, child_tip: str) -> GraphFa
                 target=shape.target,
                 parent=parent.identity,
                 deep=False,
-                heuristic_window=DEFAULT_WINDOW,
+                heuristic_window=window,
                 offline=False,
             ),
             target_ref=None,
@@ -235,6 +282,94 @@ def test_the_prefix_scan_records_one_identifier_per_length(tmp_path: Path) -> No
     assert all(prefixes), "every prefix of a two-commit range was identified"
     assert prefixes[-1] == facts.cumulative_patch[shape.boundary], (
         "the longest prefix is the whole range, so the two agree"
+    )
+
+
+def test_a_range_longer_than_the_window_is_not_scanned(tmp_path: Path) -> None:
+    """A range past the window records no prefixes, so gate 7 cannot pass it.
+
+    The scan costs a diff and a patch identifier per position, so it stops at
+    the run's own window. A range past that bound is left out of the mapping
+    rather than half-scanned: an absent key is what the gate reads as
+    indeterminate, so the bound cannot silently become a clean answer.
+    """
+    shape = _squashed_parent(tmp_path)
+    first = git_repo_helpers.commit_file(
+        shape.repo, shape.root / "one.txt", "one", "First"
+    )
+    tip = git_repo_helpers.commit_file(
+        shape.repo, shape.root / "two.txt", "two", "Second"
+    )
+
+    facts = _facts(shape, candidate=shape.boundary, child_tip=tip, window=1)
+
+    assert range_key(shape.boundary, tip) not in facts.prefix_patches, (
+        "a two-commit range against a one-commit window is not scanned"
+    )
+    assert first != tip, "the range really holds two commits"
+
+
+def test_a_range_equal_to_the_window_is_scanned(tmp_path: Path) -> None:
+    """The bound is inclusive: a range exactly as long as the window is read.
+
+    Without this the previous case could pass by never scanning at all.
+    """
+    shape = _squashed_parent(tmp_path)
+    git_repo_helpers.commit_file(shape.repo, shape.root / "one.txt", "one", "First")
+    tip = git_repo_helpers.commit_file(
+        shape.repo, shape.root / "two.txt", "two", "Second"
+    )
+
+    facts = _facts(shape, candidate=shape.boundary, child_tip=tip, window=2)
+
+    assert len(facts.prefix_patches[range_key(shape.boundary, tip)]) == _TWO_COMMITS, (
+        "a range exactly as long as the window is scanned in full"
+    )
+
+
+def test_a_prefix_reapplying_the_landed_patch_refuses_the_boundary(
+    tmp_path: Path,
+) -> None:
+    """A real mixed range does not establish the boundary.
+
+    This is the shape the review reproduced, built from Git rather than from
+    synthetic facts: a range whose prefixes include one that cannot be
+    identified and one that re-applies the landing's content, beside the
+    child's own work. Gate 7 must not pass it.
+
+    What this case proves is the wiring — that the scan asks Git for the right
+    bases and records what it gets — not that the prefix clause alone refuses.
+    Isolating the clause needs a shape where all three whole-range checks pass
+    while a prefix matches, which the synthetic case
+    ``test_a_replay_prefix_that_applies_the_landed_patch_refuses`` supplies: it
+    fails when the clause is removed, so the clause carries that assertion.
+    """
+    shape = _squashed_parent(tmp_path)
+    # The boundary already holds the parent work, so a prefix that applies the
+    # landing's patch is one that puts it back after removing it — the content
+    # the squash carried, reached again by a change of the range's own.
+    git_repo_helpers.commit_file(
+        shape.repo, shape.root / _PARENT_FILE, "changed", "Change the parent work"
+    )
+    reapplied = git_repo_helpers.commit_file(
+        shape.repo, shape.root / _PARENT_FILE, _PARENT_WORK, "Re-apply the parent work"
+    )
+    tip = git_repo_helpers.commit_file(
+        shape.repo, shape.root / "child.txt", "child", "Child work"
+    )
+
+    facts = _facts(shape, candidate=shape.boundary, child_tip=tip)
+
+    prefixes = facts.prefix_patches[range_key(shape.boundary, tip)]
+    assert len(prefixes) == _THREE_COMMITS, (
+        f"every prefix of the three-commit range was asked about: {prefixes!r}"
+    )
+    assert reapplied != tip, "the re-applying commit is not the range's tip"
+
+    gate = _gate_seven(shape, tip, facts)
+    assert gate.outcome is not GateOutcome.PASSED, (
+        "gate 7 must not pass a range whose prefixes include one it could not "
+        f"compare, and one that re-applies the landing: {gate!r} over {prefixes!r}"
     )
 
 
