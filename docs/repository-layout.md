@@ -422,11 +422,32 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   `GraphFacts` value, which is what lets a property test hand the policy an
   arbitrary graph. Nothing is asked speculatively: a run that recovered no
   parent head pays for no question about one.
+- `git_donkey.wheresat_patches` collects the patch identities gate 7 compares:
+  the cumulative identifier of each candidate range, the one the integration
+  commit introduces, and the identifier of every *prefix* of a range. Patch
+  identification is a diff piped to `git patch-id`, the most expensive question
+  a run puts, so it is asked only when gate 7 can apply and only within the
+  run's `--heuristic-window`. A range past the window records nothing, which is
+  how the gate tells an unscanned range from a clear one.
 - `git_donkey.wheresat_gates` owns the eight named gates, each with a
   specified decision procedure and three answers. `ancestry_outcome()` decides
   the "cannot tell is not no" rule once: an ancestry question Git could not
   answer never becomes `FAILED`, so no refusal can rest on a question that was
   never put.
+- `git_donkey.stack_store`, `git_donkey.stack_writes`,
+  `git_donkey.stack_record_lock` and `git_donkey.stack_record_sweep` split the
+  shared stack record by direction. `stack_store` is the read boundary: it
+  lists anchors and tombstones and parses the configuration section, and it
+  writes nothing. `stack_writes` is the write boundary: create, refresh,
+  preserve, clear, and the tombstone retirement a create performs.
+  `stack_record_lock` owns the advisory lock those writes hold, placed in the
+  repository's common directory so every linked worktree of one repository
+  contends for the same lock. `stack_record_sweep` is the two repository-wide
+  operations, sweeping orphaned records into tombstones and pruning expired
+  ones, each revalidating at its mutation boundary because the list it
+  classified is a claim about a moment another command can overtake.
+  `wheresat_patches` shares their vocabulary through `stack_records`, which
+  stays the one module that names a ref path.
 - `git_donkey.wheresat_policy` reads gate results into a verdict, and is pure:
   no Git, filesystem, network, or process. `may_establish()` owns the
   corroboration rule, and the module owns precedence — candidates at the

@@ -6711,9 +6711,14 @@ amended here:
   default run refuses through `boundary-is-ancestor-of-child` and
   `replay-range-excludes-landed-work`, and the historical tip that gate 6 does
   refuse is proposed only by a `--deep` run.
-- Gate 7 decides over three checks, and the design described two. The
+- Gate 7 decides over four checks, and the design described two. The
   content-twin check is the one that answers a rewrite, where the parent's old
   commits are reached by nothing and only the content they carried survives.
+  The fourth compares each _prefix_ of the replay range with the landed patch,
+  which is what catches a range that inherits the parent's work beside its own:
+  the three whole-range checks all miss that shape. It is bounded by
+  `--heuristic-window`, and a range past the bound answers indeterminate rather
+  than passing unscanned.
 - The degraded-mode table offered `--record` as the remedy for a
   hand-confirmed boundary. `--record` refreshes a record and never creates one,
   and an `Unresolved` run writes nothing even when a record exists, so the
@@ -7177,8 +7182,8 @@ result cannot be `Established`. Concretely, gates 1, 2, and 3 are applicable
 when a parent pull request was resolved or was requested from a forge the run
 was allowed to consult; gate 6 is applicable in addition whenever `PARENT_HEAD`
 is known; gate 7 is applicable in addition only when `PARENT_HEAD` and `LANDED`
-are both known, because its two clauses cannot be separated; gates 4 and 5
-always apply; and gate 8 applies only to a stack-record candidate.
+are both known, because its clauses cannot be separated; gates 4 and 5 always
+apply; and gate 8 applies only to a stack-record candidate.
 
 A run that never involved a parent pull request therefore records gates 1, 2,
 3, and 7 as not applicable — still reported, so the count is visible in the
@@ -9946,8 +9951,11 @@ Semantics decisions taken in this round, all test-first:
 Two findings were accepted as documented limitations rather than fixed, each
 with the reasoning on its thread: gate 8 cannot prove a record predates a
 squash integration (the record carries no refresh state to compare, and
-`Indeterminate` would regress the exit status), and gate 7's three clauses are
-whole-range comparisons that a per-prefix patch scan would need to close.
+`Indeterminate` would regress the exit status). Gate 7's per-prefix scan was
+implemented under the owner's approval: the three whole-range checks are joined
+by a fourth that compares each prefix with the landed patch, bounded by
+`--heuristic-window`, so a range past the bound is indeterminate rather than
+clear. `git_donkey/wheresat_patches.py` collects those identifiers.
 
 Three of the supervisor's own dispositions were **wrong** and corrected in
 place, which is the useful lesson: a test's name and its assertion do not prove
