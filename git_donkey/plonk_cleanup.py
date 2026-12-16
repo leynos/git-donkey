@@ -416,7 +416,15 @@ def _tally_candidate(
     tally.removal_evidence.append(
         _RemovalEvidence(pair.candidate.worktree_path, pair.evidence)
     )
-    branch_name = pair.candidate.branch_name
+    _tally_branch(tally, pair.candidate.branch_name, outcome)
+
+
+def _tally_branch(
+    tally: _CleanupTally,
+    branch_name: str,
+    outcome: _CandidateOutcome,
+) -> None:
+    """Record what happened to one branch, once however many worktrees held it."""
     if outcome.branch_removed and not outcome.record_cleared:
         tally.uncleared_records.append(branch_name)
     if outcome.entombed and branch_name not in tally.entombed_branches:
