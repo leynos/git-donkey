@@ -31,6 +31,7 @@ from git_donkey.wheresat_collect import (
     Fault,
     ask,
 )
+from git_donkey.wheresat_patches import _patch_answers
 from git_donkey.wheresat_records import (
     Ancestry,
     CommitRange,
@@ -72,18 +73,6 @@ class _RangeAnswers:
     contents: cabc.Mapping[str, CommitRange]
     without_parent: cabc.Mapping[str, CommitRange]
     faults: tuple[str, ...] = ()
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class _PatchAnswers:
-    """The cumulative patch identifiers read, and those that could not be read."""
-
-    identifiers: cabc.Mapping[str, str | None]
-    landed: str | None
-    faults: tuple[str, ...] = ()
-    prefixes: cabc.Mapping[str, tuple[str | None, ...]] = dataclasses.field(
-        default_factory=dict
-    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -142,7 +131,9 @@ def assemble_facts(
 
     ancestry = _ancestry_answers(context, evidence)
     ranges = _replay_ranges(context, evidence)
-    patches = _patch_answers(context, evidence)
+    patches = _patch_answers(
+        context, landed=_landed(context), commits=_commits(evidence)
+    )
     trees = _tree_answers(context, evidence, ranges.contents)
     merges = _merge_answers(context, evidence)
     return CollectedFacts(
@@ -316,130 +307,6 @@ def _range_of(
     if fault is not None:
         return CommitRange(()), fault.reason
     return CommitRange(tuple(answer or ())), None
-
-
-def _patch_answers(
-    context: CollectionContext, evidence: CollectedEvidence
-) -> _PatchAnswers:
-    """Return the cumulative patch identifiers gate 7 compares.
-
-    The candidate's side is the cumulative change from the child's tip to the
-    candidate, and the other side is the change the integration commit itself
-    introduces against its first parent. Both are asked for only when gate 7
-    can apply, because patch identification is the most expensive question the
-    run can put.
-
-    Returns
-    -------
-    _PatchAnswers
-        The cumulative identifier per candidate commit, the identifier of the
-        patch the integration commit introduces, and a reason for every
-        identifier that could not be computed.
-
-    """
-    landed = _landed(context)
-    if landed is None or evidence.parent_head is None:
-        return _PatchAnswers(identifiers={}, landed=None)
-    child_tip = context.request.child_tip
-    identifiers: dict[str, str | None] = {}
-    faults: list[str] = []
-    for commit in _commits(evidence):
-        answer, fault = ask(
-            f"cannot identify the cumulative patch {range_key(commit, child_tip)}",
-            functools.partial(
-                context.graph.cumulative_patch_identifier, commit, child_tip
-            ),
-        )
-        if fault is not None:
-            faults.append(fault.reason)
-        else:
-            identifiers[commit] = answer
-    patch, fault = ask(
-        f"cannot identify the patch {landed} introduces",
-        functools.partial(
-            context.graph.cumulative_patch_identifier, f"{landed}^", landed
-        ),
-    )
-    if fault is not None:
-        faults.append(fault.reason)
-    prefixes, prefix_faults = _prefix_answers(
-        context, identifiers=identifiers, child_tip=child_tip
-    )
-    faults.extend(prefix_faults)
-    return _PatchAnswers(
-        identifiers=identifiers,
-        landed=patch,
-        faults=tuple(faults),
-        prefixes=prefixes,
-    )
-
-
-def _prefix_answers(
-    context: CollectionContext,
-    *,
-    identifiers: cabc.Mapping[str, str | None],
-    child_tip: str,
-) -> tuple[cabc.Mapping[str, tuple[str | None, ...]], list[str]]:
-    """Return each replay range's per-prefix patch identifiers, within the window.
-
-    A prefix of the range is the range's first N commits, and its patch is the
-    cumulative change those commits make. Asking every prefix is what catches a
-    range that inherits the parent's landed work beside its own: no whole-range
-    check sees it, but its first commit alone applies exactly what the parent
-    landed.
-
-    A range is scanned only while it is no longer than the run's own window,
-    because a prefix is a diff and a patch identifier per position. A range past
-    the window is left out of the mapping: an absent key is a question never
-    put, which the gate reads as indeterminate rather than as a clear range.
-
-    Returns
-    -------
-    tuple[collections.abc.Mapping[str, tuple[str | None, ...]], list[str]]
-        The prefixes per range key and a reason for every range that could not
-        be scanned.
-
-    """
-    horizon = context.request.heuristic_window
-    answers: dict[str, tuple[str | None, ...]] = {}
-    faults: list[str] = []
-    for commit, identifier in identifiers.items():
-        if identifier is None:
-            continue
-        listed = _prefix_commits(context, commit, child_tip)
-        if listed is None or len(listed) > horizon:
-            continue
-        asked: list[str | None] = []
-        for position in range(1, len(listed) + 1):
-            answer, fault = ask(
-                f"cannot identify the cumulative patch of the first {position} "
-                f"commit(s) of {range_key(commit, child_tip)}",
-                functools.partial(
-                    context.graph.cumulative_patch_identifier,
-                    commit,
-                    listed[position - 1],
-                ),
-            )
-            if fault is not None:
-                faults.append(fault.reason)
-                break
-            asked.append(answer)
-        else:
-            answers[range_key(commit, child_tip)] = tuple(asked)
-    return answers, faults
-
-
-def _prefix_commits(
-    context: CollectionContext, commit: str, child_tip: str
-) -> tuple[str, ...] | None:
-    """Return the replay range's commits oldest first, or ``None`` if unlistable."""
-    answer, fault = ask(
-        f"cannot list the commits of {range_key(commit, child_tip)} for its prefixes",
-        functools.partial(context.graph.commits_in_range, commit, child_tip),
-    )
-    if fault is not None:
-        return None
-    return tuple(answer or ())
 
 
 def _tree_answers(
