@@ -33,7 +33,7 @@ from __future__ import annotations
 import typing as typ
 
 from git_donkey import (
-    stack_store,
+    stack_record_ports,
     wheresat_shared_record,
 )
 from tests.unit.wheresat_helpers import (
@@ -46,7 +46,6 @@ from tests.unit.wheresat_parents_corpus import (
     CHILD_IDENTITY,
     DECOY_IDENTITY,
     OTHER_BOUNDARY,
-    PARENT_IDENTIFICATION,
     PARENT_IDENTITY,
     SILENT_BODY,
 )
@@ -69,12 +68,8 @@ from tests.unit.wheresat_parents_record import Records, born_on, stacked_on
 if typ.TYPE_CHECKING:
     from syrupy.assertion import SnapshotAssertion
 
-    from tests.observability_helpers import RecordingRecorder
 
-
-def test_the_childs_own_record_names_the_parent_before_the_search(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_the_childs_own_record_names_the_parent_before_the_search() -> None:
     """A record written after the parent was opened answers the question outright."""
     forge = Forge(
         payloads={PARENT_IDENTITY: parent_payload()},
@@ -102,9 +97,7 @@ def test_the_childs_own_record_names_the_parent_before_the_search(
     assert not forge.bodies_read, "no body should be read once the record answers"
 
 
-def test_a_record_that_names_a_branch_leaves_the_search_to_answer(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_record_that_names_a_branch_leaves_the_search_to_answer() -> None:
     """A record written at birth names a branch, and a branch is not a pull request."""
     forge = Forge(
         payloads={
@@ -136,9 +129,7 @@ def test_a_record_that_names_a_branch_leaves_the_search_to_answer(
     assert identified.faults == (), "a record naming a branch is not a fault"
 
 
-def test_a_record_that_cannot_be_read_does_not_fault_the_ladder(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_record_that_cannot_be_read_does_not_fault_the_ladder() -> None:
     """The collection phase reports a broken record; the ladder must not also."""
     forge = Forge(
         payloads={
@@ -152,7 +143,9 @@ def test_a_record_that_cannot_be_read_does_not_fault_the_ladder(
             CHILD_BELOW: (PARENT_IDENTITY,),
         }),
     )
-    records = Records(refusal=stack_store.StackRecordError("the anchor disagrees"))
+    records = Records(
+        refusal=stack_record_ports.StackRecordError("the anchor disagrees")
+    )
 
     identified = ask(
         boundary_request(),
@@ -173,9 +166,7 @@ def test_a_record_that_cannot_be_read_does_not_fault_the_ladder(
     )
 
 
-def test_no_record_is_read_when_the_run_may_not_ask_the_forge(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_no_record_is_read_when_the_run_may_not_ask_the_forge() -> None:
     """A run that may not act on a record's address has no reason to read it."""
     records = Records(record=stacked_on(PARENT_IDENTITY))
     opener = Opener(forge=Forge())
@@ -193,9 +184,7 @@ def test_no_record_is_read_when_the_run_may_not_ask_the_forge(
     assert not opener.opened, "an offline run should not open the forge"
 
 
-def test_the_childs_body_names_the_parent_when_no_stack_does(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_the_childs_body_names_the_parent_when_no_stack_does() -> None:
     """A claim pasted into the child's body is a rung, and it rides to collection."""
     forge = Forge(
         payloads={
@@ -232,9 +221,7 @@ def test_the_childs_body_names_the_parent_when_no_stack_does(
     assert identified.error_kind is None, "a claim this run can take up is no fault"
 
 
-def test_a_body_that_claims_nothing_leaves_the_walk_to_continue(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_body_that_claims_nothing_leaves_the_walk_to_continue() -> None:
     """Prose that names no label is not a claim, and not a fault either."""
     forge = Forge(
         payloads={
@@ -267,9 +254,7 @@ def test_a_body_that_claims_nothing_leaves_the_walk_to_continue(
     )
 
 
-def test_a_body_that_cannot_be_read_stops_the_ladder(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_body_that_cannot_be_read_stops_the_ladder() -> None:
     """A claim this run cannot take up is a fault, not a reason to walk on."""
     half = shared_body(PARENT_IDENTITY.number).splitlines()[0]
     forge = Forge(
@@ -302,13 +287,12 @@ def test_a_body_that_cannot_be_read_stops_the_ladder(
     assert DECOY_IDENTITY not in forge.read, (
         "the walk should stop rather than fall back to a weaker rung"
     )
-    assert recording_recorder.outcomes(PARENT_IDENTIFICATION) == ["unavailable"], (
+    assert identified.outcome == "unavailable", (
         "the unanswered question should be recorded as such"
     )
 
 
 def test_a_body_that_supports_several_readings_names_every_reading(
-    recording_recorder: RecordingRecorder,
     snapshot: SnapshotAssertion,
 ) -> None:
     """A disagreement is reported with every reading rather than resolved.

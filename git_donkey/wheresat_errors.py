@@ -22,6 +22,25 @@ is the whole of what an operator has to act on.
 
 from __future__ import annotations
 
+import typing as typ
+
+type FailureClass = typ.Literal[
+    "git_command_error",
+    "shallow_history",
+    "stack_record_malformed",
+    "github_api_error",
+    "credential_unavailable",
+    "search_incomplete",
+]
+"""The bounded class of a failure the boundary search can report.
+
+The domain's own vocabulary, so the modules that decide what a question could
+not answer do not import the observability layer. The run maps each class to
+the recorder's :data:`~git_donkey.observability.ErrorKind` at the boundary, so
+the two vocabularies are checked against each other where a record is made and
+never inside a pure decision.
+"""
+
 
 class WheresatGraphError(RuntimeError):
     """A question the repository could not answer.

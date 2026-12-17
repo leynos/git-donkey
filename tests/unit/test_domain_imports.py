@@ -1,0 +1,165 @@
+"""The pure domain modules import no Git, filesystem, or observability layer.
+
+The boundary the domain draws is what makes the forensic paths testable without
+a repository: a value type or a decision module may read only the standard
+library's pure modules and other pure ``git_donkey`` modules. A module that
+reaches for GitPython, a filesystem, a socket, a subprocess, or the recorder has
+crossed into the adapter layer and belongs in ``stack_store``,
+``stack_writes``, ``wheresat_graph``, ``wheresat_github``, or ``wheresat``.
+
+The check reads each module's source with ``ast`` and considers only imports
+that run at import time — a ``TYPE_CHECKING`` block may name an adapter because
+it is erased before execution. The module list is explicit, so adding a new
+pure module is a deliberate edit here rather than a silent exception.
+"""
+
+from __future__ import annotations
+
+import ast
+import typing as typ
+from pathlib import Path
+
+import pytest
+
+from git_donkey import stack_record_git, stack_records
+
+_PACKAGE = Path(__file__).resolve().parents[2] / "git_donkey"
+
+_FORBIDDEN_ROOTS: typ.Final = frozenset({
+    "git",
+    "github3",
+    "requests",
+    "urllib",
+    "socket",
+    "subprocess",
+    "shutil",
+    "tempfile",
+    "pathlib",
+    "os",
+    "git_donkey.observability",
+    "git_donkey.stack_store",
+    "git_donkey.stack_writes",
+    "git_donkey.wheresat_graph",
+    "git_donkey.wheresat_github",
+    "git_donkey.wheresat_writes",
+    "git_donkey.wheresat_refs",
+    "git_donkey.wheresat_worktrees",
+    "git_donkey.wheresat_shallowness",
+    "git_donkey.wheresat_merges",
+    "git_donkey.wheresat_diffs",
+})
+
+_PURE_MODULES: typ.Final = (
+    "stack_records",
+    "stack_record_git",
+    "stack_record_ports",
+    "wheresat_records",
+    "wheresat_errors",
+    "wheresat_faults",
+    "wheresat_landed",
+    "wheresat_shared_record",
+    "wheresat_gates",
+    "wheresat_policy",
+    "wheresat_ladder",
+    "wheresat_heads",
+    "wheresat_parents",
+    "wheresat_collect",
+    "wheresat_deep",
+    "wheresat_patches",
+    "wheresat_facts",
+    "wheresat_report",
+)
+
+
+def _is_type_checking(test: ast.expr) -> bool:
+    """Return whether an ``if`` test names ``TYPE_CHECKING``."""
+    match test:
+        case ast.Name(id="TYPE_CHECKING"):
+            return True
+        case ast.Attribute(attr="TYPE_CHECKING"):
+            return True
+        case _:
+            return False
+
+
+class _RuntimeImports(ast.NodeVisitor):
+    """Collect import names outside ``TYPE_CHECKING`` blocks."""
+
+    def __init__(self) -> None:
+        """Start with no imports collected."""
+        self.names: set[str] = set()
+
+    def visit_If(self, node: ast.If) -> None:
+        """Walk an ordinary ``if`` body but skip a ``TYPE_CHECKING`` block."""
+        if _is_type_checking(node.test):
+            for other in node.orelse:
+                self.visit(other)
+            return
+        self.generic_visit(node)
+
+    def visit_Import(self, node: ast.Import) -> None:
+        """Record a plain import."""
+        self.names.update(alias.name for alias in node.names)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        """Record a from-import as both module and member paths."""
+        if node.module is None or node.level:
+            return
+        self.names.add(node.module)
+        self.names.update(f"{node.module}.{alias.name}" for alias in node.names)
+
+
+def _runtime_imports(path: Path) -> set[str]:
+    """Return the modules a source file imports at runtime."""
+    visitor = _RuntimeImports()
+    visitor.visit(ast.parse(path.read_text(encoding="utf-8")))
+    return visitor.names
+
+
+def _forbidden(modules: set[str]) -> list[str]:
+    """Return the imported names that cross the domain boundary."""
+    return sorted(
+        name
+        for name in modules
+        if any(name == root or name.startswith(f"{root}.") for root in _FORBIDDEN_ROOTS)
+    )
+
+
+@pytest.mark.parametrize("module", _PURE_MODULES)
+def test_a_pure_domain_module_imports_no_adapter_at_runtime(module: str) -> None:
+    """A pure module's source reaches no Git, filesystem, or observability module."""
+    imports = _runtime_imports(_PACKAGE / f"{module}.py")
+
+    crossing = _forbidden(imports)
+
+    assert not crossing, (
+        f"{module} imports adapter-layer module(s) {crossing}: move the call to "
+        "the orchestrator or return a value the adapter records"
+    )
+
+
+def test_the_domain_modules_hold_no_recorder_calls() -> None:
+    """The recorder is reached only from the orchestrator and the write adapter."""
+    for module in ("wheresat_ladder", "wheresat_collect", "wheresat_faults"):
+        source = (_PACKAGE / f"{module}.py").read_text(encoding="utf-8")
+        assert "get_recorder" not in source, f"{module} should not emit observations"
+
+
+def test_the_git_adapter_module_holds_the_ref_vocabulary() -> None:
+    """The vocabulary moved out of the domain lives in the Git adapter module."""
+    for name in (
+        "BASE_NAMESPACE",
+        "TOMBSTONE_NAMESPACE",
+        "base_ref_path",
+        "tombstone_ref_path",
+        "encode_ref_component",
+        "decode_ref_component",
+        "validate_ref_component",
+        "ref_component_rejection",
+        "RecordKey",
+        "record_values",
+    ):
+        assert hasattr(stack_record_git, name), f"the adapter should hold {name}"
+        assert not hasattr(stack_records, name), (
+            f"the domain should no longer name {name}"
+        )

@@ -148,6 +148,8 @@ def assemble_facts(
             cumulative_patch=patches.identifiers,
             landed_patch=patches.landed,
             prefix_patches=patches.prefixes,
+            landed_changes=patches.landed_changes,
+            prefix_changes=patches.prefix_changes,
             record_recorded_from=evidence.recorded_from,
             range_merges=merges.answers,
         ),

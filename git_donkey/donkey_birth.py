@@ -21,7 +21,13 @@ from __future__ import annotations
 from git import GitCommandError
 from git.exc import BadName
 
-from git_donkey import donkey_worktrees, helpers, stack_records, stack_writes
+from git_donkey import (
+    donkey_worktrees,
+    helpers,
+    stack_record_git,
+    stack_records,
+    stack_writes,
+)
 from git_donkey.donkey_context import _Base, _DonkeyContext, _Trunk
 
 
@@ -282,7 +288,7 @@ def _stack_context(
     # turn a working creation into a reported refusal.
     if not base.is_branch:
         return None
-    if stack_records.ref_component_rejection(base.ref) is not None:
+    if stack_record_git.ref_component_rejection(base.ref) is not None:
         return None
     if not stack_records.should_record(base.ref, base.commit, trunk.ref, trunk.commit):
         return None

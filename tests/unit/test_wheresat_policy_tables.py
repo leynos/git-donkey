@@ -13,8 +13,6 @@ is in the sibling policy suites.
 from __future__ import annotations
 
 from git_donkey.wheresat_records import (
-    EXIT_CODES,
-    EXIT_USAGE,
     TIERS,
     Established,
     EvidenceKind,
@@ -22,6 +20,7 @@ from git_donkey.wheresat_records import (
     Indeterminate,
     Unresolved,
 )
+from git_donkey.wheresat_report import EXIT_CODES, EXIT_USAGE
 
 # The tier of every evidence kind, as the boundary decision record fixes it.
 _EXPECTED_TIERS = {

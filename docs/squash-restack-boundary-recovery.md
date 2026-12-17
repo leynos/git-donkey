@@ -171,31 +171,41 @@ boundary under evaluation.
    instead. `PARENT_HEAD` is sought in order: the fetched pull request head,
    the tombstone `git plonk` wrote for the parent, then the parent's
    remote-tracking ref.
-7. **`replay-range-excludes-landed-work`** — three checks, of which the gate
+7. **`replay-range-excludes-landed-work`** — four checks, of which the gate
    reports the worst answer. No commit in `C..child_tip` is reachable from
    `PARENT_HEAD`; the cumulative patch identifier of the range differs from the
-   patch identifier of `LANDED`; and no commit in the range both carries the
-   tree `LANDED` carries and changes its own parent, because a commit that
-   changes nothing replays nothing — an empty commit above the boundary can sit
-   at `LANDED`'s tree without re-applying any of its work. The third check is
-   what answers a parent rewritten before it was merged: the rewrite leaves the
-   parent's old commits reached by nothing, while the landed content survives
-   in the range the child would replay. `FAILED` when any check finds landed
-   work inside the proposed replay range; `INDETERMINATE` when `PARENT_HEAD` or
-   `LANDED` is unknown, or when a comparison was never made. Those three checks
-   compare the whole replay range, so a range that both inherits the old
-   parent's work and adds its own — say an inherited `a` beside a child `c` —
-   matches none of `LANDED`'s three signatures even while the replay would
+   patch identifier of `LANDED`; no commit in the range both carries the tree
+   `LANDED` carries and changes its own parent, because a commit that changes
+   nothing replays nothing — an empty commit above the boundary can sit at
+   `LANDED`'s tree without re-applying any of its work; and each _prefix_ of
+   the range is compared with the landing. The tree check is what answers a
+   parent rewritten before it was merged: the rewrite leaves the parent's old
+   commits reached by nothing, while the landed content survives in the range
+   the child would replay. The prefix check answers a range that inherits the
+   old parent's work beside its own — say an inherited `a` beside a child `c` —
+   which matches none of the whole-range signatures even while the replay would
    re-apply `a`: the rewritten parent head reaches none of the range, the
    range's patch is `a` plus `c` rather than `a`, and no commit carries the
-   landed tree `a` plus `b`. A fourth check therefore compares each _prefix_ of
-   the range with the landed patch, and a prefix that applies it fails the
-   gate. The prefix check is bounded by the run's `--heuristic-window`, because
-   it is one diff and one patch identifier per position: a range longer than
-   the window is not scanned, and the gate answers `INDETERMINATE` naming the
-   window rather than treating an unscanned range as clear. The gate still
-   cannot prove the suffix contains only child work, its patch comparison is
-   still not injective, and a content match still names a commit without
+   landed tree `a` plus `b`. A prefix whose cumulative patch identifier equals
+   the landing's fails the gate. A patch identifier alone does not catch a
+   single prefix commit that combines landed work `a` with child work `c`,
+   because the combined patch identifier differs from `a`; each prefix's
+   per-path before-and-after states (mode and blob, from Git's raw diff) are
+   therefore compared with the landing's changes. A prefix that makes the
+   landing's exact change to a path fails the gate; a prefix that overlaps a
+   landed path in any other way is `INDETERMINATE` unless it starts from the
+   state the landing produced, because the evidence cannot establish that the
+   range is safe; a prefix touching only disjoint paths passes. The prefix
+   check is bounded by the run's `--heuristic-window`, because it costs a diff,
+   a patch identifier and a raw diff per position: a range longer than the
+   window is not scanned, and the gate answers `INDETERMINATE` naming the
+   window rather than treating an unscanned range as clear. Missing path
+   evidence is likewise `INDETERMINATE`. `FAILED` when any check finds landed
+   work inside the proposed replay range; `INDETERMINATE` when `PARENT_HEAD` or
+   `LANDED` is unknown, when a comparison was never made, or when a prefix
+   overlaps a landed path in a way the evidence cannot show safe. The gate
+   still cannot prove the suffix contains only child work, its patch comparison
+   is still not injective, and a content match still names a commit without
    deciding that the commit is the boundary. Those are why it is one gate among
    eight rather than the whole answer.
 8. **`record-not-superseded`** — applies only to a stack-record candidate. The
@@ -325,7 +335,12 @@ identity can both match a commit that is not the boundary: an added change
 followed by its revert produces a later prefix with the same tree and the same
 net patch, and `git patch-id` ignores all whitespace within a patch. These are
 inferred candidates: they are reported, with their tier, and they can never
-establish a boundary.
+establish a boundary. For the same reason gate 7's prefix check compares path
+states rather than treating a non-matching patch identifier as proof of safety:
+a prefix that re-applies landed work beside child work has a different patch
+identifier and is refused by path comparison, and a prefix that touches a
+landed path in a way the evidence cannot relate to the landing's change is left
+indeterminate rather than cleared.
 
 ## Verification contract
 

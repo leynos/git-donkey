@@ -19,7 +19,13 @@ from pathlib import Path
 import pytest
 from git import Repo
 
-from git_donkey import stack_record_lock, stack_records, stack_store, stack_writes
+from git_donkey import (
+    stack_record_lock,
+    stack_record_ports,
+    stack_records,
+    stack_store,
+    stack_writes,
+)
 from tests import git_repo_helpers
 from tests.unit.stack_store_helpers import CHILD, make_record, make_repo
 
@@ -148,7 +154,7 @@ def test_a_refused_acquisition_reaches_a_writer_as_the_store_error(
 
     monkeypatch.setattr(stack_record_lock, "_acquire", refuse)
 
-    with pytest.raises(stack_store.StackRecordError, match="cannot take the"):
+    with pytest.raises(stack_record_ports.StackRecordError, match="cannot take the"):
         stack_writes.GitStackRecordWriter(repo).create(make_record(CHILD, base))
 
     assert isinstance(

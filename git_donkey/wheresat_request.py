@@ -24,7 +24,7 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-from git_donkey import stack_records, wheresat_records, wheresat_refs
+from git_donkey import stack_record_git, stack_records, wheresat_records, wheresat_refs
 from git_donkey.wheresat_errors import WheresatGraphError, WheresatUsageError
 
 if typ.TYPE_CHECKING:
@@ -244,7 +244,7 @@ def _usable_branch(branch: str) -> str:
 
     """
     try:
-        return stack_records.validate_ref_component(branch)
+        return stack_record_git.validate_ref_component(branch)
     except ValueError as exc:
         msg = f"--branch cannot name a branch: {exc}"
         raise WheresatUsageError(msg) from exc

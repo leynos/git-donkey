@@ -1,4 +1,4 @@
-"""CrossHair models for gate 7's per-prefix patch comparison.
+"""CrossHair models for gate 7's per-prefix patch and path comparisons.
 
 Run with::
 
@@ -6,26 +6,38 @@ Run with::
 
 Gate 7 decides whether a replay range re-applies work the parent already
 landed. Its three whole-range checks miss a range that inherits that work
-beside its own, so a fourth clause compares each *prefix* of the range with the
-landed patch. Three properties of that clause carry the safety of the answer,
-and each is stated here as a contract the symbolic engine can refute:
+beside its own, so a fourth clause compares every *prefix* of the range with
+the landing. Two comparisons carry that clause: the exact cumulative patch
+identifier of each prefix, and each prefix's per-path changes against the
+changes the landing makes. The properties stated here are the contracts the
+symbolic engine can refute:
 
-1. A prefix that applies the landed patch makes the gate answer against the
-   candidate. This is the only reason the clause exists.
+1. A prefix whose cumulative patch identifier equals the landing's makes the
+   gate answer against the candidate. This is the only reason the clause
+   exists.
 2. A range the run never scanned is *indeterminate*, never passing: a question
    not put to Git is not a negative answer (INV-5).
-3. A prefix whose diff holds no hunks — Git's ``None``, or a blank string after
-   normalisation — is a genuine non-match, because the run did compare it and
-   found no patch. Reading it as unknown would make every range containing an
-   empty commit indeterminate.
+3. A prefix whose cumulative diff is empty — Git's ``None``, or a blank string
+   after normalisation — is a genuine non-match, because the run did compare
+   it and found no change. Reading it as unknown would make every range
+   containing an empty commit indeterminate.
+4. A prefix that makes the landing's exact before-and-after change to a path
+   the landing changed fails the clause even when its patch identifier differs
+   because it also carries child work. This is the mixed-work case.
+5. A prefix that overlaps a landed path in any other way is *indeterminate*:
+   unless it starts from the state the landing produced, the evidence cannot
+   establish that the range is safe.
+6. A prefix that builds on the state the landing produced, or touches only
+   disjoint paths, passes once path evidence is present.
+7. Missing landed or prefix path evidence is *indeterminate*, never passing.
 
 The models call the production clause rather than restating it, so a change to
 ``_prefix_clause`` is exercised rather than modelled twice. Each function's
 leading assertions are the domain; the final ordered postconditions are the
 claim.
 
-What these models do not establish: the patch identifiers themselves come from
-Git, and the scan that produces them is exercised by
+What these models do not establish: the patch identifiers and path states
+themselves come from Git, and the scan that produces them is exercised by
 ``tests/unit/test_wheresat_facts.py`` against a real repository. This module
 covers the clause's *decision* over the values that scan can hand it.
 """
@@ -55,22 +67,92 @@ first", "the match is last" and "there is no match", which are the orderings
 the clause's ``next()`` can get wrong.
 """
 
+_PATH: typ.Final = "landed.txt"
+"""The path the modelled landing changes."""
+
+_CHILD_PATH: typ.Final = "child.txt"
+"""A path the modelled landing does not change."""
+
+_S0: typ.Final[tuple[str, str]] = ("100644", "0" * 40)
+"""One possible ``(mode, blob)`` state for a path."""
+
+_S1: typ.Final[tuple[str, str]] = ("100644", "1" * 40)
+"""A second possible state, differing from ``_S0``."""
+
+_S2: typ.Final[tuple[str, str]] = ("100644", "2" * 40)
+"""A third possible state, differing from the first two."""
+
+_S3: typ.Final[tuple[str, str]] = ("100644", "3" * 40)
+"""A fourth possible state, differing from the other three."""
+
+_STATES: typ.Final[tuple[tuple[str, str], ...]] = (_S0, _S1, _S2, _S3)
+"""The bounded state domain the symbolic paths range over."""
+
+_CHILD_CHANGE: typ.Final = wheresat_records.PathChange(before=None, after=_S0)
+"""A child path addition disjoint from every modelled landed path."""
+
+_LANDED_CHANGE: typ.Final = wheresat_records.PathChange(before=_S0, after=_S1)
+"""The landing's default path change used by the path-comparison models."""
+
+
+_OMIT: typ.Final = object()
+"""Sentinel distinguishing ``None`` facts from a model's defaults."""
+
 
 def _facts(
     prefixes: tuple[str | None, ...] | None,
     landed: str | None,
+    *,
+    prefix_changes: object = _OMIT,
+    landed_changes: object = _OMIT,
 ) -> wheresat_records.GraphFacts:
     """Return facts carrying ``prefixes`` for the one modelled range.
 
-    ``None`` leaves the range out of the mapping entirely, which is how the
-    scan records a range it did not scan: the key is absent, not empty.
+    ``prefixes`` of ``None`` leaves the range out of the mapping entirely,
+    which is how the scan records a range it did not scan: the key is absent,
+    not empty. When path evidence is not supplied, each prefix is given a
+    child-path change disjoint from the default landing, and an empty
+    identifier is given an empty change mapping — an empty diff changes no
+    path. An explicit ``None`` for either path argument records that the read
+    was not made.
 
     Returns
     -------
     wheresat_records.GraphFacts
-        Facts whose only populated field is the range's prefix list.
+        Facts whose only populated fields are the prefix and path answers.
     """
-    recorded = {} if prefixes is None else {_RANGE: prefixes}
+    if prefixes is None:
+        recorded: dict[str, tuple[str | None, ...]] = {}
+        recorded_changes: dict[
+            str, tuple[typ.Mapping[str, wheresat_records.PathChange], ...]
+        ] = {}
+    else:
+        recorded = {_RANGE: prefixes}
+        if prefix_changes is _OMIT:
+            recorded_changes = {
+                _RANGE: tuple(
+                    {}
+                    if not (identifier or "").strip()
+                    else {_CHILD_PATH: _CHILD_CHANGE}
+                    for identifier in prefixes
+                )
+            }
+        elif prefix_changes is not None:
+            recorded_changes = {
+                _RANGE: typ.cast(
+                    "tuple[typ.Mapping[str, wheresat_records.PathChange], ...]",
+                    prefix_changes,
+                )
+            }
+        else:
+            recorded_changes = {}
+    landing: typ.Mapping[str, wheresat_records.PathChange] | None
+    if landed_changes is _OMIT:
+        landing = {_PATH: _LANDED_CHANGE}
+    else:
+        landing = typ.cast(
+            "typ.Mapping[str, wheresat_records.PathChange] | None", landed_changes
+        )
     return wheresat_records.GraphFacts(
         parent_head=None,
         landed=None,
@@ -83,12 +165,17 @@ def _facts(
         landed_patch=landed,
         record_recorded_from=None,
         prefix_patches=recorded,
+        landed_changes=landing,
+        prefix_changes=recorded_changes,
     )
 
 
 def outcome_for(
     prefixes: tuple[str | None, ...] | None,
     landed: str | None,
+    *,
+    prefix_changes: object = _OMIT,
+    landed_changes: object = _OMIT,
 ) -> wheresat_gates.GateOutcome:
     """Return gate 7's prefix clause outcome for one recorded prefix list.
 
@@ -98,7 +185,12 @@ def outcome_for(
         The clause's decision, which is the value the gate reports when the
         other three clauses pass.
     """
-    facts = _facts(prefixes, landed)
+    facts = _facts(
+        prefixes,
+        landed,
+        prefix_changes=prefix_changes,
+        landed_changes=landed_changes,
+    )
     return wheresat_gates._prefix_clause("base", "tip", facts).outcome
 
 
@@ -159,7 +251,7 @@ def an_empty_identifier_is_a_non_match(
     Parameters
     ----------
     empty : str | None
-        The no-hunk identifier a prefix carries: ``None`` or whitespace.
+        The empty-diff identifier a prefix carries: ``None`` or whitespace.
     fill : str
         Identifier every other prefix carries, which must not equal ``_LANDED``.
 
@@ -168,12 +260,141 @@ def an_empty_identifier_is_a_non_match(
     # sends the symbolic engine down a path it cannot close within any budget
     # that leaves the other models tractable, and the domain is this small.
     assert empty is None or empty in ("", " "), (  # ruff: ignore[literal-membership]
-        "the no-hunk identifier is None or whitespace"
+        "the empty-diff identifier is None or whitespace"
     )
-    assert not (empty or "").strip(), "the no-hunk identifier carries no text"
+    assert not (empty or "").strip(), "the empty-diff identifier carries no text"
     assert fill in (_OTHER, ""), "the fill is a modelled identifier"  # ruff: ignore[literal-membership]
     assert fill.strip() != _LANDED, "the fill does not normalise to the landed patch"
     actual = outcome_for((empty, fill), _LANDED)
     assert actual is wheresat_gates.GateOutcome.PASSED, (
-        f"a no-hunk prefix is a non-match, got {actual}"
+        f"an empty-diff prefix is a non-match, got {actual}"
     )
+
+
+def _state(index: int) -> tuple[str, str]:
+    """Return the modelled state at ``index``, bounded to the finite domain."""
+    assert 0 <= index < len(_STATES), "index is one of the modelled states"
+    return _STATES[index]
+
+
+def a_reapplied_path_change_fails(
+    before_index: int,
+    after_index: int,
+    prefix_other: str,
+) -> None:
+    """Fail a prefix that makes the landing's exact change to a path.
+
+    The prefix's patch identifier is deliberately not the landing's, which is
+    the mixed-work shape: the identifier misses the landing while the path
+    change does not.
+
+    Parameters
+    ----------
+    before_index : int
+        Index of the path's state before the landing.
+    after_index : int
+        Index of its state after the landing, differing from before.
+    prefix_other : str
+        The prefix's patch identifier, which must not equal ``_LANDED``.
+
+    """
+    assert 0 <= before_index < len(_STATES), "before is a modelled state"
+    assert 0 <= after_index < len(_STATES), "after is a modelled state"
+    assert before_index != after_index, "the landing changes the path"
+    assert prefix_other in (_OTHER, ""), "the prefix identifier is modelled"  # ruff: ignore[literal-membership]
+    assert prefix_other.strip() != _LANDED, "the prefix identifier differs"
+    landing = {
+        _PATH: wheresat_records.PathChange(
+            before=_STATES[before_index], after=_STATES[after_index]
+        )
+    }
+    prefix = {_PATH: landing[_PATH], _CHILD_PATH: _CHILD_CHANGE}
+    actual = outcome_for(
+        (prefix_other,), _LANDED, prefix_changes=(prefix,), landed_changes=landing
+    )
+    assert actual is wheresat_gates.GateOutcome.FAILED, (
+        f"a re-applied path change must fail, got {actual}"
+    )
+
+
+def a_prefix_building_on_the_landed_state_passes(
+    after_index: int,
+) -> None:
+    """Pass a prefix whose path change starts from the landed after-state.
+
+    Parameters
+    ----------
+    after_index : int
+        Index of the path's state after the prefix, differing from the landed
+        after-state.
+
+    """
+    assert 0 <= after_index < len(_STATES), "after is a modelled state"
+    assert _STATES[after_index] != _LANDED_CHANGE.after, (
+        "a reported path change has different before and after states"
+    )
+    landing = {_PATH: _LANDED_CHANGE}
+    prefix = {
+        _PATH: wheresat_records.PathChange(
+            before=_LANDED_CHANGE.after, after=_STATES[after_index]
+        ),
+        _CHILD_PATH: _CHILD_CHANGE,
+    }
+    actual = outcome_for(
+        (_OTHER,), _LANDED, prefix_changes=(prefix,), landed_changes=landing
+    )
+    assert actual is wheresat_gates.GateOutcome.PASSED, (
+        f"a prefix building on the landed state must pass, got {actual}"
+    )
+
+
+def a_prefix_overlap_that_is_not_the_same_change_is_indeterminate(
+    before_index: int,
+    after_index: int,
+) -> None:
+    """Leave an overlap that neither re-applies nor builds on the landing open."""
+    assert 0 <= before_index < len(_STATES), "before is a modelled state"
+    assert 0 <= after_index < len(_STATES), "after is a modelled state"
+    assert before_index != after_index, "a reported path change changes the state"
+    assert not (before_index == 0 and after_index == 1), (
+        "the prefix does not make the landing's exact change"
+    )
+    assert before_index != 1, "the prefix does not build on the landing"
+    before = _STATES[before_index]
+    after = _STATES[after_index]
+    landing = {_PATH: _LANDED_CHANGE}
+    prefix = {
+        _PATH: wheresat_records.PathChange(before=before, after=after),
+        _CHILD_PATH: _CHILD_CHANGE,
+    }
+    actual = outcome_for(
+        (_OTHER,), _LANDED, prefix_changes=(prefix,), landed_changes=landing
+    )
+    assert actual is wheresat_gates.GateOutcome.INDETERMINATE, (
+        f"an ambiguous overlap must be indeterminate, got {actual}"
+    )
+
+
+def a_disjoint_prefix_passes(fill: str) -> None:
+    """Pass a prefix touching only paths the landing did not change."""
+    assert fill in (_OTHER, ""), "the prefix identifier is modelled"  # ruff: ignore[literal-membership]
+    assert fill.strip() != _LANDED, "the prefix identifier differs"
+    actual = outcome_for((fill,), _LANDED)
+    assert actual is wheresat_gates.GateOutcome.PASSED, (
+        f"a disjoint prefix must pass, got {actual}"
+    )
+
+
+def missing_path_evidence_is_indeterminate(missing: int) -> None:
+    """Report any missing path evidence as indeterminate, never passing."""
+    assert missing in (0, 1), "the missing read is one of the two path reads"  # ruff: ignore[literal-membership]
+    if missing == 0:
+        actual = outcome_for((_OTHER,), _LANDED, landed_changes=None)
+        assert actual is wheresat_gates.GateOutcome.INDETERMINATE, (
+            f"missing landed path evidence must be indeterminate, got {actual}"
+        )
+    else:
+        actual = outcome_for((_OTHER,), _LANDED, prefix_changes=None)
+        assert actual is wheresat_gates.GateOutcome.INDETERMINATE, (
+            f"missing prefix path evidence must be indeterminate, got {actual}"
+        )

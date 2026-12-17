@@ -25,7 +25,7 @@ import typing as typ
 
 from git import Repo
 
-from git_donkey import stack_records, stack_store, stack_writes
+from git_donkey import stack_record_git, stack_records, stack_store, stack_writes
 from tests.integration.plonk_helpers import (
     PlonkStackScenario,
     _issue_marker,
@@ -369,7 +369,7 @@ def aged_tombstone(
     repo = Repo(local_path)
     repo.git.update_ref(
         "--create-reflog",
-        stack_records.tombstone_ref_path(branch),
+        stack_record_git.tombstone_ref_path(branch),
         tip,
         env={"GIT_COMMITTER_DATE": _TOMBSTONE_WRITTEN_ON},
     )

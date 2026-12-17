@@ -7,7 +7,7 @@ configuration value, or decides for itself which of two artefacts wins. The
 format and its pure decisions live in :mod:`git_donkey.stack_records`.
 
 A caller that only reads holds a
-:class:`~git_donkey.stack_store.StackRecordReader` and cannot write through it.
+:class:`~git_donkey.stack_record_ports.StackRecordReader` and cannot write through it.
 The writers here are constructed only by a caller that will write: ``git
 donkey`` at branch birth, ``git plonk`` around a deletion, and ``git wheresat``
 under ``--record``.
@@ -62,7 +62,9 @@ from git import GitCommandError
 
 from git_donkey import (
     observability,
+    stack_record_git,
     stack_record_lock,
+    stack_record_ports,
     stack_record_sweep,
     stack_records,
     stack_store,
@@ -91,7 +93,7 @@ def _mutation_lock(repo: Repo) -> typ.Iterator[None]:
 
     Raises
     ------
-    stack_store.StackRecordError
+    stack_record_ports.StackRecordError
         If the lock cannot be opened.
 
     """
@@ -99,10 +101,10 @@ def _mutation_lock(repo: Repo) -> typ.Iterator[None]:
         with stack_record_lock.record_lock(repo):
             yield
     except stack_record_lock.RecordLockError as exc:
-        raise stack_store.StackRecordError(str(exc)) from exc
+        raise stack_record_ports.StackRecordError(str(exc)) from exc
 
 
-class StackRecordWriter(stack_store.StackRecordReader, typ.Protocol):
+class StackRecordWriter(stack_record_ports.StackRecordReader, typ.Protocol):
     """Write access. Constructed only by a caller that will write."""
 
     def create(self, record: stack_records.StackRecord) -> None:
@@ -198,7 +200,7 @@ def refusal_kind(exc: BaseException) -> observability.ErrorKind | None:
 
     """
     match exc:
-        case stack_store.StackRecordConflictError():
+        case stack_record_ports.StackRecordConflictError():
             return "stack_record_conflict"
         case ValueError():
             return "stack_record_malformed"
@@ -243,13 +245,13 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
 
         Raises
         ------
-        stack_store.StackRecordConflictError
+        stack_record_ports.StackRecordConflictError
             If the branch already has a record, if the anchor ref appeared
             between the check and the write, or if the anchor cannot be
             created at that path at all, such as when ``<branch>/...`` already
             holds it (AXIOM-12). Nothing has been written in any of those
             cases.
-        stack_store.StackRecordError
+        stack_record_ports.StackRecordError
             If a configuration value cannot be written, or if the branch's
             tombstone cannot be retired once they have been. The anchor this
             call created and the values it wrote are removed again, so the
@@ -267,14 +269,14 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             written in those cases either.
 
         """
-        values = stack_records.record_values(record)
+        values = stack_record_git.record_values(record)
         with _mutation_lock(self.repo):
             self._create_locked(record, values)
 
     def _create_locked(
         self,
         record: stack_records.StackRecord,
-        values: cabc.Mapping[stack_records.RecordKey, str],
+        values: cabc.Mapping[stack_record_git.RecordKey, str],
     ) -> None:
         """Write ``record`` with the record lock already held."""
         match self.read(record.branch):
@@ -285,7 +287,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                     f"the branch {record.branch!r} already has a stack record; "
                     "an existing record is refreshed with its expected old value"
                 )
-                raise stack_store.StackRecordConflictError(msg)
+                raise stack_record_ports.StackRecordConflictError(msg)
         self._write_anchor(record, expected_old="")
         # The anchor, the four values and the tombstone's retirement are one
         # commit boundary. A partial set of keys reads back as a malformed
@@ -296,7 +298,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         try:
             self._write_configuration(record, values)
             self._retire_tombstone(record.branch)
-        except (stack_store.StackRecordError, KeyboardInterrupt):
+        except (stack_record_ports.StackRecordError, KeyboardInterrupt):
             self._undo_write(record, expected_old="", previous={})
             raise
 
@@ -318,10 +320,10 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
 
         Raises
         ------
-        stack_store.StackRecordConflictError
+        stack_record_ports.StackRecordConflictError
             If the anchor ref does not hold ``expected_old``, or cannot be
             written at all. Nothing has been written in either case.
-        stack_store.StackRecordError
+        stack_record_ports.StackRecordError
             If a configuration value cannot be written. The values and the
             anchor are put back as this call found them, so a failed refresh
             leaves the record unrefreshed rather than half updated.
@@ -334,14 +336,14 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             written in those cases either.
 
         """
-        values = stack_records.record_values(record)
+        values = stack_record_git.record_values(record)
         with _mutation_lock(self.repo):
             self._refresh_locked(record, values, expected_old=expected_old)
 
     def _refresh_locked(
         self,
         record: stack_records.StackRecord,
-        values: cabc.Mapping[stack_records.RecordKey, str],
+        values: cabc.Mapping[stack_record_git.RecordKey, str],
         *,
         expected_old: str,
     ) -> None:
@@ -350,7 +352,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         self._write_anchor(record, expected_old=expected_old)
         try:
             self._write_configuration(record, values)
-        except (stack_store.StackRecordError, KeyboardInterrupt):
+        except (stack_record_ports.StackRecordError, KeyboardInterrupt):
             # The record the caller found is put back rather than deleted, so a
             # refresh that fails part way through changes nothing at all. A
             # Ctrl-C is undone the same way and then re-raised, because it is
@@ -406,18 +408,18 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         self, record: stack_records.StackRecord, expected_old: str
     ) -> None:
         """Write the anchor ref, requiring ``expected_old`` to be its value."""
-        ref = stack_records.base_ref_path(record.branch)
+        ref = stack_record_git.base_ref_path(record.branch)
         try:
             self.repo.git.update_ref("--create-reflog", ref, record.base, expected_old)
         except GitCommandError as exc:
             detail = _git_failure(exc)
             msg = f"cannot write the anchor for {record.branch!r}: {detail}"
-            raise stack_store.StackRecordConflictError(msg) from exc
+            raise stack_record_ports.StackRecordConflictError(msg) from exc
 
     def _write_configuration(
         self,
         record: stack_records.StackRecord,
-        values: cabc.Mapping[stack_records.RecordKey, str],
+        values: cabc.Mapping[stack_record_git.RecordKey, str],
     ) -> None:
         """Write the record's four configuration values.
 
@@ -430,7 +432,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
 
         Raises
         ------
-        stack_store.StackRecordError
+        stack_record_ports.StackRecordError
             If a value cannot be written, with Git's own explanation.
 
         """
@@ -445,7 +447,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                     f"cannot write {key.value} for {record.branch!r}: "
                     f"{_git_failure(exc)}"
                 )
-                raise stack_store.StackRecordError(msg) from exc
+                raise stack_record_ports.StackRecordError(msg) from exc
 
     def _undo_write(
         self,
@@ -487,15 +489,17 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             the ``branch.<name>.`` prefix.
 
         """
-        ref = stack_records.base_ref_path(record.branch)
+        ref = stack_record_git.base_ref_path(record.branch)
         with contextlib.suppress(GitCommandError):
             if expected_old:
                 self.repo.git.update_ref(ref, expected_old, record.base)
             else:
                 self.repo.git.update_ref("-d", ref, record.base)
-        for key in stack_records.RecordKey:
+        for key in stack_record_git.RecordKey:
             key_path = f"branch.{record.branch}.{key.value}"
-            with contextlib.suppress(GitCommandError, stack_store.StackRecordError):
+            with contextlib.suppress(
+                GitCommandError, stack_record_ports.StackRecordError
+            ):
                 self._unset_configuration(key_path)
             if key.value in previous:
                 with contextlib.suppress(GitCommandError):
@@ -515,7 +519,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
 
         Raises
         ------
-        stack_store.StackRecordError
+        stack_record_ports.StackRecordError
             If Git refuses the write. The caller must not delete the branch
             when this is raised: the tombstone is the only evidence of the tip
             that would survive the deletion.
@@ -553,14 +557,14 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
 
         Raises
         ------
-        stack_store.StackRecordError
+        stack_record_ports.StackRecordError
             If Git refuses the write, including a write whose expected-old value
             the tombstone no longer holds.
         ValueError
             If the branch name would be unsafe in a ref path.
 
         """
-        ref = stack_records.tombstone_ref_path(branch)
+        ref = stack_record_git.tombstone_ref_path(branch)
         arguments = (
             ("--create-reflog", ref, tip)
             if expected_old is None
@@ -571,7 +575,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         except GitCommandError as exc:
             detail = _git_failure(exc)
             msg = f"cannot write the tombstone for {branch!r}: {detail}"
-            raise stack_store.StackRecordError(msg) from exc
+            raise stack_record_ports.StackRecordError(msg) from exc
 
     def clear_record(self, branch: str) -> None:
         """Remove the anchor ref and the configuration values, if present.
@@ -585,7 +589,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
 
         Raises
         ------
-        stack_store.StackRecordError
+        stack_record_ports.StackRecordError
             If Git refuses the anchor deletion or a value's unset. A caller
             that has already deleted the branch reports this rather than
             reading it as a deletion that failed.
@@ -593,8 +597,8 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             If the branch name would be unsafe in a ref path.
 
         """
-        self._delete_ref(stack_records.base_ref_path(branch))
-        for key in stack_records.RecordKey:
+        self._delete_ref(stack_record_git.base_ref_path(branch))
+        for key in stack_record_git.RecordKey:
             self._unset_configuration(f"branch.{branch}.{key.value}")
 
     def clear_orphan_record(self, branch: str) -> bool:
@@ -621,7 +625,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
 
         Raises
         ------
-        stack_store.StackRecordError
+        stack_record_ports.StackRecordError
             If the lock cannot be taken or Git refuses the clear. A caller that
             has already deleted the branch reports this rather than reading it
             as a deletion that failed.
@@ -646,14 +650,14 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         branch cannot keep both of.
         """
         if self.tombstone(branch) is not None:
-            self._delete_ref(stack_records.tombstone_ref_path(branch))
+            self._delete_ref(stack_record_git.tombstone_ref_path(branch))
 
     def _delete_ref(self, ref: str) -> None:
         """Delete ``ref``, which is not an error when it does not exist.
 
         Raises
         ------
-        stack_store.StackRecordError
+        stack_record_ports.StackRecordError
             If Git refuses the deletion, with its own explanation. A caller
             that is prepared to leave the ref behind catches this rather than
             the Git error, because the deletion is asked for as part of a
@@ -664,7 +668,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             self.repo.git.update_ref("-d", ref)
         except GitCommandError as exc:
             msg = f"cannot delete {ref!r}: {_git_failure(exc)}"
-            raise stack_store.StackRecordError(msg) from exc
+            raise stack_record_ports.StackRecordError(msg) from exc
 
     def _unset_configuration(self, key: str) -> None:
         """Unset every value of ``key``, which is not an error when it is unset.
@@ -675,7 +679,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
 
         Raises
         ------
-        stack_store.StackRecordError
+        stack_record_ports.StackRecordError
             If Git refuses the unset for any reason other than the key being
             absent, with its own explanation. The absent case is the state the
             call asks for, so an unset configuration is not reported.
@@ -687,4 +691,4 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         except GitCommandError as exc:
             if exc.status != _MISSING_CONFIG_KEY:
                 msg = f"cannot unset {key!r}: {_git_failure(exc)}"
-                raise stack_store.StackRecordError(msg) from exc
+                raise stack_record_ports.StackRecordError(msg) from exc

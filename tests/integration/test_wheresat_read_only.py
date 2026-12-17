@@ -51,7 +51,13 @@ from pathlib import Path
 
 import pytest
 
-from git_donkey import observability, wheresat, wheresat_records, wheresat_refs
+from git_donkey import (
+    observability,
+    wheresat,
+    wheresat_records,
+    wheresat_refs,
+    wheresat_report,
+)
 from tests.integration import wheresat_scenarios
 from tests.integration.wheresat_helpers import (
     CHILD,
@@ -482,7 +488,7 @@ class TestThePathsTheVectorsReach:
         )
 
     @staticmethod
-    def test_a_refused_run_never_reaches_an_assessment(
+    def test_a_refused_run_stops_before_weighing_evidence(
         scenario: WheresatScenario,
         capsys: pytest.CaptureFixture[str],
         recording_recorder: RecordingRecorder,
@@ -491,16 +497,33 @@ class TestThePathsTheVectorsReach:
 
         This is the error-path half of the matrix's non-vacuity: a run that refuses
         its arguments must not spend the run collecting evidence, because evidence
-        is not what it is missing.
+        is not what it is missing. It still records the bounded failure under the
+        assessment operation, with the ``error`` verdict and the usage class, so a
+        consumer watching the recorder sees the refusal without any message text.
         """
         observations = _observed(
             scenario, _VECTORS["branch-absent"], capsys, recording_recorder
         )
 
         assert not any(
-            observation.operation in {"evidence_collection", "boundary_assessment"}
+            observation.operation == "evidence_collection"
             for observation in observations
-        ), f"expected the run to stop at its arguments, got {observations}"
+        ), f"expected the run to stop before collecting evidence, got {observations}"
+        failures = [
+            observation
+            for observation in observations
+            if observation.operation == "boundary_assessment"
+        ]
+        assert len(failures) == 1, (
+            f"a refused run records one failure observation, got {observations}"
+        )
+        assert failures[0].outcome == "failure", "the refusal is a failure outcome"
+        assert failures[0].verdict == wheresat_report.ERROR_VERDICT, (
+            "the refusal carries the error verdict"
+        )
+        assert failures[0].error_kind == "usage_refusal", (
+            "the refusal names the bounded usage class"
+        )
 
     @staticmethod
     def test_the_deep_vector_collects_what_the_default_run_does_not(

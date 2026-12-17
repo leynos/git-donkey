@@ -25,8 +25,6 @@ the builders that put a question to the ladder are in
 
 from __future__ import annotations
 
-import typing as typ
-
 from git_donkey.wheresat_errors import (
     WheresatCredentialError,
     WheresatGitHubError,
@@ -38,7 +36,6 @@ from tests.unit.wheresat_helpers import (
 from tests.unit.wheresat_parents_corpus import (
     CHILD_IDENTITY,
     FOREIGN_IDENTITY,
-    PARENT_IDENTIFICATION,
 )
 from tests.unit.wheresat_parents_forge import Forge, Opener
 from tests.unit.wheresat_parents_helpers import (
@@ -52,13 +49,8 @@ from tests.unit.wheresat_parents_payloads import (
 )
 from tests.unit.wheresat_parents_record import Records, stacked_on
 
-if typ.TYPE_CHECKING:
-    from tests.observability_helpers import RecordingRecorder
 
-
-def test_a_named_parent_is_read_from_the_forge(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_named_parent_is_read_from_the_forge() -> None:
     """A parent the user named is the whole of the ladder's work."""
     forge = Forge(payloads={PR_IDENTITY: parent_pull_request()})
     opener = Opener(forge=forge)
@@ -81,14 +73,12 @@ def test_a_named_parent_is_read_from_the_forge(
     assert not records.reads, (
         "a stronger rung answered, so the child's record should not be read"
     )
-    assert recording_recorder.outcomes(PARENT_IDENTIFICATION) == ["found"], (
-        "the identification should be recorded as found"
+    assert identified.outcome == "found", (
+        "the identification should carry the outcome found"
     )
 
 
-def test_a_named_parent_carries_the_answer_its_own_repository_holds(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_named_parent_carries_the_answer_its_own_repository_holds() -> None:
     """A pull request number names a pull request only within its repository.
 
     The child's own pull request and the parent named here share a number and
@@ -128,22 +118,18 @@ def test_a_named_parent_carries_the_answer_its_own_repository_holds(
     )
 
 
-def test_a_named_parent_is_skipped_when_no_opener_is_offered(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_named_parent_is_skipped_when_no_opener_is_offered() -> None:
     """A caller with no forge to offer leaves every question unasked."""
     identified = ask(boundary_request(parent=PR_IDENTITY), search_bounds())
 
     assert identified.parent is None, "no forge means no parent"
     assert identified.faults == (), "asking nothing is not a question gone unanswered"
-    assert recording_recorder.outcomes(PARENT_IDENTIFICATION) == ["skipped"], (
-        "the skip should be recorded rather than passed over in silence"
+    assert identified.outcome == "skipped", (
+        "the skip should be reported rather than passed over in silence"
     )
 
 
-def test_a_credential_that_cannot_be_opened_is_a_fault(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_credential_that_cannot_be_opened_is_a_fault() -> None:
     """A missing credential is an unanswered question, not a refusal to start.
 
     The run's result is the evidence's, so the ladder reports the refusal as a
@@ -169,14 +155,12 @@ def test_a_credential_that_cannot_be_opened_is_a_fault(
     assert identified.error_kind == "credential_unavailable", (
         "the run should report the credential as the bounded class of the fault"
     )
-    assert recording_recorder.error_kinds(PARENT_IDENTIFICATION) == [
-        "credential_unavailable"
-    ], "the observation should carry the same class the identification reports"
+    assert identified.outcome == "unavailable", (
+        "an unanswered question carries the unavailable outcome"
+    )
 
 
-def test_a_forge_that_will_not_answer_is_a_fault(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_forge_that_will_not_answer_is_a_fault() -> None:
     """A forge that fails to open stops the ladder rather than the run."""
     opener = Opener(refusal=WheresatGitHubError("GitHub did not answer"))
 
@@ -188,14 +172,12 @@ def test_a_forge_that_will_not_answer_is_a_fault(
     assert identified.error_kind == "github_api_error", (
         "a transport failure is the GitHub class of fault"
     )
-    assert recording_recorder.outcomes(PARENT_IDENTIFICATION) == ["unavailable"], (
-        "an unanswered question should be recorded as unavailable"
+    assert identified.outcome == "unavailable", (
+        "an unanswered question should carry the unavailable outcome"
     )
 
 
-def test_a_checkout_that_names_no_repository_asks_nothing(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_checkout_that_names_no_repository_asks_nothing() -> None:
     """No GitHub repository to ask about is no question to put."""
     opener = Opener(forge=Forge())
 
@@ -210,9 +192,7 @@ def test_a_checkout_that_names_no_repository_asks_nothing(
     )
 
 
-def test_an_offline_run_asks_nothing_of_an_offered_forge(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_an_offline_run_asks_nothing_of_an_offered_forge() -> None:
     """``--offline`` is a property of the run, not a promise the ladder keeps."""
     opener = Opener(forge=Forge())
 
@@ -223,14 +203,10 @@ def test_an_offline_run_asks_nothing_of_an_offered_forge(
     assert identified.parent is None, "an offline run names no parent from the forge"
     assert identified.faults == (), "declining to ask is not a question unanswered"
     assert not opener.opened, "an offline run should not open the forge at all"
-    assert recording_recorder.outcomes(PARENT_IDENTIFICATION) == ["skipped"], (
-        "the skip should be recorded as such"
-    )
+    assert identified.outcome == "skipped", "the skip should be reported as such"
 
 
-def test_an_offline_run_does_not_read_a_parent_it_was_told_about(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_an_offline_run_does_not_read_a_parent_it_was_told_about() -> None:
     """``--offline`` outranks ``--parent``, because a named parent is a read.
 
     The strongest rung is still a question put to the forge — the address came
@@ -250,6 +226,4 @@ def test_an_offline_run_does_not_read_a_parent_it_was_told_about(
     assert identified.parent is None, "an offline run names no parent, named or not"
     assert identified.faults == (), "declining to ask is not a question unanswered"
     assert not opener.opened, "an offline run should not open the forge at all"
-    assert recording_recorder.outcomes(PARENT_IDENTIFICATION) == ["skipped"], (
-        "the skip should be recorded as such"
-    )
+    assert identified.outcome == "skipped", "the skip should be reported as such"

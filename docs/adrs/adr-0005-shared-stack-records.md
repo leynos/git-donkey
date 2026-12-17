@@ -50,8 +50,11 @@ operations.
 
 A single versioned record, written at branch birth by `git donkey`, read and
 refreshed by `git wheresat`, and converted to a tombstone by `git plonk` before
-it deletes the branch. The format and its pure decisions live in
-`git_donkey/stack_records.py`; every read goes through
+it deletes the branch. The typed record values and pure decisions live in
+`git_donkey/stack_records.py`; the Git storage vocabulary — ref namespaces, ref
+paths, component encoding, configuration keys, and the stored parent spelling —
+lives in `git_donkey/stack_record_git.py`, and the reader protocol and bounded
+errors in `git_donkey/stack_record_ports.py`. Every read goes through
 `git_donkey/stack_store.py` and every write through
 `git_donkey/stack_writes.py`. No command parses a key, builds a record ref
 path, or decides the lifecycle for itself.

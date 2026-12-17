@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
+from git_donkey import stack_record_ports
 from git_donkey import wheresat_parents as parents
 from git_donkey.wheresat_records import BoundaryRequest
 from tests.unit.wheresat_helpers import CHILD_TIP, DEFAULT_WINDOW, TARGET
@@ -27,7 +28,7 @@ from tests.unit.wheresat_parents_history import History
 from tests.unit.wheresat_parents_record import Records
 
 if typ.TYPE_CHECKING:
-    from git_donkey import stack_records, stack_store, wheresat_graph
+    from git_donkey import stack_records, wheresat_graph
     from tests.unit.wheresat_parents_forge import Opener
 
 
@@ -119,7 +120,7 @@ class Run:
         """
         return parents.LadderReads(
             graph=typ.cast("wheresat_graph.WheresatGraph", self.history),
-            records=typ.cast("stack_store.StackRecordReader", self.records),
+            records=typ.cast("stack_record_ports.StackRecordReader", self.records),
             opener=self.opener,
         )
 

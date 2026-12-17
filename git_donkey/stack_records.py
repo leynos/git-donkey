@@ -1,13 +1,14 @@
-"""The shared stack record's format and its pure decisions.
+"""The shared stack record's domain model and its pure decisions.
 
 Three commands agree about one artefact. ``git donkey`` writes a record when it
 creates a branch from a base that is not the trunk, ``git wheresat`` reads it as
 its strongest boundary evidence and refreshes it, and ``git plonk`` converts it
 into a tombstone before deleting the branch and sweeps the records whose branch
-has gone. This module owns the format and the decisions; it contains no
-GitPython, filesystem, network, or process access, and imports nothing else
-from ``git_donkey``, so every command can depend on it without depending on the
-others.
+has gone. This module owns the record's types and pure decisions; it contains
+no GitPython, filesystem, network, or process access, and names no ref path,
+configuration key, or stored spelling — that vocabulary belongs to the Git
+adapter in :mod:`git_donkey.stack_record_git`, which decodes a stored section
+into :class:`RecordFields` before :func:`reconcile` is asked to decide.
 
 A record is split across two artefacts with different lifetimes. The four
 configuration keys in the branch's own section hold the *values*, and the
@@ -28,21 +29,8 @@ than a private format per command.
 from __future__ import annotations
 
 import dataclasses
-import enum
 import re
 import typing as typ
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
-RECORD_VERSION: typ.Final = "v1"
-"""Version prefix on every value, so a later revision can extend the grammar."""
-
-BASE_NAMESPACE: typ.Final = "refs/stack-bases"
-"""Ref namespace that keeps each record's boundary commit reachable."""
-
-TOMBSTONE_NAMESPACE: typ.Final = "refs/stack-tombstones"
-"""Ref namespace that preserves the tip of a deleted branch."""
 
 EVIDENCE_BIRTH: typ.Final = "stack-record-birth"
 """Evidence kind written when the record is created at branch birth."""
@@ -61,19 +49,6 @@ DEFAULT_TOMBSTONE_EXPIRE: typ.Final = "90.days.ago"
 The same horizon as Git's own ``gc.reflogExpire``, so a tombstone lasts exactly
 as long as the reflog it stands in for would have.
 """
-
-
-class RecordKey(enum.StrEnum):
-    """The per-branch configuration keys, without the ``branch.<name>.`` prefix.
-
-    Git returns configuration variable names in lower case, so every lookup is
-    case-insensitive and these are the canonical lower-case spellings.
-    """
-
-    PARENT = "stackparent"
-    BASE = "stackbase"
-    RECORDED_FROM = "stackbaserecordedfrom"
-    EVIDENCE = "stackbaseevidence"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -199,243 +174,6 @@ type RecordResult = StackRecord | RecordAbsent | RecordMalformed | RecordOrphane
 # Unicode case folding adds to it, and an object ID is hexadecimal in ASCII.
 _OBJECT_ID_PATTERN = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
 
-# Each rule is a pattern and the reason it rejects a name. A table rather than
-# a chain of conditions keeps the reasons next to the rules and the function
-# that applies them free of branching. The value may be hierarchical — a branch
-# may be named ``feature/child`` — so the rules are Git's own rules for a ref
-# name below the namespace this module prefixes, not the stricter rules for a
-# single path component.
-_COMPONENT_RULES: typ.Final = (
-    (re.compile(r"^-"), "it begins with '-', which is argument injection"),
-    (re.compile(r"^/|/$"), "it begins or ends with '/'"),
-    (re.compile(r"//"), "it holds an empty path component"),
-    (re.compile(r"\.\."), "it holds '..'"),
-    (re.compile(r"@\{"), "it holds '@{'"),
-    (re.compile(r"(?:^|/)[.]"), "a path component may not begin with '.'"),
-    (re.compile(r"[.]lock(?:/|$)"), "a path component ends with '.lock'"),
-    # Git accepts ``release./child`` but refuses a ref ending in '.'.
-    (re.compile(r"[.]$"), "it ends with '.'"),
-    (re.compile(r"[\x00-\x20\x7f]"), "it holds a control character or a space"),
-    (re.compile(r"[~^:?*\[\\]"), "it holds a character git refuses in a ref"),
-)
-
-
-def ref_component_rejection(value: str) -> str | None:
-    """Return why ``value`` cannot be a ref path component, or ``None``.
-
-    The reason is returned rather than raised, and the rules are applied
-    without knowing what the value is for, so a caller whose own vocabulary is
-    narrower than Git's — an operation id, which may not hold ``/`` at all —
-    can state both its rule and Git's in one message.
-
-    Parameters
-    ----------
-    value : str
-        Candidate name, typically a branch.
-
-    Returns
-    -------
-    str | None
-        The reason the value is not a ref path component, phrased as the
-        remainder of a sentence, or ``None`` when it is one.
-
-    """
-    if not value:
-        return "it is empty"
-    for pattern, reason in _COMPONENT_RULES:
-        if pattern.search(value) is not None:
-            return reason
-    return None
-
-
-def validate_ref_component(value: str) -> str:
-    """Return ``value`` when it is safe under a ref namespace, else raise.
-
-    Rejects a leading ``-``, an embedded ``:``, ``..``, control characters, and
-    anything ``git check-ref-format`` would refuse. A hierarchical name such as
-    ``feature/child`` is accepted, because a branch may be named that and the
-    record's refs mirror the branch's own name; an empty path component, a
-    component beginning with ``.``, and a component ending in ``.`` or
-    ``.lock`` are refused, as Git refuses them. ``git wheresat`` reuses this
-    for ``--op-id``, because that value reaches a fetch refspec destination
-    where ``:`` is the separator and a leading ``-`` is argument injection.
-    That last rule is the one deliberate divergence from Git, which accepts a
-    leading ``-`` in a ref name; the danger is in the argv, not the ref store.
-
-    Parameters
-    ----------
-    value : str
-        Candidate name, typically a branch.
-
-    Returns
-    -------
-    str
-        The value, unchanged.
-
-    Raises
-    ------
-    ValueError
-        If the value would be unsafe in a ref path.
-
-    """
-    reason = ref_component_rejection(value)
-    if reason is not None:
-        msg = f"invalid ref path component {value!r}: {reason}"
-        raise ValueError(msg)
-    return value
-
-
-def encode_ref_component(branch: str) -> str:
-    """Return ``branch`` as one ref path component, validating it first.
-
-    Git cannot hold both ``refs/stack-bases/release`` and
-    ``refs/stack-bases/release/fix``: a ref and a ref directory cannot share a
-    path, so the nested write is refused once the parent's ref exists. A
-    branch name that mirrors its slashes into the namespace therefore makes a
-    hierarchical branch unremovable whenever a same-named parent has left a
-    record behind. Encoding the name into a single component removes the
-    possibility: no encoded name is a path prefix of another, whatever the
-    branch names are.
-
-    ``%`` is encoded first so the two substitutions cannot overlap, and ``/``
-    is encoded second; every other character is left as it was. The result is
-    a string this module alone turns back into a branch name, which is what
-    lets :func:`decode_ref_component` be a plain reverse substitution.
-
-    Parameters
-    ----------
-    branch : str
-        Branch whose ref path component is wanted.
-
-    Returns
-    -------
-    str
-        The branch name with ``%`` and ``/`` percent-encoded, and no ``/``.
-
-    Raises
-    ------
-    ValueError
-        If the branch name would be unsafe in a ref path.
-
-    Examples
-    --------
-    >>> encode_ref_component("feature/child")
-    'feature%2Fchild'
-
-    """
-    return validate_ref_component(branch).replace("%", "%25").replace("/", "%2F")
-
-
-def decode_ref_component(component: str) -> str:
-    """Return the branch name ``encode_ref_component`` encoded.
-
-    This is only ever applied to a string :func:`encode_ref_component` made:
-    the ref listing it is handed comes from a namespace this module writes
-    alone, and a ref a user made by hand under the same namespace is not a
-    record. It is a substitution rather than a general percent-decoder, so a
-    component holding a ``%`` that is not part of this encoding keeps it.
-
-    Parameters
-    ----------
-    component : str
-        Ref path component an encoded branch name was written as.
-
-    Returns
-    -------
-    str
-        The branch name that was encoded.
-
-    Examples
-    --------
-    >>> decode_ref_component("feature%2Fchild")
-    'feature/child'
-
-    """
-    return component.replace("%2F", "/").replace("%25", "%")
-
-
-def _ref_path(namespace: str, branch: str) -> str:
-    """Return ``namespace``'s ref for ``branch``, as one path component.
-
-    Parameters
-    ----------
-    namespace : str
-        Ref namespace the branch's record lives in.
-    branch : str
-        Branch the ref is wanted for.
-
-    Returns
-    -------
-    str
-        The ref path.
-
-    Raises
-    ------
-    ValueError
-        If the branch name would be unsafe in a ref path.
-
-    """
-    return f"{namespace}/{encode_ref_component(branch)}"
-
-
-def base_ref_path(branch: str) -> str:
-    """Return ``refs/stack-bases/<encoded-branch>`` for ``branch``.
-
-    Parameters
-    ----------
-    branch : str
-        Branch whose anchor ref is wanted.
-
-    Returns
-    -------
-    str
-        The anchor ref path.
-
-    Raises
-    ------
-    ValueError
-        If the branch name would be unsafe in a ref path.
-
-    Examples
-    --------
-    >>> base_ref_path("feature/child")
-    'refs/stack-bases/feature%2Fchild'
-
-    """
-    return _ref_path(BASE_NAMESPACE, branch)
-
-
-def tombstone_ref_path(branch: str) -> str:
-    """Return ``refs/stack-tombstones/<encoded-branch>`` for ``branch``.
-
-    A tombstone is what a branch leaves behind when it is deleted: the anchor
-    it was born at, still resolvable under a ref that outlives it. It is a
-    separate namespace from the anchor rather than a second value inside it,
-    so that a sweep can find every branch that has gone by listing one
-    namespace, and so that the tip a deleted branch stood on stays reachable
-    for ``git wheresat`` long after the branch itself is gone. The branch name
-    is encoded to one path component, so a tombstone for ``release`` can never
-    block one for ``release/fix``.
-
-    Parameters
-    ----------
-    branch : str
-        Branch whose tombstone ref is wanted.
-
-    Returns
-    -------
-    str
-        The tombstone ref path.
-
-    Raises
-    ------
-    ValueError
-        If the branch name would be unsafe in a ref path.
-
-    """
-    return _ref_path(TOMBSTONE_NAMESPACE, branch)
-
-
 _POSITIVE_INTEGER = re.compile(r"0*[1-9][0-9]*")
 """A count of at least one: ASCII decimal, with any number of leading zeros."""
 
@@ -516,65 +254,6 @@ def parse_pull_request_identity(text: str) -> PullRequestIdentity | None:
         return None
 
 
-def parse_parent(value: str) -> StackParent | None:
-    """Parse ``v1:branch:<name>`` or ``v1:pr:<owner>/<repo>#<n>``.
-
-    The version prefix is what lets a later revision add a field without a
-    reader from this revision misinterpreting it.
-
-    Parameters
-    ----------
-    value : str
-        The stored value of ``branch.<name>.stackParent``.
-
-    Returns
-    -------
-    StackParent | None
-        The parsed parent, or ``None`` when the value does not match the
-        grammar.
-
-    """
-    version, _, remainder = value.partition(":")
-    if version != RECORD_VERSION:
-        return None
-    kind, _, body = remainder.partition(":")
-    if kind == "branch" and ref_component_rejection(body) is None:
-        return StackParent(branch=body, pull_request=None)
-    if kind != "pr":
-        return None
-    identity = parse_pull_request_identity(body)
-    if identity is None:
-        return None
-    return StackParent(branch=None, pull_request=identity)
-
-
-def render_parent(parent: StackParent) -> str:
-    """Render a ``StackParent`` in the versioned form ``parse_parent`` accepts.
-
-    Parameters
-    ----------
-    parent : StackParent
-        Parent to render.
-
-    Returns
-    -------
-    str
-        The versioned value to store.
-
-    Raises
-    ------
-    ValueError
-        If the parent names neither a branch nor a pull request.
-
-    """
-    if parent.branch is not None:
-        return f"{RECORD_VERSION}:branch:{parent.branch}"
-    if parent.pull_request is not None:
-        return f"{RECORD_VERSION}:pr:{identity_text(parent.pull_request)}"
-    msg = "a stack parent names a branch or a pull request"
-    raise ValueError(msg)
-
-
 def should_record(
     base_ref: str, base_commit: str, trunk_ref: str, trunk_commit: str
 ) -> bool:
@@ -628,50 +307,73 @@ def is_object_id(value: str) -> bool:
     return _OBJECT_ID_PATTERN.fullmatch(value) is not None
 
 
-def _record_values(config: cabc.Mapping[str, str]) -> dict[RecordKey, str]:
-    """Return the record's keys from a branch configuration section.
+@dataclasses.dataclass(frozen=True, slots=True)
+class RecordFields:
+    """The stored record's fields, decoded and typed for the decision layer.
 
-    The lookup is case-insensitive because Git lower-cases variable names on
-    read. Keys the record does not name are ignored, so an unrelated setting in
-    the same section is not mistaken for a record.
+    The Git adapter :mod:`git_donkey.stack_record_git` decodes a branch
+    configuration section into this value, so :func:`reconcile` decides from
+    typed fields rather than from configuration-key strings.
 
     Parameters
     ----------
-    config : cabc.Mapping[str, str]
-        Keys and values read from the branch's configuration section.
-
-    Returns
-    -------
-    dict[RecordKey, str]
-        The record's keys that are present, with their values.
+    is_present : bool
+        Whether any record key was present in the configuration section. True
+        with no other field set is a half-written section, reported as malformed
+        rather than mistaken for an absent record.
+    parent : StackParent | None
+        The decoded parent, or ``None`` when absent or unreadable.
+    unreadable_parent : str | None
+        The raw parent text when it did not parse, kept only so the malformed
+        reason can name the value that failed; ``None`` when it parsed.
+    base : str | None
+        The stored boundary commit, as written.
+    recorded_from : str | None
+        The stored child tip, as written.
+    evidence : str | None
+        The stored evidence kind, as written.
 
     """
-    folded = {key.lower(): value for key, value in config.items()}
-    return {key: folded[key.value] for key in RecordKey if key.value in folded}
+
+    is_present: bool = False
+    parent: StackParent | None = None
+    unreadable_parent: str | None = None
+    base: str | None = None
+    recorded_from: str | None = None
+    evidence: str | None = None
 
 
-def _parse_record(
-    branch: str, values: cabc.Mapping[RecordKey, str]
-) -> StackRecord | RecordMalformed:
-    """Build a record from the configuration values, or report why it cannot."""
-    missing = [key.value for key in RecordKey if not values.get(key)]
+def _missing_fields(fields: RecordFields) -> list[str]:
+    """Return the configuration-key names whose stored value is absent or empty."""
+    present = {
+        "stackparent": fields.parent is not None
+        or fields.unreadable_parent is not None,
+        "stackbase": bool(fields.base),
+        "stackbaserecordedfrom": bool(fields.recorded_from),
+        "stackbaseevidence": bool(fields.evidence),
+    }
+    return [name for name, has_value in present.items() if not has_value]
+
+
+def _parse_record(branch: str, fields: RecordFields) -> StackRecord | RecordMalformed:
+    """Build a record from decoded fields, or report why it cannot."""
+    missing = _missing_fields(fields)
     if missing:
         return RecordMalformed(
             f"the record for {branch!r} is missing {', '.join(missing)}"
         )
-    parent = parse_parent(values[RecordKey.PARENT])
-    if parent is None:
+    if fields.parent is None:
         return RecordMalformed(
             f"the record for {branch!r} has an unreadable parent value "
-            f"{values[RecordKey.PARENT]!r}"
+            f"{fields.unreadable_parent!r}"
         )
-    base = values[RecordKey.BASE]
+    base = fields.base or ""
+    recorded_from = fields.recorded_from or ""
     if not is_object_id(base):
         return RecordMalformed(
             f"the record for {branch!r} names a boundary that is not a full "
             f"object ID: {base!r}"
         )
-    recorded_from = values[RecordKey.RECORDED_FROM]
     if not is_object_id(recorded_from):
         return RecordMalformed(
             f"the record for {branch!r} names a child tip that is not a full "
@@ -679,70 +381,26 @@ def _parse_record(
         )
     return StackRecord(
         branch=branch,
-        parent=parent,
+        parent=fields.parent,
         base=base,
         recorded_from=recorded_from,
-        evidence=values[RecordKey.EVIDENCE],
+        evidence=fields.evidence or "",
     )
-
-
-def record_values(record: StackRecord) -> dict[RecordKey, str]:
-    """Render ``record`` as the configuration values that reproduce it.
-
-    The values are parsed back before they are returned, so a record this
-    module would not read back unchanged is refused here rather than written
-    and reported malformed by every later read. That check is what makes the
-    stored form trustworthy: the store cannot write a value the reader
-    disagrees with, including one that names an abbreviated object ID or an
-    empty evidence kind.
-
-    Parameters
-    ----------
-    record : StackRecord
-        The record to render.
-
-    Returns
-    -------
-    dict[RecordKey, str]
-        One value per record key, keyed by the canonical spelling.
-
-    Raises
-    ------
-    ValueError
-        If the record is not one this module's parser reads back unchanged.
-
-    """
-    values = {
-        RecordKey.PARENT: render_parent(record.parent),
-        RecordKey.BASE: record.base,
-        RecordKey.RECORDED_FROM: record.recorded_from,
-        RecordKey.EVIDENCE: record.evidence,
-    }
-    if _parse_record(record.branch, values) != record:
-        msg = (
-            f"the record for {record.branch!r} does not survive a round trip "
-            "through its stored form"
-        )
-        raise ValueError(msg)
-    return values
-
-
-def _has_artefacts(values: cabc.Mapping[RecordKey, str], anchor: str | None) -> bool:
-    """Return whether either artefact of a record is present."""
-    return bool(values) or anchor is not None
 
 
 def reconcile(
     branch: str,
-    config: cabc.Mapping[str, str],
+    fields: RecordFields,
     anchor: str | None,
     *,
     branch_exists: bool,
 ) -> RecordResult:
-    """Combine the configuration and the anchor ref into one record result.
+    """Combine the decoded fields and the anchor ref into one record result.
 
-    Configuration is authoritative for values; the anchor is authoritative
-    only for reachability. Configuration present with a disagreeing anchor is
+    The fields are already decoded by the Git adapter, so this decision never
+    sees a configuration-key string or a stored parent spelling. Configuration
+    is authoritative for values; the anchor is authoritative only for
+    reachability. Configuration present with a disagreeing anchor is
     ``RecordMalformed``, never a choice between the two. Configuration present
     with a missing anchor is a valid record whose boundary is at risk, which
     the caller reports. An anchor with no configuration is ``RecordMalformed``,
@@ -753,8 +411,9 @@ def reconcile(
     ----------
     branch : str
         Branch the artefacts were read for.
-    config : cabc.Mapping[str, str]
-        Keys and values read from that branch's configuration section.
+    fields : RecordFields
+        The record's typed fields, decoded from the branch's configuration
+        section.
     anchor : str | None
         Commit the anchor ref names, or ``None`` when it does not exist.
     branch_exists : bool
@@ -767,17 +426,17 @@ def reconcile(
         ``RecordOrphaned``.
 
     """
-    values = _record_values(config)
-    if not branch_exists and _has_artefacts(values, anchor):
+    has_artefacts = fields.is_present or anchor is not None
+    if not branch_exists and has_artefacts:
         return RecordOrphaned(branch)
-    if not values:
+    if not fields.is_present:
         if anchor is None:
             return RecordAbsent()
         return RecordMalformed(
             f"an anchor for {branch!r} exists without configuration, which is "
             "what a branch rename leaves behind"
         )
-    record = _parse_record(branch, values)
+    record = _parse_record(branch, fields)
     match record:
         case RecordMalformed():
             return record

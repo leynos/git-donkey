@@ -24,8 +24,8 @@ from git import BadName, GitCommandError, Repo
 from git_donkey import (
     helpers,
     observability,
+    stack_record_ports,
     stack_records,
-    stack_store,
     stack_writes,
 )
 from git_donkey.helpers import _GIT_DONKEY_PREFIX as _GIT_DONKEY_PREFIX
@@ -185,10 +185,10 @@ def _birth_record(
 
     Raises
     ------
-    stack_store.StackRecordConflictError
+    stack_record_ports.StackRecordConflictError
         Propagated from the store when the branch already has a record or the
         anchor ref could not be created.
-    stack_store.StackRecordError
+    stack_record_ports.StackRecordError
         Propagated from the store for any other refusal, which is recorded
         without a kind because the store's error says no more than that the
         write failed.
@@ -216,7 +216,11 @@ def _birth_record(
         # whose record was not written. Catching the store's base error beside
         # the two shapes that escape it unwrapped is what keeps this step from
         # ending in ``started`` with no outcome after it.
-        except (stack_store.StackRecordError, GitCommandError, ValueError) as exc:
+        except (
+            stack_record_ports.StackRecordError,
+            GitCommandError,
+            ValueError,
+        ) as exc:
             _record(
                 Observation(
                     operation="stack_record_write",
@@ -426,7 +430,7 @@ def _write_birth_record(
             base=base,
             writer=stack.writer,
         )
-    except (stack_store.StackRecordError, GitCommandError, ValueError) as exc:
+    except (stack_record_ports.StackRecordError, GitCommandError, ValueError) as exc:
         helpers._print_error(
             _GIT_DONKEY_PREFIX,
             f"the branch was created but its stack record was not written: {exc}",

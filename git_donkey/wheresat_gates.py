@@ -23,17 +23,16 @@ asked. The gates about a parent's history are the one place a recovered answer
 widens the conjunction: a parent head is known whenever the parent's tombstone or
 remote-tracking ref survives, and a run holding one is judged against it, so a
 boundary that no longer lies on the parent's history is refused rather than
-established out of the record alone. Gate 7 joins them only when the head and
-the integration are both known, because its clauses read one another: what the
-range still holds beside the parent head is read from the same listing that
-says what the range holds, and the range's patch and content are read against
-the commit the parent landed. That last comparison is the one a rewritten
-parent leaves standing, because an amend moves a commit and keeps its content.
+established out of the record alone. Gate 7's four clauses live in
+:mod:`git_donkey.wheresat_landed` and are evaluated through
+:func:`~git_donkey.wheresat_landed.replay_range_excludes_landed`; its prefix
+comparison is the one a rewritten parent leaves standing, because an amend moves
+a commit and keeps its content.
 
 Nothing here reaches a verdict: :func:`gate_results` returns the gates for one
 candidate, and :mod:`git_donkey.wheresat_policy` weighs them into an assessment.
-That assessment also reads three helpers from here — the not-applicable result,
-the listed range, and the abbreviated commit — because the demotion rule and the
+That assessment also reads three helpers — the not-applicable result, the
+listed range, and the abbreviated commit — because the demotion rule and the
 partition it builds are stated in the same terms the gates use.
 """
 
@@ -44,12 +43,10 @@ import typing as typ
 
 from git_donkey import stack_records
 from git_donkey.wheresat_records import (
-    COMMIT_ABBREVIATION,
     GATE_NAMES,
     Ancestry,
     BoundaryRequest,
     Candidate,
-    CommitRange,
     GateName,
     GateOutcome,
     GateResult,
@@ -62,27 +59,45 @@ from git_donkey.wheresat_records import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+from git_donkey.wheresat_landed import (
+    _Clause as _Clause,
+)
+from git_donkey.wheresat_landed import (
+    _deciding as _deciding,
+)
+from git_donkey.wheresat_landed import (
+    _patch_clause as _patch_clause,
+)
+from git_donkey.wheresat_landed import (
+    _prefix_clause as _prefix_clause,
+)
+from git_donkey.wheresat_landed import (
+    _suffix_clause as _suffix_clause,
+)
+from git_donkey.wheresat_landed import (
+    _tree_clause as _tree_clause,
+)
+from git_donkey.wheresat_landed import (
+    listed_range as listed_range,
+)
+from git_donkey.wheresat_landed import (
+    replay_range_excludes_landed as replay_range_excludes_landed,
+)
+from git_donkey.wheresat_landed import (
+    short_commit as short_commit,
+)
+
 _NO_PARENT: typ.Final = "the run did not set out to consult a parent pull request"
 """Why the gates about a parent pull request do not apply to a run."""
 
 _NO_PARENT_HEAD: typ.Final = "no parent head was recovered or sought"
 """Why the parent-history gate does not apply when nothing named a head."""
 
-_NO_LANDED_WORK: typ.Final = "no parent integration is in play"
-"""Why the landed-work gate does not apply without a head and an integration."""
-
 _UNRESOLVED_PARENT: typ.Final = "the parent pull request could not be resolved"
 """What a gate about the parent reports when there is no parent to report on."""
 
 _NO_HEAD_ORIGIN: typ.Final = "no parent head ref was fetched, so its origin is unknown"
 """What gate 1 reports when the run never fetched the head it read."""
-
-_SEVERITY: typ.Final[cabc.Mapping[GateOutcome, int]] = {
-    GateOutcome.PASSED: 0,
-    GateOutcome.INDETERMINATE: 1,
-    GateOutcome.FAILED: 2,
-}
-"""Which of two answered halves decides their gate: the worse answer wins."""
 
 _POLARITY_WORDS: typ.Final[cabc.Mapping[Ancestry, str]] = {
     Ancestry.ANCESTOR: "is",
@@ -125,24 +140,6 @@ def ancestry_outcome(observed: Ancestry, *, expect: Ancestry) -> GateOutcome:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class _Clause:
-    """One half of a many-clause gate: what it decided and what it saw."""
-
-    outcome: GateOutcome
-    detail: str
-
-
-def _deciding(first: _Clause, second: _Clause, *rest: _Clause) -> _Clause:
-    """Return the clause that decides their gate, which is the worse answer."""
-    return max((first, second, *rest), key=_severity)
-
-
-def _severity(clause: _Clause) -> int:
-    """Return how much weight one clause's outcome carries."""
-    return _SEVERITY[clause.outcome]
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
 class _GateInputs:
     """One candidate, with every answer the gates read and their scope.
 
@@ -161,75 +158,6 @@ class _GateInputs:
 def _ancestry(facts: GraphFacts, left: str, right: str) -> Ancestry:
     """Return the recorded answer to one ordered ancestry question."""
     return facts.ancestry.get((left, right), Ancestry.UNKNOWN)
-
-
-def listed_range(facts: GraphFacts, base: str, tip: str) -> CommitRange | None:
-    """Return the listed contents of ``base..tip``, if the run listed them.
-
-    Parameters
-    ----------
-    facts : GraphFacts
-        Answers the run recorded for the graph questions its gates read.
-    base : str
-        Commit the range starts after.
-    tip : str
-        Commit the range ends at.
-
-    Returns
-    -------
-    CommitRange | None
-        What was listed for ``base..tip``, or ``None`` when the run recorded no
-        listing of it. The two are not the same answer: an empty range is a
-        listing that came back with nothing in it, and a reader that took the
-        unlisted range for an empty one would decide from a question the run
-        never put.
-
-    """
-    return facts.range_contents.get(range_key(base, tip))
-
-
-def _range_excluding_parent(
-    facts: GraphFacts, base: str, tip: str
-) -> CommitRange | None:
-    """Return the listed ``base..tip`` contents without the parent's history."""
-    return facts.range_minus_parent.get(range_key(base, tip))
-
-
-def _patch_identifier(value: str | None) -> str | None:
-    """Return a patch identifier, or ``None`` when there is none to compare.
-
-    An empty identifier is not evidence of a difference and not evidence of an
-    agreement: ``git patch-id`` prints nothing for a diff that produces no
-    patch, and a configured external diff driver makes it print nothing for
-    every diff. Normalizing the blank here is what keeps those two cases from
-    reading as a comparison that was made.
-
-    Returns
-    -------
-    str | None
-        The identifier without surrounding whitespace, or ``None`` when there
-        is none to compare.
-
-    """
-    if value is None:
-        return None
-    text = value.strip()
-    return text or None
-
-
-def short_commit(commit: str) -> str:
-    """Return the abbreviated commit a gate's detail or a reason names.
-
-    The abbreviation is the same one the report prints, so a reader can match a
-    gate's detail to a line of the report by eye.
-
-    Returns
-    -------
-    str
-        The commit abbreviated the way every rendered commit is.
-
-    """
-    return commit[:COMMIT_ABBREVIATION]
 
 
 def _ancestry_detail(observed: Ancestry, *, left: str, right: str) -> str:
@@ -411,210 +339,24 @@ def _parent_history_gate(inputs: _GateInputs) -> GateResult:
     )
 
 
-def _missing_parent_answer(facts: GraphFacts) -> str | None:
-    """Return why the parent-side answers are missing, if they are."""
-    if facts.parent_head is None:
-        return "the parent head could not be recovered"
-    if facts.landed is None:
-        return "no integration commit was resolved for the parent pull request"
-    return None
-
-
-def _suffix_clause(
-    commit: str,
-    child_tip: str,
-    contents: CommitRange,
-    without_parent: CommitRange,
-) -> _Clause:
-    """Whether the replay range holds commits the parent's history reaches."""
-    key = range_key(commit, child_tip)
-    # ``without_parent`` is the same listing with the commits the parent's head
-    # reaches taken out, so what it holds is what the parent does not already
-    # have — and a commit of the range absent from it is one the parent does.
-    parent_lacks = set(without_parent.commits)
-    landed_work = [one for one in contents.commits if one not in parent_lacks]
-    if landed_work:
-        return _Clause(
-            GateOutcome.FAILED,
-            f"{key} still holds {len(landed_work)} commit(s) the parent head reaches",
-        )
-    return _Clause(
-        GateOutcome.PASSED,
-        f"{key} holds no commit the parent head reaches",
-    )
-
-
-def _patch_clause(commit: str, facts: GraphFacts) -> _Clause:
-    """Whether the range's cumulative patch is the patch the parent landed."""
-    mine = _patch_identifier(facts.cumulative_patch.get(commit))
-    theirs = _patch_identifier(facts.landed_patch)
-    if mine is None or theirs is None:
-        return _Clause(
-            GateOutcome.INDETERMINATE,
-            "no cumulative patch identifier could be compared with the landed commit's",
-        )
-    if mine == theirs:
-        return _Clause(
-            GateOutcome.FAILED,
-            "the replay range applies exactly the patch the landed commit does",
-        )
-    return _Clause(
-        GateOutcome.PASSED,
-        "the replay range's cumulative patch differs from the landed commit's",
-    )
-
-
-def _prefix_clause(commit: str, child_tip: str, facts: GraphFacts) -> _Clause:
-    """Whether a prefix of the replay range applies the patch the parent landed.
-
-    The three whole-range checks ask whether the range *as a whole* re-applies
-    landed work, which a range that inherits it beside its own does not: an
-    inherited ``a`` beside a child ``c`` reaches none of the rewritten head,
-    has a cumulative patch of ``a`` plus ``c``, and carries no landed tree. But
-    the range's first commit applies ``a`` alone, so replaying the range
-    re-applies exactly what the parent already landed. Asking each prefix is
-    what catches it.
-
-    The scan is the run's own window wide, because a prefix is a diff and a
-    patch identifier per position. A range longer than the window was not
-    scanned, and an unscanned range is not a clear one: the clause answers
-    that it could not tell rather than that the range is clean.
-
-    Returns
-    -------
-    _Clause
-        ``FAILED`` when a prefix applies the landed patch, ``INDETERMINATE``
-        when the range was never scanned, and ``PASSED`` otherwise.
-
-    """
-    prefixes = facts.prefix_patches.get(range_key(commit, child_tip))
-    if prefixes is None:
-        return _Clause(
-            GateOutcome.INDETERMINATE,
-            "the replay range is longer than the window, so no prefix of it "
-            "was compared with the landed patch",
-        )
-    theirs = _patch_identifier(facts.landed_patch)
-    if theirs is None:
-        return _Clause(
-            GateOutcome.INDETERMINATE,
-            "no landed patch identifier could be compared with the range's prefixes",
-        )
-    # A prefix whose identifier is ``None`` is a prefix whose diff holds no
-    # hunks — a commit that changes nothing, or a change such as a mode alone.
-    # That is a genuine non-match rather than an unasked question: the run did
-    # compare it, and it applies no patch to apply the landing's. A prefix the
-    # run could not compare at all never reaches here, because the scan records
-    # a fault for it and the range is then absent from the mapping.
-    matched = next(
-        (
-            length
-            for length, identifier in enumerate(prefixes, start=1)
-            if _patch_identifier(identifier) == theirs
-        ),
-        None,
-    )
-    if matched is not None:
-        return _Clause(
-            GateOutcome.FAILED,
-            f"the first {matched} commit(s) of the replay range apply "
-            "exactly the patch the parent landed",
-        )
-    return _Clause(
-        GateOutcome.PASSED,
-        f"none of the {len(prefixes)} prefix(es) of the replay range applies "
-        "the patch the parent landed",
-    )
-
-
-def _tree_clause(commit: str, child_tip: str, facts: GraphFacts) -> _Clause:
-    """Whether the range holds a commit carrying the landed commit's content.
-
-    The clause is what answers a parent that was rewritten before it was
-    merged. The suffix clause reads the parent head's reach, and a rewrite
-    leaves the parent's old commits reached by nothing; the landed content,
-    though, is still the content the range replays, because the rewrite kept
-    it and the merge landed it. A range holding any commit with that tree
-    carries work the target has already taken, so replaying the range onto the
-    target would apply it a second time.
-
-    Returns
-    -------
-    _Clause
-        FAILED when the range holds such a commit, PASSED when the comparison
-        was made and found none, and INDETERMINATE when the comparison was never
-        made, which reads as an unanswered question and never as a clean range.
-
-    """
-    key = range_key(commit, child_tip)
-    twins = facts.landed_twins.get(key)
-    if twins is None:
-        return _Clause(
-            GateOutcome.INDETERMINATE,
-            f"{key} was not compared with the landed commit's content",
-        )
-    if twins:
-        return _Clause(
-            GateOutcome.FAILED,
-            f"{key} holds {short_commit(twins[0])}, which carries the content the "
-            "landed commit carries",
-        )
-    return _Clause(
-        GateOutcome.PASSED,
-        f"{key} holds no commit carrying the content the landed commit carries",
-    )
-
-
-def _landed_work_is_in_scope(inputs: _GateInputs) -> bool:
-    """Whether the run can tell which work the parent already landed.
-
-    The gate applies either because the run asked the parent's pull request
-    about it, or because the graph named both the parent's head and the commit
-    it landed — and the second is only half an answer until both are known.
-
-    Parameters
-    ----------
-    inputs : _GateInputs
-        What the gate sees.
-
-    Returns
-    -------
-    bool
-        Whether the gate has a subject to judge.
-
-    """
-    facts = inputs.facts
-    return inputs.parent_gates or (
-        facts.parent_head is not None and facts.landed is not None
-    )
-
-
 def _replay_range_excludes_landed_gate(inputs: _GateInputs) -> GateResult:
-    """Gate 7: the replay range holds no work the parent already landed."""
-    name = GateName.REPLAY_RANGE_EXCLUDES_LANDED_WORK
-    if not _landed_work_is_in_scope(inputs):
-        return not_applicable(name, _NO_LANDED_WORK)
-    facts = inputs.facts
-    missing = _missing_parent_answer(facts)
-    if missing is not None:
-        return GateResult(name, GateOutcome.INDETERMINATE, missing)
-    commit = inputs.candidate.commit
-    child_tip = inputs.request.child_tip
-    contents = listed_range(facts, commit, child_tip)
-    without_parent = _range_excluding_parent(facts, commit, child_tip)
-    if contents is None or without_parent is None:
-        return GateResult(
-            name,
-            GateOutcome.INDETERMINATE,
-            f"the replay range {range_key(commit, child_tip)} was not listed",
-        )
-    clause = _deciding(
-        _suffix_clause(commit, child_tip, contents, without_parent),
-        _patch_clause(commit, facts),
-        _tree_clause(commit, child_tip, facts),
-        _prefix_clause(commit, child_tip, facts),
+    """Gate 7: the replay range holds no work the parent already landed.
+
+    The clauses are in :mod:`git_donkey.wheresat_landed`; the inputs this
+    module owns are unpacked here so the evaluator map keeps one signature.
+
+    Returns
+    -------
+    GateResult
+        The gate's result, without re-deciding any of its clauses.
+
+    """
+    return replay_range_excludes_landed(
+        inputs.facts,
+        parent_gates=inputs.parent_gates,
+        commit=inputs.candidate.commit,
+        child_tip=inputs.request.child_tip,
     )
-    return GateResult(name, clause.outcome, clause.detail)
 
 
 def _record_superseded_gate(inputs: _GateInputs) -> GateResult:

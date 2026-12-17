@@ -27,7 +27,7 @@ from pathlib import Path
 import pytest
 from git import Repo
 
-from git_donkey import stack_records, wheresat
+from git_donkey import stack_record_git, stack_records, wheresat
 from git_donkey.wheresat_errors import WheresatGraphError
 from git_donkey.wheresat_graph import GitWheresatGraph
 from git_donkey.wheresat_records import COMMIT_ABBREVIATION
@@ -410,8 +410,8 @@ def _record_the_remote_tracking_parent(scenario: WheresatScenario) -> None:
     with scenario.worktree_repo() as worktree:
         worktree.git.config(
             "--local",
-            f"branch.{scenario.child}.{stack_records.RecordKey.PARENT.value}",
-            stack_records.render_parent(
+            f"branch.{scenario.child}.{stack_record_git.RecordKey.PARENT.value}",
+            stack_record_git.render_parent(
                 stack_records.StackParent(
                     branch=f"refs/remotes/origin/{scenario.parent}",
                     pull_request=None,
@@ -461,7 +461,7 @@ def test_a_recorded_remote_tracking_parent_does_not_read_the_local_tombstone(
     """
     with intact.repo() as repo:
         decoy = repo.heads["main"].commit.hexsha
-        tombstone = stack_records.tombstone_ref_path(intact.parent)
+        tombstone = stack_record_git.tombstone_ref_path(intact.parent)
         repo.git.update_ref(tombstone, decoy)
         assert repo.rev_parse(tombstone).hexsha == decoy, (
             "the tombstone must name the decoy commit"

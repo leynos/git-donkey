@@ -26,7 +26,7 @@ import typing as typ
 
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from git_donkey import stack_records, wheresat
+from git_donkey import stack_record_git, stack_records, wheresat
 from tests.integration.wheresat_helpers import (
     PARENT,
     Status,
@@ -48,9 +48,9 @@ if typ.TYPE_CHECKING:
     from tests.integration.wheresat_fingerprint import Fingerprint
 
 
-_RECORDED_FROM: typ.Final = stack_records.RecordKey.RECORDED_FROM.value
-_EVIDENCE: typ.Final = stack_records.RecordKey.EVIDENCE.value
-_PARENT: typ.Final = stack_records.RecordKey.PARENT.value
+_RECORDED_FROM: typ.Final = stack_record_git.RecordKey.RECORDED_FROM.value
+_EVIDENCE: typ.Final = stack_record_git.RecordKey.EVIDENCE.value
+_PARENT: typ.Final = stack_record_git.RecordKey.PARENT.value
 
 _NOTHING_TO_RECORD: typ.Final = (
     "nothing was recorded: the run established no boundary to record"
@@ -112,7 +112,7 @@ def _values(scenario: RecordScenario) -> dict[str, str]:
 
 def _expected_parent() -> str:
     """Return the parent a birth record names, as the store stores it."""
-    return stack_records.render_parent(
+    return stack_record_git.render_parent(
         stack_records.StackParent(branch=PARENT, pull_request=None)
     )
 

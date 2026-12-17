@@ -19,7 +19,13 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-from git_donkey import stack_records, stack_store, wheresat_graph, wheresat_heads
+from git_donkey import (
+    stack_record_git,
+    stack_record_ports,
+    stack_records,
+    wheresat_graph,
+    wheresat_heads,
+)
 from git_donkey.wheresat_errors import WheresatGraphError
 
 
@@ -90,13 +96,13 @@ class _Records:
 
         Raises
         ------
-        stack_store.StackRecordError
+        stack_record_ports.StackRecordError
             If a fault was configured, which is how a case pins what the ladder
             does with a tombstone it could not read.
 
         """
         if self.fault is not None:
-            raise stack_store.StackRecordError(self.fault)
+            raise stack_record_ports.StackRecordError(self.fault)
         return self.tombstones.get(branch)
 
 
@@ -120,7 +126,7 @@ def _head(
     return wheresat_heads.parent_head(
         # The double answers only the two reads this ladder's lower rungs put.
         typ.cast("wheresat_graph.WheresatGraph", graph),
-        typ.cast("stack_store.StackRecordReader", records),
+        typ.cast("stack_record_ports.StackRecordReader", records),
         _record(parent),
     )
 
@@ -139,7 +145,7 @@ def test_a_qualified_parent_ref_searches_by_the_branch_it_qualifies() -> None:
     head, _ = _head(_Graph({}), _Records({"topic": tip}), "refs/heads/topic")
 
     assert head == wheresat_heads.ParentHead(
-        tip, stack_records.tombstone_ref_path("topic")
+        tip, stack_record_git.tombstone_ref_path("topic")
     ), "the tip is found under the branch's own name, not the qualified one"
 
 
@@ -150,7 +156,7 @@ def test_a_plain_parent_ref_searches_by_itself() -> None:
     head, _ = _head(_Graph({}), _Records({"topic": tip}), "topic")
 
     assert head == wheresat_heads.ParentHead(
-        tip, stack_records.tombstone_ref_path("topic")
+        tip, stack_record_git.tombstone_ref_path("topic")
     ), "a bare branch name is already the identity"
 
 
@@ -278,6 +284,6 @@ def test_a_local_parent_still_reads_its_tombstone() -> None:
     head, reason = _head(_Graph({}), _Records({"topic": tip}), "refs/heads/topic")
 
     assert head == wheresat_heads.ParentHead(
-        tip, stack_records.tombstone_ref_path("topic")
+        tip, stack_record_git.tombstone_ref_path("topic")
     ), "a local parent's head still comes from the tombstone git plonk wrote"
     assert reason is None, "and a tombstone that was read reports no fault"

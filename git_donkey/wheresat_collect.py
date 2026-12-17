@@ -46,14 +46,18 @@ import functools
 import typing as typ
 
 from git_donkey import (
-    observability,
+    stack_record_git,
+    stack_record_ports,
     stack_records,
-    stack_store,
     wheresat_deep,
     wheresat_heads,
     wheresat_shared_record,
 )
-from git_donkey.wheresat_errors import ShallowHistoryError, WheresatGraphError
+from git_donkey.wheresat_errors import (
+    FailureClass,
+    ShallowHistoryError,
+    WheresatGraphError,
+)
 from git_donkey.wheresat_faults import Fault, record_fault, unranked
 from git_donkey.wheresat_records import (
     TIERS,
@@ -62,6 +66,7 @@ from git_donkey.wheresat_records import (
     EvidenceKind,
     InferredCandidate,
     ParentPullRequest,
+    RungOutcome,
     candidate_for,
     record_evidence_kind,
 )
@@ -80,9 +85,6 @@ A set that exceeded this bound is not known to be complete, so the bound is
 reported as a fault rather than applied silently: a report that lists the first
 thirty-two candidates reads as though thirty-two were all there were.
 """
-
-_COLLECTION: typ.Final[observability.Operation] = "evidence_collection"
-"""The operation every rung's observation is recorded under."""
 
 _TARGET_MERGE_BASE: typ.Final = "merge base of the target and the child"
 _PARENT_MERGE_BASE: typ.Final = "merge base of the parent head and the child"
@@ -104,7 +106,7 @@ class CollectionContext:
         and with the head the run fetched set on it.
     graph : WheresatGraph
         Read-only history questions.
-    records : stack_store.StackRecordReader
+    records : stack_record_ports.StackRecordReader
         Read-only access to the child's record and to the tombstones.
     record : stack_records.RecordResult, optional
         The child's record, read once before the first rung runs and replaced
@@ -148,7 +150,7 @@ class CollectionContext:
     target_ref: str | None
     parent: ParentPullRequest | None
     graph: WheresatGraph
-    records: stack_store.StackRecordReader
+    records: stack_record_ports.StackRecordReader
     record: stack_records.RecordResult = dataclasses.field(
         default_factory=stack_records.RecordAbsent
     )
@@ -171,14 +173,14 @@ class CollectionResult:
         Why the rung could not answer, each carrying the tier the rung could
         have named. A rung that answered with no candidates reports nothing
         here: finding no evidence is an answer, and a fault is not.
-    error_kind : observability.ErrorKind | None, optional
+    error_kind : FailureClass | None, optional
         The bounded class of the failure, when there was one.
 
     """
 
     candidates: tuple[Candidate, ...] = ()
     faults: tuple[Fault, ...] = ()
-    error_kind: observability.ErrorKind | None = None
+    error_kind: FailureClass | None = None
 
 
 type EvidenceSource = cabc.Callable[[CollectionContext], CollectionResult]
@@ -208,6 +210,10 @@ class CollectedEvidence:
     differently — or a second one that would have made the answer an ambiguity
     — is not among the candidates the policy judged.
 
+    ``rung_outcomes`` holds one value per rung the run asked, in the order it
+    asked them, so the orchestrator can record one bounded observation per rung
+    without this module importing the observability layer.
+
     """
 
     candidates: tuple[Candidate, ...]
@@ -216,6 +222,7 @@ class CollectedEvidence:
     faults: tuple[Fault, ...] = ()
     warnings: tuple[str, ...] = ()
     capped: bool = False
+    rung_outcomes: tuple[RungOutcome, ...] = ()
 
 
 def _record_evidence(context: CollectionContext) -> CollectionResult:
@@ -508,7 +515,7 @@ def collect_evidence(
     """
     prepared, faults = _prepared(context)
     asked = _asked_for(context.request, sources)
-    candidates, rung_faults = _rung_results(prepared, asked)
+    candidates, rung_faults, rung_outcomes = _rung_results(prepared, asked)
     kept, cap_faults, capped = _capped(candidates)
     return CollectedEvidence(
         candidates=kept,
@@ -521,6 +528,7 @@ def collect_evidence(
         ),
         warnings=prepared.scan.warnings,
         capped=capped,
+        rung_outcomes=rung_outcomes,
     )
 
 
@@ -626,8 +634,8 @@ def _capped(
 def _rung_results(
     context: CollectionContext,
     sources: cabc.Sequence[tuple[EvidenceKind, EvidenceSource]],
-) -> tuple[tuple[Candidate, ...], tuple[Fault, ...]]:
-    """Return every rung's candidates and every fault, recording as it goes.
+) -> tuple[tuple[Candidate, ...], tuple[Fault, ...], tuple[RungOutcome, ...]]:
+    """Return every rung's candidates, every fault, and how each rung answered.
 
     Parameters
     ----------
@@ -638,14 +646,15 @@ def _rung_results(
 
     Returns
     -------
-    tuple[tuple[Candidate, ...], tuple[Fault, ...]]
-        The candidates every rung produced, and the faults each rung reported,
-        each tagged with the tier its kind could have named. One bounded
-        observation is recorded per rung either way.
+    tuple[tuple[Candidate, ...], tuple[Fault, ...], tuple[RungOutcome, ...]]
+        The candidates every rung produced, the faults each rung reported,
+        each tagged with the tier its kind could have named, and one outcome
+        per rung for the orchestrator to record.
 
     """
     candidates: list[Candidate] = []
     faults: list[Fault] = []
+    outcomes: list[RungOutcome] = []
     for kind, source in sources:
         result = source(context)
         candidates.extend(result.candidates)
@@ -653,8 +662,14 @@ def _rung_results(
             dataclasses.replace(fault, tier=fault.tier or TIERS[kind])
             for fault in result.faults
         )
-        _observe(kind, _outcome_of(result), error_kind=result.error_kind)
-    return tuple(candidates), tuple(faults)
+        outcomes.append(
+            RungOutcome(
+                kind=kind,
+                outcome=_outcome_of(result),
+                error_kind=result.error_kind,
+            )
+        )
+    return tuple(candidates), tuple(faults), tuple(outcomes)
 
 
 def _fork_point_refs(context: CollectionContext) -> tuple[str, ...]:
@@ -700,7 +715,7 @@ def _record_candidate(
             faults=(record_fault(reason),),
             error_kind="stack_record_malformed",
         )
-    source = stack_records.base_ref_path(context.request.branch)
+    source = stack_record_git.base_ref_path(context.request.branch)
     return CollectionResult((candidate_for(base, kind, source=source),))
 
 
@@ -719,7 +734,7 @@ def _read_record(context: CollectionContext) -> stack_records.RecordResult:
     """
     try:
         return context.records.read(context.request.branch)
-    except stack_store.StackRecordError as exc:
+    except stack_record_ports.StackRecordError as exc:
         return stack_records.RecordMalformed(f"the record could not be read: {exc}")
 
 
@@ -745,7 +760,7 @@ def ask[Answer](
         return call(), None
     except ShallowHistoryError as exc:
         return None, Fault(f"{question}: {exc}", "shallow_history")
-    except (WheresatGraphError, stack_store.StackRecordError) as exc:
+    except (WheresatGraphError, stack_record_ports.StackRecordError) as exc:
         return None, Fault(f"{question}: {exc}", "git_command_error")
 
 
@@ -770,30 +785,8 @@ def _result(
     )
 
 
-def _outcome_of(result: CollectionResult) -> observability.Outcome:
+def _outcome_of(result: CollectionResult) -> typ.Literal["success", "empty", "failure"]:
     """Return the bounded outcome one rung's result is recorded as."""
     if result.faults:
         return "failure"
     return "success" if result.candidates else "empty"
-
-
-def _tier_label(kind: EvidenceKind) -> observability.EvidenceTierLabel:
-    """Return the tier of ``kind`` as the bounded record label it is read as."""
-    return TIERS[kind].value
-
-
-def _observe(
-    kind: EvidenceKind,
-    outcome: observability.Outcome,
-    *,
-    error_kind: observability.ErrorKind | None = None,
-) -> None:
-    """Record one bounded observation for the rung that reads ``kind``."""
-    observability.get_recorder().record(
-        observability.Observation(
-            operation=_COLLECTION,
-            outcome=outcome,
-            error_kind=error_kind,
-            evidence_tier=_tier_label(kind),
-        )
-    )

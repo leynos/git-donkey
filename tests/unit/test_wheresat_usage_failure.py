@@ -1,0 +1,97 @@
+"""The bounded observation a refused ``git wheresat`` run records.
+
+A run that cannot start — an unresolved branch, a malformed ``--parent``, a
+write the anchor refused — has no assessment to record, but it is still a run a
+consumer watching the recorder needs to see. The observation carries the
+bounded class of the refusal and the ``error`` verdict, and never the message,
+the branch name, a path, or a URL: those belong in the envelope or on standard
+error, where a person reads them, not in an aggregatable record.
+"""
+
+from __future__ import annotations
+
+import json
+import typing as typ
+
+from git_donkey import (
+    observability,
+    wheresat,
+    wheresat_graph,
+    wheresat_report,
+)
+from tests import git_repo_helpers
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
+    from git import Repo
+
+    from tests.observability_helpers import RecordingRecorder
+
+_ABSENT_BRANCH = "no-such-branch"
+
+
+def _recorded(repo: Repo, options: wheresat.WheresatOptions) -> int:
+    """Run ``git wheresat`` against ``repo`` and return its exit status."""
+    return wheresat.run_git_wheresat(
+        options, repo=repo, graph=wheresat_graph.GitWheresatGraph(repo)
+    )
+
+
+def test_a_refused_run_records_one_bounded_error_observation(
+    tmp_path: Path,
+    recording_recorder: RecordingRecorder,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An unresolved branch is recorded as one failure with the error verdict."""
+    repo = git_repo_helpers.seed_repo(tmp_path / "repo")
+    options = wheresat.WheresatOptions(
+        branch=_ABSENT_BRANCH, onto="main", json=True, offline=True
+    )
+
+    exit_code = _recorded(repo, options)
+
+    assert exit_code == wheresat_report.EXIT_USAGE, (
+        "a branch that does not resolve is a usage failure"
+    )
+    observations = list(recording_recorder.observations)
+    assert len(observations) == 1, (
+        f"a refused run records one observation, got {observations}"
+    )
+    observation = observations[0]
+    assert observation.operation == "boundary_assessment", (
+        "the refusal is recorded under the assessment operation"
+    )
+    assert observation.outcome == "failure", "the refusal is a failure outcome"
+    assert observation.verdict == wheresat_report.ERROR_VERDICT, (
+        "the observation carries the same error verdict the envelope prints"
+    )
+    assert observation.error_kind == "usage_refusal", (
+        "the refusal is labelled with the bounded usage class"
+    )
+    assert not observation.attributes().keys() - {
+        "operation",
+        "outcome",
+        "verdict",
+        "error_kind",
+    }, f"no other label is set on a refusal, got {observation.attributes()}"
+    assert not recording_recorder.leaked_details((
+        _ABSENT_BRANCH,
+        str(repo.working_tree_dir),
+        "cannot resolve",
+    )), "no branch, path, or message text reaches the record"
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["verdict"] == observation.verdict, (
+        "the envelope and the observation report one verdict word"
+    )
+    assert _ABSENT_BRANCH in payload["error"], (
+        "the message the person reads still names the branch that did not resolve"
+    )
+
+
+def test_a_refusal_kind_is_declared_bounded() -> None:
+    """The kind a refusal records is in the declared vocabulary, not ad hoc."""
+    assert "usage_refusal" in typ.get_args(observability.ErrorKind.__value__), (
+        "the kind a refused run records is part of the declared ErrorKind set"
+    )

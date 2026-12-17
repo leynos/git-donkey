@@ -23,7 +23,7 @@ import typing as typ
 
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from git_donkey import stack_records
+from git_donkey import stack_record_git, stack_records
 from tests.integration.donkey_helpers import (
     DonkeyScenario,
     new_scenario,
@@ -49,7 +49,7 @@ def _record_ids(scenario: DonkeyScenario, branch: str) -> tuple[str, str]:
     """Return the anchor ref's commit and the config's boundary for ``branch``."""
     record = require_stack_record(scenario, branch)
     anchor = scenario.repo.git.rev_parse(
-        stack_records.base_ref_path(record.branch)
+        stack_record_git.base_ref_path(record.branch)
     ).strip()
     return anchor, record.base
 

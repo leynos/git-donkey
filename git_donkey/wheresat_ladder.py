@@ -3,15 +3,16 @@
 One walk of the parent ladder is handed three reads and answers with one of two
 things: the pull request it identified, or the reason its question went
 unanswered. Both are values rather than reports, and both are built here, so
-every rung reports its answer the same way — the rung that answered records the
-outcome it reached, and the rung whose question could not be put records the
-bounded class of the failure beside the reason in the operator's words.
+every rung reports its answer the same way — the identification carries the
+outcome the rung reached, and the bounded class of the failure beside the reason
+in the operator's words when its question could not be put.
 
 The vocabulary sits apart from the ladder that is written in it
 (:mod:`git_donkey.wheresat_parents`) because the two are different kinds of
 thing: the ladder is policy — which question is put, in what order, and what an
-unanswered one means — and this is the set of values that policy answers with,
-together with the two observations an answer can be recorded as.
+unanswered one means — and this is the set of values that policy answers with.
+Nothing here records an observation: the orchestrator reads the identification
+this module returns and records it once per walk.
 
 Nothing here opens a repository or a socket: the reads are handed in, and the
 forge is reached through a callable this module is given rather than one it opens
@@ -24,18 +25,18 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-from git_donkey import observability, wheresat_shared_record
+from git_donkey import stack_record_ports, wheresat_shared_record
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from git_donkey import stack_store
+    from git_donkey.wheresat_errors import FailureClass
     from git_donkey.wheresat_github import WheresatGitHub
     from git_donkey.wheresat_graph import WheresatGraph
     from git_donkey.wheresat_records import ParentPullRequest
 
-_PARENT_IDENTIFICATION: typ.Final[observability.Operation] = "parent_identification"
-"""Operation every question about the parent is recorded under."""
+type ParentOutcome = typ.Literal["found", "empty", "skipped", "unavailable"]
+"""What became of the parent question, as the bounded outcome vocabulary spells it."""
 
 _NO_SHARED_RECORD: typ.Final = wheresat_shared_record.SharedRecordAbsent()
 """The claim of a walk that read no body, or read one that claimed nothing."""
@@ -56,7 +57,7 @@ class ParentIdentification:
         words. A fault is not a refusal to answer but the reason an answer could
         not be given, and a run that reports one is indeterminate rather than
         refused (ADR-006).
-    error_kind : observability.ErrorKind | None
+    error_kind : FailureClass | None
         The bounded class of that failure, for the run's observation.
     shared_record : wheresat_shared_record.SharedRecordResult
         What the child's pull request body claimed, as it was read, when a rung
@@ -64,13 +65,16 @@ class ParentIdentification:
         phase for two reasons: reading it takes a forge, which collection has
         none of, and a claim read twice is a claim two phases could read
         differently. A run that read no body leaves it absent.
+    outcome : ParentOutcome
+        What became of the parent question, for the orchestrator to record.
 
     """
 
     parent: ParentPullRequest | None = None
     faults: tuple[str, ...] = ()
-    error_kind: observability.ErrorKind | None = None
+    error_kind: FailureClass | None = None
     shared_record: wheresat_shared_record.SharedRecordResult = _NO_SHARED_RECORD
+    outcome: ParentOutcome = "found"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -86,7 +90,7 @@ class LadderReads:
     ----------
     graph : WheresatGraph
         Read-only history questions, for the association search's window.
-    records : stack_store.StackRecordReader
+    records : stack_record_ports.StackRecordReader
         The child's own stack record, which may name a parent pull request.
         The same reader the collection phase is handed, so both read one
         record.
@@ -97,7 +101,7 @@ class LadderReads:
     """
 
     graph: WheresatGraph
-    records: stack_store.StackRecordReader
+    records: stack_record_ports.StackRecordReader
     opener: cabc.Callable[[], WheresatGitHub] | None
 
 
@@ -123,17 +127,17 @@ class SearchBounds:
 
 def answered(
     parent: ParentPullRequest | None,
-    outcome: observability.Outcome,
+    outcome: ParentOutcome,
     *,
     shared: wheresat_shared_record.SharedRecordResult = _NO_SHARED_RECORD,
 ) -> ParentIdentification:
-    """Return an identification, recorded as ``outcome``.
+    """Return an identification carrying the ``outcome`` the ladder reached.
 
     Parameters
     ----------
     parent : ParentPullRequest | None
         The parent pull request, when the ladder identified one.
-    outcome : observability.Outcome
+    outcome : ParentOutcome
         What became of the question, as the bounded vocabulary spells it.
     shared : wheresat_shared_record.SharedRecordResult
         What the child's body claimed, when this walk read one. Only the rung
@@ -146,18 +150,12 @@ def answered(
         The identification, with no fault: the ladder answered.
 
     """
-    observability.get_recorder().record(
-        observability.Observation(
-            operation=_PARENT_IDENTIFICATION,
-            outcome=outcome,
-        )
-    )
-    return ParentIdentification(parent=parent, shared_record=shared)
+    return ParentIdentification(parent=parent, shared_record=shared, outcome=outcome)
 
 
 def faulted(
     reason: str,
-    error_kind: observability.ErrorKind,
+    error_kind: FailureClass,
 ) -> ParentIdentification:
     """Return the identification of a question the ladder could not put.
 
@@ -165,7 +163,7 @@ def faulted(
     ----------
     reason : str
         Why the question went unanswered, in the operator's words.
-    error_kind : observability.ErrorKind
+    error_kind : FailureClass
         The bounded class of the failure.
 
     Returns
@@ -174,11 +172,8 @@ def faulted(
         The identification, carrying the fault and no parent.
 
     """
-    observability.get_recorder().record(
-        observability.Observation(
-            operation=_PARENT_IDENTIFICATION,
-            outcome="unavailable",
-            error_kind=error_kind,
-        )
+    return ParentIdentification(
+        faults=(reason,),
+        error_kind=error_kind,
+        outcome="unavailable",
     )
-    return ParentIdentification(faults=(reason,), error_kind=error_kind)

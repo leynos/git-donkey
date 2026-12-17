@@ -4346,6 +4346,26 @@ Stop and escalate rather than improvising when any of these is reached.
     `_DonkeyContext`'s `caller_repo` moved into `git_donkey/donkey_context.py`,
     where this branch keeps the class.
 
+- [x] Domain Architecture, Testing and Developer Documentation review rows:
+      the stack-record vocabulary was separated from its domain model, the
+      domain no longer imports observability, and the exit-status map moved to
+      the report layer.
+  - Evidence: `stack_records` now holds the typed `RecordFields` value and the
+    pure `reconcile()` decision; `stack_record_git` holds the ref namespaces,
+    ref paths, component encoding, `RecordKey`, stored parent spelling,
+    `record_fields()` and `record_values()`; `stack_record_ports` holds the
+    reader protocol and bounded `StackRecordError` and
+    `StackRecordConflictError`. The ladder and collector carry outcomes and
+    domain `FailureClass` values that `wheresat.py` maps to the recorder and
+    records once per decision. `EXIT_CODES` and `EXIT_USAGE` live in
+    `wheresat_report`. `tests/unit/test_domain_imports.py` enforces the pure
+    domain import boundary, `tests/unit/test_stack_record_git.py` pins the
+    storage vocabulary, and `tests/unit/test_stack_records.py` pins the pure
+    decisions. Gate 7's real-Git mixed-work tests in
+    `tests/unit/test_wheresat_facts.py` name the prefix clause and fail against
+    a constant `PASSED`; `make crosshair` confirms all nine conditions over
+    all paths.
+
 ## Surprises & discoveries
 
 - Observation: this repository has no roadmap document.
@@ -6714,11 +6734,14 @@ amended here:
 - Gate 7 decides over four checks, and the design described two. The
   content-twin check is the one that answers a rewrite, where the parent's old
   commits are reached by nothing and only the content they carried survives.
-  The fourth compares each _prefix_ of the replay range with the landed patch,
-  which is what catches a range that inherits the parent's work beside its own:
-  the three whole-range checks all miss that shape. It is bounded by
-  `--heuristic-window`, and a range past the bound answers indeterminate rather
-  than passing unscanned.
+  The fourth compares each _prefix_ of the replay range with the landing: its
+  cumulative patch identifier, and its per-path before-and-after states (mode
+  and blob) against the changes the landing makes. The path comparison is what
+  catches a single commit combining landed work with child work, whose patch
+  identifier differs from the landing's; a prefix that overlaps a landed path
+  in an unproven way answers indeterminate rather than passing. The scan is
+  bounded by `--heuristic-window`, and a range past the bound answers
+  indeterminate rather than passing unscanned.
 - The degraded-mode table offered `--record` as the remedy for a
   hand-confirmed boundary. `--record` refreshes a record and never creates one,
   and an `Unresolved` run writes nothing even when a record exists, so the
@@ -7155,17 +7178,21 @@ its inputs are unavailable. `C` denotes the candidate boundary.
    `refs/stack-tombstones/<parent>` written by `git plonk`, then the parent's
    remote-tracking ref. The tombstone is why this gate can still answer after
    `git plonk --hard` has deleted the parent branch.
-7. `replay-range-excludes-landed-work` — no commit in `C..child_tip` is
-   reachable from `PARENT_HEAD`, and the cumulative patch identifier of the
-   range does not equal the patch identifier of `LANDED`. Computed as
-   `git rev-list C..child_tip --not PARENT_HEAD` compared against
-   `git rev-list C..child_tip`, plus one
-   `git diff C child_tip | git patch-id --stable` comparison. `FAILED` when
-   either check finds landed work inside the proposed replay range.
-   `INDETERMINATE` when `PARENT_HEAD` or `LANDED` is unknown. This gate is
-   named for what it can actually check: it cannot prove the suffix is _only_
-   child work, and AXIOM-3 means its patch comparison is not injective. That
-   limitation is why it is one gate among eight rather than the whole answer.
+7. `replay-range-excludes-landed-work` — four checks, of which the gate
+   reports the worst answer. No commit in `C..child_tip` is reachable from
+   `PARENT_HEAD`; the cumulative patch identifier of the range does not equal
+   the patch identifier of `LANDED`; no commit in the range carries the tree
+   `LANDED` carries while changing its own parent; and each prefix of the range
+   is compared with the landing, by cumulative patch identifier and by per-path
+   before-and-after state. A prefix that applies the landed patch or makes the
+   landing's exact change to a path fails the gate; a prefix overlapping a
+   landed path in any other way is indeterminate unless it builds on the
+   landing's after-state. `INDETERMINATE` when `PARENT_HEAD` or `LANDED` is
+   unknown, when path evidence is missing, or when the range is longer than
+   `--heuristic-window` and its prefixes were not scanned. This gate is named
+   for what it can actually check: it cannot prove the suffix is _only_ child
+   work, and its patch comparison is not injective. That limitation is why it
+   is one gate among eight rather than the whole answer.
 8. `record-not-superseded` — applies only to a stack-record candidate. The
    recorded child tip (`branch.<b>.stackBaseRecordedFrom`) is still an ancestor
    of the current child tip, and no parent integration newer than the record is
@@ -7176,14 +7203,15 @@ An `Established` result requires every applicable gate to return `PASSED`, and
 a gate is applicable when the run set out to use the gate's subject. This is a
 property of the run's inputs, never of what collection happened to bring back,
 so a fault cannot shrink the gate set: a run that resolved a parent pull
-request has gates 1, 2, 3, and 7 applicable even when the head ref or the
+request has gates 1, 2, and 3 applicable even when the head ref or the
 integration commit is missing, those gates then answer `INDETERMINATE`, and the
 result cannot be `Established`. Concretely, gates 1, 2, and 3 are applicable
 when a parent pull request was resolved or was requested from a forge the run
 was allowed to consult; gate 6 is applicable in addition whenever `PARENT_HEAD`
 is known; gate 7 is applicable in addition only when `PARENT_HEAD` and `LANDED`
-are both known, because its clauses cannot be separated; gates 4 and 5 always
-apply; and gate 8 applies only to a stack-record candidate.
+are both known, because its clauses cannot be separated, and its missing
+answers are `INDETERMINATE` rather than a refusal; gates 4 and 5 always apply;
+and gate 8 applies only to a stack-record candidate.
 
 A run that never involved a parent pull request therefore records gates 1, 2,
 3, and 7 as not applicable — still reported, so the count is visible in the
@@ -9917,23 +9945,30 @@ plateau delivered.
 ### Gate 7's prefix logic is model-checked (2026-12-17)
 
 The per-prefix clause decides whether a replay range re-applies landed work,
-and three edge cases carry that decision: a matching prefix must fail the gate,
-an unscanned range must be indeterminate, and a `None` or blank identifier — a
-diff with no hunks — must be a non-match rather than an unknown. Those are
-properties of one pure function over a `GraphFacts` value, so they are stated
-as CrossHair assertion contracts rather than sampled tests.
+and the edge cases carrying that decision are properties of one pure function
+over a `GraphFacts` value, so they are stated as CrossHair assertion contracts
+rather than sampled tests: a matching prefix must fail the gate; an unscanned
+range must be indeterminate; a `None` or blank identifier — an empty cumulative
+diff — must be a non-match rather than an unknown; a prefix making the
+landing's exact path change must fail even when its patch identifier differs; a
+prefix that builds on the landing's after-state or touches only disjoint paths
+passes; a prefix overlapping a landed path in any other way is indeterminate;
+and missing path evidence is indeterminate.
 
 `scripts/verify_wheresat_prefix.py`, run by `make crosshair`, reports
-**CONFIRMED over all paths** for all three. Each claim was shown load-bearing
-by mutating the clause: returning PASSED for an unscanned range, treating a
-no-hunk identifier as indeterminate (the remedy first proposed in review, which
-made three BDD scenarios fail), and comparing only the first prefix. Each
-mutation was killed by the intended assertion with a concrete witness, and each
-model's domain was shown non-empty so none passes vacuously.
+**CONFIRMED over all paths** for all of them. The first three claims were
+earlier shown load-bearing by mutating the clause: returning PASSED for an
+unscanned range, treating a no-hunk identifier as indeterminate (the remedy
+first proposed in review, which made three BDD scenarios fail), and comparing
+only the first prefix. The mixed-work regression added after the second review
+compared a single replay commit combining landed work `a` with child work `c`:
+its patch identifier differs from the landing's, so all whole-range and
+identifier-only checks passed, while the per-path comparison refuses it.
 
 Scope: the models cover the clause's decision over the values a scan can hand
-it. The scan itself asks Git for real diffs and is covered by
-`tests/unit/test_wheresat_facts.py` against a repository.
+it. The scan itself asks Git for real diffs and raw diff states and is covered
+by `tests/unit/test_wheresat_facts.py` and
+`tests/integration/test_wheresat_diff_reads.py` against a repository.
 
 ### Review remediation, round two (2026-12-15)
 

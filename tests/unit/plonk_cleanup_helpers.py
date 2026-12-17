@@ -21,7 +21,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from git_donkey import plonk, plonk_github, plonk_records, stack_records, stack_store
+from git_donkey import (
+    plonk,
+    plonk_github,
+    plonk_records,
+    stack_record_git,
+    stack_record_ports,
+    stack_records,
+    stack_store,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -402,14 +410,14 @@ class RecordingStackStore:
         ------
         ValueError
             If the branch name would be unsafe in a ref path.
-        stack_store.StackRecordError
+        stack_record_ports.StackRecordError
             If the tombstone cannot be written, for the configured branches.
 
         """
-        stack_records.validate_ref_component(branch)
+        stack_record_git.validate_ref_component(branch)
         if branch in self.entomb_failures:
             msg = f"cannot write the tombstone for {branch!r}"
-            raise stack_store.StackRecordError(msg)
+            raise stack_record_ports.StackRecordError(msg)
         self.entombed.append((branch, tip))
 
     def clear_record(self, branch: str) -> None:
@@ -417,7 +425,7 @@ class RecordingStackStore:
 
         Raises
         ------
-        stack_store.StackRecordError
+        stack_record_ports.StackRecordError
             If the record cannot be cleared, for the configured branches. The
             writer reports a refused ref deletion this way, so a caller that
             has already deleted the branch sees the same exception it would
@@ -425,9 +433,9 @@ class RecordingStackStore:
 
         """
         if branch in self.clear_failures:
-            ref = stack_records.base_ref_path(branch)
+            ref = stack_record_git.base_ref_path(branch)
             msg = f"cannot delete {ref!r}: the ref is locked"
-            raise stack_store.StackRecordError(msg)
+            raise stack_record_ports.StackRecordError(msg)
         self.cleared.append(branch)
 
     def clear_orphan_record(self, branch: str) -> bool:
@@ -760,5 +768,5 @@ class TransientEntombStore(RecordingStackStore):
         if branch == self.refuse_once and not self.refused:
             self.refused = True
             msg = f"cannot write the tombstone for {branch!r}: the ref is locked"
-            raise stack_store.StackRecordError(msg)
+            raise stack_record_ports.StackRecordError(msg)
         super().preserve_tip(branch, tip)

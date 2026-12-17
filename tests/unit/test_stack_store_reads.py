@@ -28,7 +28,7 @@ import typing as typ
 
 import pytest
 
-from git_donkey import stack_records, stack_store
+from git_donkey import stack_record_git, stack_records, stack_store
 from tests.unit.stack_store_helpers import (
     CHILD,
     EXPIRE,
@@ -169,7 +169,7 @@ def test_orphans_finds_a_record_that_survives_only_in_the_configuration(
     repo.git.branch(CHILD, base)
     store = make_writer(repo)
     store.create(make_record(CHILD, base))
-    repo.git.update_ref("-d", stack_records.base_ref_path(CHILD))
+    repo.git.update_ref("-d", stack_record_git.base_ref_path(CHILD))
     delete_ref_surgically(repo, CHILD)
 
     assert store.orphans() == (CHILD,), (
@@ -231,7 +231,7 @@ def test_a_tombstone_that_vanished_before_it_was_read_is_kept(
         "_tombstoned_branches",
         lambda _self: iter((CHILD,)),
     )
-    repo.git.update_ref("-d", stack_records.tombstone_ref_path(CHILD))
+    repo.git.update_ref("-d", stack_record_git.tombstone_ref_path(CHILD))
 
     assert not store.expired(EXPIRE), (
         "a tombstone whose age could not be read is not reported as past it"
@@ -442,7 +442,7 @@ def test_orphans_finds_a_record_stored_under_a_dotted_branch_name(
     repo.git.branch("release-1.2.3", base)
     store = make_writer(repo)
     store.create(make_record("release-1.2.3", base))
-    repo.git.update_ref("-d", stack_records.base_ref_path("release-1.2.3"))
+    repo.git.update_ref("-d", stack_record_git.base_ref_path("release-1.2.3"))
     delete_ref_surgically(repo, "release-1.2.3")
 
     assert anchor(repo, "release-1.2.3") is None, (

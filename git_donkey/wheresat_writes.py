@@ -38,8 +38,8 @@ import typing as typ
 
 from git_donkey import (
     observability,
+    stack_record_ports,
     stack_records,
-    stack_store,
     wheresat_collect,
     wheresat_records,
     wheresat_refs,
@@ -400,7 +400,7 @@ class WheresatWrites:
         with observability.get_recorder().span(_RECORD_OPERATION):
             try:
                 writer.write_record(record, expected_old)
-            except stack_store.StackRecordConflictError as exc:
+            except stack_record_ports.StackRecordConflictError as exc:
                 _observe(
                     _RECORD_OPERATION,
                     "failure",
@@ -408,7 +408,7 @@ class WheresatWrites:
                 )
                 msg = f"the record for {record.branch!r} could not be refreshed: {exc}"
                 raise WheresatUsageError(msg) from exc
-            except (stack_store.StackRecordError, ValueError) as exc:
+            except (stack_record_ports.StackRecordError, ValueError) as exc:
                 _observe(_RECORD_OPERATION, "failure")
                 msg = f"the record for {record.branch!r} could not be written: {exc}"
                 raise WheresatUsageError(msg) from exc

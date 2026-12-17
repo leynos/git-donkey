@@ -26,8 +26,6 @@ much as about what was answered.
 
 from __future__ import annotations
 
-import typing as typ
-
 import pytest
 
 from git_donkey import (
@@ -47,7 +45,6 @@ from tests.unit.wheresat_parents_corpus import (
     CHILD_BRANCH,
     CHILD_IDENTITY,
     DECOY_IDENTITY,
-    PARENT_IDENTIFICATION,
     PARENT_IDENTITY,
     SECOND_CHILD_IDENTITY,
     SILENT_BODY,
@@ -66,13 +63,8 @@ from tests.unit.wheresat_parents_payloads import (
     parent_payload,
 )
 
-if typ.TYPE_CHECKING:
-    from tests.observability_helpers import RecordingRecorder
 
-
-def test_a_history_longer_than_the_window_refuses_the_search(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_history_longer_than_the_window_refuses_the_search() -> None:
     """A window that stopped short cannot say that nothing names a boundary.
 
     The refusal names the bound and the way out of it, because the answer the
@@ -112,9 +104,7 @@ def test_a_history_longer_than_the_window_refuses_the_search(
     )
 
 
-def test_a_shallow_history_is_reported_as_a_shallow_history(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_shallow_history_is_reported_as_a_shallow_history() -> None:
     """A graft that stopped the read is labelled for the operator."""
     refusal = ShallowHistoryError("cannot trust the history: the clone is shallow")
     opener = Opener(forge=Forge())
@@ -134,9 +124,7 @@ def test_a_shallow_history_is_reported_as_a_shallow_history(
     )
 
 
-def test_the_childs_own_pull_request_is_walked_past(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_the_childs_own_pull_request_is_walked_past() -> None:
     """The first association that is not the child's own is the parent.
 
     The walk is ordered: the newest commit is asked about first, because it is
@@ -179,9 +167,7 @@ def test_the_childs_own_pull_request_is_walked_past(
     assert identified.faults == (), "a parent the search found is no fault"
 
 
-def test_a_native_stack_names_the_parent_before_the_walk_continues(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_native_stack_names_the_parent_before_the_walk_continues() -> None:
     """A stack GitHub records is a statement, and outranks an inference."""
     forge = Forge(
         payloads={
@@ -212,9 +198,7 @@ def test_a_native_stack_names_the_parent_before_the_walk_continues(
     assert not forge.bodies_read, "a stronger rung answered, so no body should be read"
 
 
-def test_a_stack_is_asked_before_a_non_child_association_is_reported(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_stack_is_asked_before_a_non_child_association_is_reported() -> None:
     """A stack GitHub records outranks an association reached through a commit.
 
     The walk's stated order is strongest evidence first, and a stack is a
@@ -251,9 +235,7 @@ def test_a_stack_is_asked_before_a_non_child_association_is_reported(
     )
 
 
-def test_a_second_child_head_is_not_asked_for_a_stack(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_second_child_head_is_not_asked_for_a_stack() -> None:
     """A branch that heads two pull requests asks its stack question once.
 
     The first association whose head is the child branch is the child, and the
@@ -296,14 +278,12 @@ def test_a_second_child_head_is_not_asked_for_a_stack(
     assert history.revisions == [CHILD_TIP], (
         "reading two child pull requests is still one history question"
     )
-    assert recording_recorder.outcomes(PARENT_IDENTIFICATION) == ["empty"], (
+    assert identified.outcome == "empty", (
         "the walk should run out of associations without a stack answer"
     )
 
 
-def test_a_same_named_branch_from_another_repository_is_the_parent(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_same_named_branch_from_another_repository_is_the_parent() -> None:
     """A pull request whose head lives elsewhere is not the child, whatever it is named.
 
     ``head_ref`` alone cannot identify the child: a fork that reuses the child's
@@ -347,9 +327,7 @@ def test_a_same_named_branch_from_another_repository_is_the_parent(
     )
 
 
-def test_the_child_is_matched_however_its_repository_is_capitalised(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_the_child_is_matched_however_its_repository_is_capitalised() -> None:
     """A checkout's URL spelling and the API's stored spelling name one repository.
 
     The child's repository comes from a configured remote, while every payload
@@ -387,9 +365,7 @@ def test_the_child_is_matched_however_its_repository_is_capitalised(
     )
 
 
-def test_a_search_that_found_nothing_is_empty_and_not_a_fault(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_search_that_found_nothing_is_empty_and_not_a_fault() -> None:
     """A search that saw the whole history and found none has answered."""
     forge = Forge(page=association_page({CHILD_TIP: (), CHILD_BELOW: ()}))
 
@@ -404,14 +380,10 @@ def test_a_search_that_found_nothing_is_empty_and_not_a_fault(
 
     assert identified.parent is None, "nothing was associated with the child"
     assert identified.faults == (), "an answer of nothing is not a fault"
-    assert recording_recorder.outcomes(PARENT_IDENTIFICATION) == ["empty"], (
-        "the empty answer should be recorded as its own outcome"
-    )
+    assert identified.outcome == "empty", "the empty answer carries its own outcome"
 
 
-def test_a_search_that_stopped_short_refuses(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_search_that_stopped_short_refuses() -> None:
     """A page the adapter truncated is a refusal, not a short answer."""
     forge = Forge(page=association_page({CHILD_TIP: ()}, truncated=True))
 
@@ -434,9 +406,7 @@ def test_a_search_that_stopped_short_refuses(
     )
 
 
-def test_the_window_is_capped_by_the_adapter_ceiling(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_the_window_is_capped_by_the_adapter_ceiling() -> None:
     """``--limit`` may ask for fewer commits, and never for more."""
     history = graph_over(CHILD_TIP)
 
@@ -473,9 +443,7 @@ def test_the_domain_ceiling_matches_the_adapter_endpoint_limit() -> None:
     )
 
 
-def test_a_limit_below_one_is_read_as_one(
-    recording_recorder: RecordingRecorder,
-) -> None:
+def test_a_limit_below_one_is_read_as_one() -> None:
     """A search allowed no commits has nothing to report but that it saw none."""
     history = graph_over(CHILD_TIP)
     forge = Forge(page=association_page({CHILD_TIP: ()}))
@@ -499,9 +467,7 @@ def test_a_limit_below_one_is_read_as_one(
 
 
 @pytest.mark.parametrize("limit", [1, 2, 20])
-def test_a_history_within_the_window_is_searched(
-    limit: int, recording_recorder: RecordingRecorder
-) -> None:
+def test_a_history_within_the_window_is_searched(limit: int) -> None:
     """A window that saw the whole history is an answer about that history."""
     commits = tuple(f"{index:040d}" for index in range(limit))
     forge = Forge(page=association_page(dict.fromkeys(commits, ())))

@@ -22,8 +22,8 @@ from git_donkey import (
     donkey,
     observability,
     slugs,
+    stack_record_ports,
     stack_records,
-    stack_store,
     stack_writes,
     templates,
 )
@@ -104,11 +104,13 @@ class _Refusal:
 
 _REFUSALS: typ.Final = (
     _Refusal(
-        failure=stack_store.StackRecordConflictError("the branch already has a record"),
+        failure=stack_record_ports.StackRecordConflictError(
+            "the branch already has a record"
+        ),
         kind="stack_record_conflict",
     ),
     _Refusal(
-        failure=stack_store.StackRecordError("the store refused the record"),
+        failure=stack_record_ports.StackRecordError("the store refused the record"),
         kind=None,
     ),
     _Refusal(

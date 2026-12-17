@@ -27,7 +27,7 @@ from pathlib import Path
 
 from syrupy.matchers import path_type
 
-from git_donkey import stack_records, stack_writes
+from git_donkey import stack_record_git, stack_records, stack_writes
 from tests import git_repo_helpers
 
 if typ.TYPE_CHECKING:
@@ -149,7 +149,7 @@ def branch_names_in(repo: Repo, namespace: str) -> set[str]:
     # Split on LF alone: a ref name may hold U+2028, which ``splitlines`` would
     # also break on and thereby truncate the name.
     return {
-        stack_records.decode_ref_component(line[len(prefix) :])
+        stack_record_git.decode_ref_component(line[len(prefix) :])
         for line in output.split("\n")
         if line.startswith(prefix)
     }
@@ -157,7 +157,7 @@ def branch_names_in(repo: Repo, namespace: str) -> set[str]:
 
 def anchor(repo: Repo, branch: str) -> str | None:
     """Return the commit the anchor ref names, if the branch has one."""
-    return git_repo_helpers.ref_value(repo, stack_records.base_ref_path(branch))
+    return git_repo_helpers.ref_value(repo, stack_record_git.base_ref_path(branch))
 
 
 def branches(repo: Repo) -> set[str]:
@@ -167,18 +167,18 @@ def branches(repo: Repo) -> set[str]:
 
 def namespace_violations(repo: Repo) -> set[str]:
     """Return the records whose branch does not exist, which is INV-9 broken."""
-    return branch_names_in(repo, stack_records.BASE_NAMESPACE) - branches(repo)
+    return branch_names_in(repo, stack_record_git.BASE_NAMESPACE) - branches(repo)
 
 
 def tombstone_log(repo: Repo, branch: str) -> Path:
     """Return the path of ``branch``'s tombstone reflog."""
-    ref = stack_records.tombstone_ref_path(branch)
+    ref = stack_record_git.tombstone_ref_path(branch)
     return Path(repo.git_dir) / "logs" / ref
 
 
 def backdate_tombstone(repo: Repo, branch: str, *, days: int) -> None:
     """Rewrite a tombstone's reflog so the tombstone reads as ``days`` old."""
-    tip = str(repo.git.rev_parse(stack_records.tombstone_ref_path(branch)))
+    tip = str(repo.git.rev_parse(stack_record_git.tombstone_ref_path(branch)))
     when = int(time.time()) - days * 24 * 60 * 60
     line = f"{tip} {tip} Test User <test@example.com> {when} +0000\tupdate-ref: seed\n"
     tombstone_log(repo, branch).write_text(line, encoding="utf-8")

@@ -39,7 +39,7 @@ from pathlib import Path
 
 import pytest
 
-from git_donkey import wheresat_graph
+from git_donkey import wheresat_diffs, wheresat_graph
 from git_donkey.wheresat_errors import ShallowHistoryError, WheresatGraphError
 from tests import git_repo_helpers
 
@@ -125,7 +125,7 @@ def test_a_staging_failure_is_a_graph_fault(
         msg = "No space left on device"
         raise OSError(msg)
 
-    monkeypatch.setattr(wheresat_graph.tempfile, "TemporaryFile", _full_disk)
+    monkeypatch.setattr(wheresat_diffs.tempfile, "TemporaryFile", _full_disk)
 
     with pytest.raises(WheresatGraphError):
         graph.cumulative_patch_identifier(before, after)
@@ -204,3 +204,104 @@ def _graft(repo: Repo, rev: str) -> None:
         "the graft should have made the repository shallow, so the case "
         "exercises the cache rather than a Git default"
     )
+
+
+def _changed_tree(tmp_path: Path) -> tuple[Repo, str, str]:
+    """Commit one tree, change every kind of path, and return the two commits."""
+    repo_path = tmp_path / "repo"
+    repo = git_repo_helpers.seed_repo(repo_path)
+    (repo_path / "keep.txt").write_text("one\n", encoding="utf-8")
+    (repo_path / "mode.sh").write_text("script\n", encoding="utf-8")
+    (repo_path / "gone.txt").write_text("gone\n", encoding="utf-8")
+    (repo_path / "old-link").symlink_to("keep.txt")
+    repo.git.add("-A")
+    repo.git.commit("--no-gpg-sign", "--no-verify", "-m", "Files")
+    before = repo.head.commit.hexsha
+    (repo_path / "keep.txt").write_text("two\n", encoding="utf-8")
+    (repo_path / "mode.sh").chmod(0o755)
+    (repo_path / "gone.txt").unlink()
+    (repo_path / "old-link").unlink()
+    (repo_path / "old-link").symlink_to("mode.sh")
+    (repo_path / "new file.txt").write_text("new\n", encoding="utf-8")
+    repo.git.add("-A")
+    repo.git.commit("--no-gpg-sign", "--no-verify", "-m", "Changes")
+    return repo, before, repo.head.commit.hexsha
+
+
+def test_changed_paths_reports_each_path_state_across_kinds_of_change(
+    tmp_path: Path,
+) -> None:
+    """Raw diff reads report add, modify, delete, mode and path whitespace.
+
+    Each raw header carries both sides' mode and blob, so a change can be
+    compared with another diff path by path: an added path has no before
+    state, a deleted one no after state, a mode change keeps the blob, and a
+    path containing a space is read unquoted.
+    """
+    repo, before, after = _changed_tree(tmp_path)
+    changes = wheresat_graph.GitWheresatGraph(repo).changed_paths(before, after)
+
+    assert set(changes) == {
+        "keep.txt",
+        "mode.sh",
+        "gone.txt",
+        "old-link",
+        "new file.txt",
+    }, "every changed path, including one with a space, is reported"
+    added = changes["new file.txt"]
+    assert added.before is None, "an added path has no before state"
+    assert added.after is not None, "an added path has an after state"
+    assert added.after[0] == "100644", "a regular file is added with mode 100644"
+    deleted = changes["gone.txt"]
+    assert deleted.after is None, "a deleted path has no after state"
+    assert deleted.before is not None, "a deleted path has a before state"
+    assert deleted.before[0] == "100644", "the deleted file had mode 100644"
+    mode_change = changes["mode.sh"]
+    assert mode_change.before is not None, "a mode change has a before state"
+    assert mode_change.after is not None, "a mode change has an after state"
+    assert mode_change.before[0] == "100644", "the file started as regular"
+    assert mode_change.after[0] == "100755", "the file became executable"
+    assert mode_change.before[1] == mode_change.after[1], "a mode change keeps the blob"
+    keep = changes["keep.txt"]
+    assert keep.before is not None, "a content change has a before state"
+    assert keep.after is not None, "a content change has an after state"
+    assert keep.before[1] != keep.after[1], "a content change changes the blob"
+    link = changes["old-link"]
+    assert link.before is not None, "a symlink change has a before state"
+    assert link.after is not None, "a symlink change has an after state"
+    assert link.before[0] == "120000", "the old symlink has mode 120000"
+    assert link.after[0] == "120000", "the new symlink has mode 120000"
+    assert link.before[1] != link.after[1], "the symlink target changed"
+
+
+def test_changed_paths_is_empty_for_identical_trees(tmp_path: Path) -> None:
+    """A diff between a commit and itself changes no path."""
+    repo = git_repo_helpers.seed_repo(tmp_path / "repo")
+    head = repo.head.commit.hexsha
+    graph = wheresat_graph.GitWheresatGraph(repo)
+
+    assert not graph.changed_paths(head, head), (
+        "a commit compared with itself changes no path"
+    )
+
+
+def test_changed_paths_refuses_a_malformed_raw_diff() -> None:
+    """A raw diff this port cannot parse is a fault, not an empty change set.
+
+    A silently dropped path would read as a path the landing never touched, so
+    an unreadable header raises rather than returning a partial mapping.
+    """
+    with pytest.raises(WheresatGraphError):
+        wheresat_diffs._raw_changes(":malformed\0path.txt\0", where="a..b")
+    with pytest.raises(WheresatGraphError):
+        wheresat_diffs._raw_changes(":100644\0path.txt\0", where="a..b")
+
+
+def test_changed_paths_refuses_a_failed_diff(tmp_path: Path) -> None:
+    """A diff Git refuses is a graph fault rather than an empty answer."""
+    repo = git_repo_helpers.seed_repo(tmp_path / "repo")
+    head = repo.head.commit.hexsha
+    graph = wheresat_graph.GitWheresatGraph(repo)
+
+    with pytest.raises(WheresatGraphError):
+        graph.changed_paths(head, "no-such-revision")

@@ -22,7 +22,7 @@ import typing as typ
 
 import pytest
 
-from git_donkey import plonk, stack_records, stack_store
+from git_donkey import plonk, stack_record_git, stack_store
 from tests.output_assertions import require_stream, stream
 from tests.unit.plonk_cleanup_helpers import (
     RECORDED_TIP,
@@ -61,7 +61,7 @@ _UNSAFE_BRANCH = "issue-125-release.lock"
 
 The name follows the issue convention, so the run selects it, and ends in a
 component Git reserves for its own lock files, which is the shape
-``stack_records.validate_ref_component`` refuses with ``ValueError``.
+``stack_record_git.validate_ref_component`` refuses with ``ValueError``.
 """
 
 
@@ -165,7 +165,7 @@ def test_a_record_that_cannot_be_cleared_is_reported_and_the_run_continues(
         stream(
             f"git-plonk: the record of '{cleaned.branch_name}' could not be "
             "cleared after its deletion: cannot delete "
-            f"'{stack_records.base_ref_path(cleaned.branch_name)}': the ref "
+            f"'{stack_record_git.base_ref_path(cleaned.branch_name)}': the ref "
             "is locked"
         ),
         context="git plonk stderr",

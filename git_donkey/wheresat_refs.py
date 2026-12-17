@@ -28,7 +28,7 @@ semantics are written once for all three commands rather than re-derived here.
 
 Every value that reaches a ref path is validated first. A branch name and both
 components of a repository slug pass through
-:func:`git_donkey.stack_records.validate_ref_component`, and an operation id
+:func:`git_donkey.stack_record_git.validate_ref_component`, and an operation id
 through :func:`validate_op_id`, which is stricter because an id that nested a
 namespace inside another run's would be deleted mid-fetch when the outer run
 released its own.
@@ -44,7 +44,7 @@ import dataclasses
 import re
 import typing as typ
 
-from git_donkey import stack_records, stack_writes
+from git_donkey import stack_record_git, stack_records, stack_writes
 from git_donkey._constants import (
     GIT_ANSWERED_YES,
     REF_NAME_FORMAT,
@@ -90,7 +90,7 @@ class WheresatRefError(RuntimeError):
     Raised for every way a write of this module can fail, so the run reports
     that it could not complete rather than continuing with evidence it does
     not have (INV-5). Record writes are not wrapped: they raise
-    :class:`git_donkey.stack_store.StackRecordError` from the store that owns
+    :class:`git_donkey.stack_record_ports.StackRecordError` from the store that owns
     their semantics.
 
     """
@@ -130,7 +130,7 @@ def per_run_ref(op_id: str, name: str) -> EvidenceRef:
 
     """
     return EvidenceRef(
-        f"{_per_run_namespace(op_id)}/{stack_records.validate_ref_component(name)}"
+        f"{_per_run_namespace(op_id)}/{stack_record_git.validate_ref_component(name)}"
     )
 
 
@@ -172,7 +172,7 @@ def validate_op_id(op_id: str) -> str:
     module's: an id is one path component and holds no ``/``, so it cannot
     nest a namespace inside another run's. The wider is Git's own rules for a
     ref path component, which
-    :func:`git_donkey.stack_records.ref_component_rejection` states; an id
+    :func:`git_donkey.stack_record_git.ref_component_rejection` states; an id
     that is not a ref path component would reach ``git update-ref`` and be
     refused there, later and less clearly than here.
 
@@ -202,7 +202,7 @@ def validate_op_id(op_id: str) -> str:
             "underscores, in at most 64 characters"
         )
         raise ValueError(msg)
-    reason = stack_records.ref_component_rejection(op_id)
+    reason = stack_record_git.ref_component_rejection(op_id)
     if reason is not None:
         msg = f"invalid operation id {op_id!r}: {reason}"
         raise ValueError(msg)
@@ -258,8 +258,8 @@ def _slug_parts(repository: str) -> tuple[str, str]:
         raise ValueError(msg)
     owner, name = parts
     return (
-        stack_records.validate_ref_component(owner),
-        stack_records.validate_ref_component(name),
+        stack_record_git.validate_ref_component(owner),
+        stack_record_git.validate_ref_component(name),
     )
 
 
@@ -392,7 +392,7 @@ class GitWheresatRefWriter:
             If the branch name would be unsafe in a ref path.
 
         """
-        ref = f"{BOUNDARY_NAMESPACE}/{stack_records.validate_ref_component(branch)}"
+        ref = f"{BOUNDARY_NAMESPACE}/{stack_record_git.validate_ref_component(branch)}"
         status, _, stderr = self.repo.git.update_ref(
             "--create-reflog",
             ref,
@@ -459,7 +459,7 @@ class GitWheresatRefWriter:
 
         Raises
         ------
-        stack_store.StackRecordError
+        stack_record_ports.StackRecordError
             If the record cannot be written, including the conflict raised
             when a create finds a record already there, or a refresh finds a
             different anchor value. Nothing has been written in that case.

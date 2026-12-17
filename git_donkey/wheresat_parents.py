@@ -54,8 +54,8 @@ from __future__ import annotations
 import typing as typ
 
 from git_donkey import (
+    stack_record_ports,
     stack_records,
-    stack_store,
     wheresat_shared_record,
 )
 from git_donkey.stack_records import identity_text
@@ -257,7 +257,7 @@ def _record(reads: LadderReads, branch: str) -> stack_records.RecordResult:
     """
     try:
         return reads.records.read(branch)
-    except stack_store.StackRecordError:
+    except stack_record_ports.StackRecordError:
         return stack_records.RecordAbsent()
 
 

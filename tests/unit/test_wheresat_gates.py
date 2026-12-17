@@ -19,13 +19,13 @@ candidates they judged, are pinned in ``test_wheresat_policy``.
 
 from __future__ import annotations
 
+import dataclasses
 import typing as typ
 
 import pytest
 
 from git_donkey.wheresat_gates import ancestry_outcome, short_commit
 from git_donkey.wheresat_records import (
-    EXIT_CODES,
     GATE_NAMES,
     Ancestry,
     Established,
@@ -34,12 +34,17 @@ from git_donkey.wheresat_records import (
     Indeterminate,
     Unresolved,
 )
+from git_donkey.wheresat_report import EXIT_CODES
 from tests.unit.wheresat_helpers import (
     BOUNDARY_PATCH,
     CHILD_BELOW,
+    CHILD_CHANGE,
+    CHILD_PATH,
     CHILD_TIP,
     LANDED,
+    LANDED_CHANGE,
     LANDED_PATCH,
+    LANDED_PATH,
     OLD_BASE,
     PARENT_GATES,
     REPLAY_RANGE,
@@ -53,6 +58,8 @@ from tests.unit.wheresat_spoilers import (
     changed,
     spoiled,
     with_ancestry,
+    with_landed_changes,
+    with_prefix_changes,
     with_prefix_patches,
     with_recorded_from,
 )
@@ -242,15 +249,24 @@ def test_a_linear_child_range_still_passes_the_prefix_check() -> None:
 
 
 def test_a_prefix_with_no_patch_is_a_non_match_not_an_unknown() -> None:
-    """A prefix whose diff holds no hunks applies nothing, so it cannot match.
+    """A prefix whose cumulative diff is empty changes nothing, so it cannot match.
 
-    ``git patch-id`` answers nothing for a diff with no hunks — a commit that
-    changes nothing, or a change such as a file's mode alone. That is a
-    comparison the run did make and which found no patch, so it is a non-match
-    and not a question it failed to put. Reading it as unknown would make every
-    range containing an empty commit indeterminate, which is a false refusal.
+    ``git patch-id`` answers nothing only when the diff is empty — the prefix's
+    tree equals its base's — so there is no patch to match the landed one. The
+    run did compare it, and its path changes are an empty mapping, so the clause
+    treats it as a non-match rather than as a question it failed to put.
     """
-    case = changed(with_prefix_patches(REPLAY_RANGE, (None, BOUNDARY_PATCH)))
+    case = changed(
+        dataclasses.replace(
+            with_prefix_patches(REPLAY_RANGE, (None, BOUNDARY_PATCH)),
+            prefix_changes={
+                **dataclasses.replace(
+                    with_prefix_patches(REPLAY_RANGE, (None, BOUNDARY_PATCH))
+                ).prefix_changes,
+                REPLAY_RANGE: ({}, {CHILD_PATH: CHILD_CHANGE}),
+            },
+        )
+    )
     assessment = assessment_of(case)
 
     assert isinstance(assessment, Established), (
@@ -265,6 +281,102 @@ def test_a_blank_prefix_identifier_is_a_non_match_too() -> None:
 
     assert isinstance(assessment, Established), (
         f"a blank identifier applies no patch either: {assessment!r}"
+    )
+
+
+def test_a_prefix_reapplying_the_landing_path_change_refuses() -> None:
+    """A prefix making the landing's exact change to a path refuses the range.
+
+    This is the mixed-work shape: the prefix's patch identifier differs from
+    the landing's because the prefix also carries child work, so the whole
+    patch comparison misses it. The path comparison sees the landing's exact
+    before and after states for the same path and fails the gate.
+    """
+    case = changed(
+        dataclasses.replace(
+            with_prefix_changes(
+                REPLAY_RANGE, ({LANDED_PATH: LANDED_CHANGE}, {CHILD_PATH: CHILD_CHANGE})
+            ),
+            landed_changes={LANDED_PATH: LANDED_CHANGE},
+        )
+    )
+    assessment = assessment_of(case)
+
+    assert not isinstance(assessment, Established), (
+        "a prefix re-applying the landing's path change must not establish: "
+        f"{assessment!r}"
+    )
+    assert GateName.REPLAY_RANGE_EXCLUDES_LANDED_WORK in failed_gates(assessment), (
+        f"the refusal must be gate 7: {failed_gates(assessment)}"
+    )
+
+
+def test_a_prefix_changing_a_landed_path_differently_is_indeterminate() -> None:
+    """A prefix overlapping a landed path in an unproven way is not cleared."""
+    amended = dataclasses.replace(
+        LANDED_CHANGE,
+        before=LANDED_CHANGE.before,
+        after=("100644", "f" * 40),
+    )
+    case = changed(
+        dataclasses.replace(
+            with_prefix_changes(
+                REPLAY_RANGE, ({LANDED_PATH: amended}, {CHILD_PATH: CHILD_CHANGE})
+            ),
+            landed_changes={LANDED_PATH: LANDED_CHANGE},
+        )
+    )
+    assessment = assessment_of(case)
+
+    assert not isinstance(assessment, Established), (
+        f"an ambiguous overlap must not establish a boundary: {assessment!r}"
+    )
+    assert GateName.REPLAY_RANGE_EXCLUDES_LANDED_WORK in undecided_gates(assessment), (
+        f"gate 7 must be unanswered: {undecided_gates(assessment)}"
+    )
+
+
+def test_a_prefix_building_on_the_landed_path_state_passes() -> None:
+    """A prefix starting from the state the landing produced is safe."""
+    built_on = dataclasses.replace(LANDED_CHANGE, before=LANDED_CHANGE.after)
+    case = changed(
+        dataclasses.replace(
+            with_prefix_changes(
+                REPLAY_RANGE, ({LANDED_PATH: built_on}, {CHILD_PATH: CHILD_CHANGE})
+            ),
+            landed_changes={LANDED_PATH: LANDED_CHANGE},
+        )
+    )
+    assessment = assessment_of(case)
+
+    assert isinstance(assessment, Established), (
+        f"a prefix building on the landed content is clear: {assessment!r}"
+    )
+
+
+def test_missing_landed_path_evidence_is_indeterminate() -> None:
+    """Without the landing's path changes the prefix clause cannot clear a range."""
+    case = changed(with_landed_changes(None))
+    assessment = assessment_of(case)
+
+    assert not isinstance(assessment, Established), (
+        f"missing path evidence must not establish a boundary: {assessment!r}"
+    )
+    assert GateName.REPLAY_RANGE_EXCLUDES_LANDED_WORK in undecided_gates(assessment), (
+        f"gate 7 must be unanswered: {undecided_gates(assessment)}"
+    )
+
+
+def test_missing_prefix_path_evidence_is_indeterminate() -> None:
+    """Without the prefixes' path changes the prefix clause cannot clear a range."""
+    case = changed(with_prefix_changes(REPLAY_RANGE, None))
+    assessment = assessment_of(case)
+
+    assert not isinstance(assessment, Established), (
+        f"missing prefix path evidence must not establish a boundary: {assessment!r}"
+    )
+    assert GateName.REPLAY_RANGE_EXCLUDES_LANDED_WORK in undecided_gates(assessment), (
+        f"gate 7 must be unanswered: {undecided_gates(assessment)}"
     )
 
 

@@ -55,7 +55,7 @@ import typing as typ
 
 from git import GitCommandError, Repo
 
-from git_donkey import stack_records
+from git_donkey import stack_record_git, stack_records
 from git_donkey._constants import REF_NAME_FORMAT
 
 if typ.TYPE_CHECKING:
@@ -71,69 +71,9 @@ TOMBSTONE_EXPIRE_KEY: typ.Final = "stack.tombstoneExpire"
 """Repository-local key naming how long a tombstone is kept."""
 _RECORD_BRANCH_KEY: typ.Final = re.compile(r"^branch\.(?P<branch>.+)\.(?P<key>[^.]+)$")
 _RELOG_ENTRY_TIME: typ.Final = re.compile(r"@\{(?P<timestamp>\d+)\}$")
-_RECORD_KEY_NAMES: typ.Final = frozenset(key.value for key in stack_records.RecordKey)
-
-
-class StackRecordError(RuntimeError):
-    """A stack record could not be read or written as the caller required."""
-
-
-class StackRecordConflictError(StackRecordError):
-    """A write found a different record than the caller expected.
-
-    Nothing is written when this is raised, so a caller that loses the race
-    still knows the record it read is the record that survives.
-    """
-
-
-class StackRecordReader(typ.Protocol):
-    """Read-only access to stack records and tombstones."""
-
-    def read(self, branch: str) -> stack_records.RecordResult:
-        """Return the reconciled record for one branch."""
-
-    def anchor(self, branch: str) -> str | None:
-        """Return the commit ``branch``'s anchor ref names, if it has one.
-
-        A record's configuration and its anchor can disagree, and the
-        reconciliation :meth:`read` performs is deliberately blind to which of
-        the two a caller must compare against: a record whose anchor has gone
-        still reconciles as a record. A caller about to write one therefore
-        reads the ref itself, which is what it passes to the writer as the
-        value it expects to find (INV-7).
-        """
-
-    def tombstone(self, branch: str) -> str | None:
-        """Return the tip preserved when ``branch`` was deleted, if any."""
-
-    def orphans(self) -> tuple[str, ...]:
-        """Return branches with a record and no branch (INV-9 violations)."""
-
-    def branch_tip(self, branch: str) -> str | None:
-        """Return the commit ``refs/heads/<branch>`` names, if it still exists."""
-
-    def rescuable(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
-        """Return the orphans whose recorded tip a sweep would preserve.
-
-        The read half of the sweep in :mod:`git_donkey.stack_writes`, so a
-        caller that must not write — a dry run — can still say which orphans
-        would be rescued rather than describing every orphan as if its tip
-        survived.
-        """
-
-    def expired(self, expire: str) -> tuple[str, ...]:
-        """Return the tombstones older than ``expire``, without deleting them."""
-
-    def expiry(self) -> str:
-        """Return the configured retention window, once it is known usable.
-
-        Raises
-        ------
-        ValueError
-            If the window is empty, names no cutoff, or names an instant that
-            is not in the past, which is how Git reads an expression it cannot
-            parse and is therefore a typo rather than a window.
-        """
+_RECORD_KEY_NAMES: typ.Final = frozenset(
+    key.value for key in stack_record_git.RecordKey
+)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -173,11 +113,12 @@ class GitStackRecordReader:
             If the branch name would be unsafe in a ref path.
 
         """
-        anchor = self._ref_value(stack_records.base_ref_path(branch))
+        anchor = self._ref_value(stack_record_git.base_ref_path(branch))
         with self._one_configuration_listing():
+            fields = stack_record_git.record_fields(self._branch_config(branch))
             return stack_records.reconcile(
                 branch,
-                self._branch_config(branch),
+                fields,
                 anchor,
                 branch_exists=self._branch_exists(branch),
             )
@@ -202,7 +143,7 @@ class GitStackRecordReader:
             If the branch name would be unsafe in a ref path.
 
         """
-        return self._ref_value(stack_records.base_ref_path(branch))
+        return self._ref_value(stack_record_git.base_ref_path(branch))
 
     def tombstone(self, branch: str) -> str | None:
         """Return the tip preserved for ``branch``, or ``None`` when unrecorded.
@@ -224,7 +165,7 @@ class GitStackRecordReader:
             If the branch name would be unsafe in a ref path.
 
         """
-        return self._ref_value(stack_records.tombstone_ref_path(branch))
+        return self._ref_value(stack_record_git.tombstone_ref_path(branch))
 
     def orphans(self) -> tuple[str, ...]:
         """Return branches with a record and no branch, in sorted order.
@@ -277,7 +218,7 @@ class GitStackRecordReader:
 
         """
         return self._ref_value(
-            f"refs/heads/{stack_records.validate_ref_component(branch)}"
+            f"refs/heads/{stack_record_git.validate_ref_component(branch)}"
         )
 
     def rescuable(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
@@ -353,7 +294,7 @@ class GitStackRecordReader:
     def _tombstone_generations(self) -> cabc.Iterator[tuple[str, str]]:
         """Yield each tombstone's branch name and the exact tip its ref holds."""
         for branch in self._tombstoned_branches():
-            tip = self._ref_value(stack_records.tombstone_ref_path(branch))
+            tip = self._ref_value(stack_record_git.tombstone_ref_path(branch))
             if tip is not None:
                 yield branch, tip
 
@@ -495,18 +436,18 @@ class GitStackRecordReader:
                 continue
             branch = match.group("branch")
             try:
-                stack_records.validate_ref_component(branch)
+                stack_record_git.validate_ref_component(branch)
             except ValueError:
                 continue
             yield branch
 
     def _anchored_branches(self) -> cabc.Iterator[str]:
         """Yield branches whose anchor ref exists."""
-        yield from self._refs_in(stack_records.BASE_NAMESPACE)
+        yield from self._refs_in(stack_record_git.BASE_NAMESPACE)
 
     def _tombstoned_branches(self) -> cabc.Iterator[str]:
         """Yield branches whose tombstone ref exists."""
-        yield from self._refs_in(stack_records.TOMBSTONE_NAMESPACE)
+        yield from self._refs_in(stack_record_git.TOMBSTONE_NAMESPACE)
 
     def _refs_in(self, namespace: str) -> cabc.Iterator[str]:
         r"""Yield the branch names recorded under ``namespace``.
@@ -536,7 +477,7 @@ class GitStackRecordReader:
         output = self.repo.git.for_each_ref(REF_NAME_FORMAT, prefix)
         for line in output.split("\n"):
             if line.startswith(prefix):
-                yield stack_records.decode_ref_component(line[len(prefix) :])
+                yield stack_record_git.decode_ref_component(line[len(prefix) :])
 
     def _ref_value(self, ref: str) -> str | None:
         """Return the commit the exact ref ``ref`` names, or ``None`` when absent.
@@ -584,13 +525,14 @@ class GitStackRecordReader:
     def _orphan_tip(self, branch: str) -> str | None:
         """Return the tip ``branch``'s orphaned record still carries, if any."""
         config = self._branch_config(branch)
-        anchor = self._ref_value(stack_records.base_ref_path(branch))
+        anchor = self._ref_value(stack_record_git.base_ref_path(branch))
         if not config and anchor is None:
             return None
         # Reconciliation is asked as though the branch still existed, because
         # the orphan state is the caller's list and what the sweep wants here
         # is the parsed record, not the orphan report.
-        result = stack_records.reconcile(branch, config, anchor, branch_exists=True)
+        fields = stack_record_git.record_fields(config)
+        result = stack_records.reconcile(branch, fields, anchor, branch_exists=True)
         match result:
             case stack_records.StackRecord(recorded_from=tip):
                 return tip
@@ -638,7 +580,7 @@ class GitStackRecordReader:
             it exits with when it cannot resolve the ref it was handed.
 
         """
-        ref = stack_records.tombstone_ref_path(branch)
+        ref = stack_record_git.tombstone_ref_path(branch)
         try:
             output = self.repo.git.reflog(
                 "show", "--date=unix", "--format=%gd", "-1", ref

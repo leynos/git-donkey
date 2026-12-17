@@ -21,7 +21,13 @@ from pathlib import Path
 import pytest
 from git import Git, GitCommandError
 
-from git_donkey import stack_records, stack_store, stack_writes
+from git_donkey import (
+    stack_record_git,
+    stack_record_ports,
+    stack_records,
+    stack_store,
+    stack_writes,
+)
 from tests.git_repo_helpers import config_section
 from tests.unit.stack_store_helpers import (
     CHILD,
@@ -41,7 +47,7 @@ if typ.TYPE_CHECKING:
 def _refuse_after_one_value(
     store: stack_writes.GitStackRecordWriter,
     record: stack_records.StackRecord,
-    values: dict[stack_records.RecordKey, str],
+    values: dict[stack_record_git.RecordKey, str],
 ) -> None:
     """Write the record's first value through Git, then refuse the rest.
 
@@ -57,13 +63,13 @@ def _refuse_after_one_value(
         The writer whose configuration write this stands in for.
     record : stack_records.StackRecord
         The record the refused write was writing.
-    values : dict[stack_records.RecordKey, str]
+    values : dict[stack_record_git.RecordKey, str]
         The values the refused write was handed. The base is written, because
         it is the value a refresh changes.
 
     Raises
     ------
-    stack_store.StackRecordError
+    stack_record_ports.StackRecordError
         Always, once the first value is written: this is the refusal the store
         is being asked to survive.
 
@@ -72,12 +78,12 @@ def _refuse_after_one_value(
     # first: a refresh usually changes the base and leaves the parent alone, and
     # writing an unchanged value would make the rollback assertion vacuous,
     # because restoring nothing looks the same as restoring the old value.
-    written = stack_records.RecordKey.BASE
+    written = stack_record_git.RecordKey.BASE
     store.repo.git.config(
         "--local", f"branch.{record.branch}.{written.value}", values[written]
     )
     msg = f"the store could not write the rest of {record.branch!r}"
-    raise stack_store.StackRecordError(msg)
+    raise stack_record_ports.StackRecordError(msg)
 
 
 def _lock_ref(repo: Repo, ref: str) -> Path:
@@ -151,7 +157,9 @@ def test_a_create_that_cannot_write_a_value_removes_what_it_wrote(
         _refuse_after_one_value,
     )
 
-    with pytest.raises(stack_store.StackRecordError, match="could not write the rest"):
+    with pytest.raises(
+        stack_record_ports.StackRecordError, match="could not write the rest"
+    ):
         make_writer(repo).create(make_record(CHILD, base))
 
     assert anchor(repo, CHILD) is None, "the anchor this call created is gone"
@@ -194,7 +202,9 @@ def test_a_repair_that_cannot_clear_a_value_still_reports_only_the_failed_write(
     )
     monkeypatch.setattr(Git, "config", config_then_locked, raising=False)
 
-    with pytest.raises(stack_store.StackRecordError, match="could not write the rest"):
+    with pytest.raises(
+        stack_record_ports.StackRecordError, match="could not write the rest"
+    ):
         store.create(make_record(CHILD, base))
 
     assert anchor(repo, CHILD) is None, (
@@ -231,7 +241,9 @@ def test_a_refresh_that_cannot_write_a_value_restores_the_record_it_found(
         _refuse_after_one_value,
     )
 
-    with pytest.raises(stack_store.StackRecordError, match="could not write the rest"):
+    with pytest.raises(
+        stack_record_ports.StackRecordError, match="could not write the rest"
+    ):
         store.refresh(make_record(CHILD, moved), expected_old=base)
 
     assert anchor(repo, CHILD) == base, (
@@ -263,11 +275,11 @@ def test_a_clear_that_cannot_unset_a_value_reports_the_store_error(
     repo.git.branch(CHILD, base)
     store = make_writer(repo)
     store.create(make_record(CHILD, base))
-    key = next(iter(stack_records.RecordKey))
+    key = next(iter(stack_record_git.RecordKey))
     store.preserve_tip(CHILD, base)
     _lock_configuration(repo)
 
-    with pytest.raises(stack_store.StackRecordError) as excinfo:
+    with pytest.raises(stack_record_ports.StackRecordError) as excinfo:
         store.clear_record(CHILD)
 
     message = str(excinfo.value)
@@ -306,10 +318,10 @@ def test_a_prune_that_cannot_delete_a_tombstone_reports_the_store_error(
     store.preserve_tip(CHILD, base)
     store.clear_record(CHILD)
     backdate_tombstone(repo, CHILD, days=100)
-    ref = stack_records.tombstone_ref_path(CHILD)
+    ref = stack_record_git.tombstone_ref_path(CHILD)
     _lock_ref(repo, ref)
 
-    with pytest.raises(stack_store.StackRecordError) as excinfo:
+    with pytest.raises(stack_record_ports.StackRecordError) as excinfo:
         store.prune(EXPIRE)
 
     message = str(excinfo.value)
@@ -331,7 +343,7 @@ def test_a_prune_that_cannot_delete_a_tombstone_reports_the_store_error(
 def _interrupt_after_one_value(
     store: stack_writes.GitStackRecordWriter,
     record: stack_records.StackRecord,
-    values: dict[stack_records.RecordKey, str],
+    values: dict[stack_record_git.RecordKey, str],
 ) -> None:
     """Write the record's base through Git, then raise ``KeyboardInterrupt``.
 
@@ -354,7 +366,7 @@ def _interrupt_after_one_value(
         being asked to survive.
 
     """
-    written = stack_records.RecordKey.BASE
+    written = stack_record_git.RecordKey.BASE
     store.repo.git.config(
         "--local", f"branch.{record.branch}.{written.value}", values[written]
     )
@@ -482,10 +494,10 @@ def test_a_create_that_cannot_retire_a_tombstone_removes_what_it_wrote(
     repo.git.branch(CHILD, base)
     store = make_writer(repo)
     store.preserve_tip(CHILD, base)
-    ref = stack_records.tombstone_ref_path(CHILD)
+    ref = stack_record_git.tombstone_ref_path(CHILD)
     _lock_ref(repo, ref)
 
-    with pytest.raises(stack_store.StackRecordError) as excinfo:
+    with pytest.raises(stack_record_ports.StackRecordError) as excinfo:
         store.create(make_record(CHILD, base))
 
     message = str(excinfo.value)

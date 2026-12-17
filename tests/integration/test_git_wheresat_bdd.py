@@ -34,7 +34,12 @@ import typing as typ
 
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from git_donkey import stack_records, wheresat, wheresat_records, wheresat_refs
+from git_donkey import (
+    stack_record_git,
+    wheresat,
+    wheresat_records,
+    wheresat_refs,
+)
 from tests import git_repo_helpers
 from tests.integration import wheresat_helpers, wheresat_scenarios
 from tests.integration.wheresat_fingerprint import EVIDENCE_NAMESPACE, Fingerprint
@@ -86,7 +91,7 @@ _PARENT_HISTORY: typ.Final = "parent-history-intact"
 _CANDIDATE_COUNT: typ.Final = 2
 """Commits the feature's two-candidate journey leaves carrying the landed tree."""
 
-_RECORD_KEYS: typ.Final = tuple(key.value for key in stack_records.RecordKey)
+_RECORD_KEYS: typ.Final = tuple(key.value for key in stack_record_git.RecordKey)
 """Every configuration key a stack record is made of, without its prefix."""
 
 
@@ -247,7 +252,7 @@ def a_record_naming_the_boundary(scenario: WheresatJourney) -> None:
     """
     checkout = scenario.journey.scenario
     named = anchor(checkout)
-    recorded = configuration(checkout).get(stack_records.RecordKey.BASE.value)
+    recorded = configuration(checkout).get(stack_record_git.RecordKey.BASE.value)
 
     assert named == checkout.boundary, (
         f"expected the anchor ref to name the boundary {checkout.boundary}, "

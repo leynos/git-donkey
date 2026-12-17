@@ -32,7 +32,7 @@ import typing as typ
 
 from git import Repo
 
-from git_donkey import stack_records, wheresat, wheresat_github
+from git_donkey import stack_record_git, stack_records, wheresat, wheresat_github
 from git_donkey.wheresat_errors import WheresatGitHubError
 from tests import git_repo_helpers
 from tests.integration.conftest import _setup_repo
@@ -299,7 +299,7 @@ def anchor(scenario: WheresatScenario, branch: str = CHILD) -> str | None:
 
     """
     with scenario.repo() as repo:
-        return git_repo_helpers.ref_value(repo, stack_records.base_ref_path(branch))
+        return git_repo_helpers.ref_value(repo, stack_record_git.base_ref_path(branch))
 
 
 def configuration(scenario: WheresatScenario) -> dict[str, str]:
@@ -337,7 +337,7 @@ def forget_anchor(scenario: WheresatScenario, branch: str = CHILD) -> None:
 
     """
     with scenario.repo() as repo:
-        repo.git.update_ref("-d", stack_records.base_ref_path(branch))
+        repo.git.update_ref("-d", stack_record_git.base_ref_path(branch))
 
 
 def forget_record(scenario: WheresatScenario, branch: str = CHILD) -> None:
@@ -359,7 +359,7 @@ def forget_record(scenario: WheresatScenario, branch: str = CHILD) -> None:
 
     """
     with scenario.repo() as repo:
-        for key in stack_records.RecordKey:
+        for key in stack_record_git.RecordKey:
             repo.git.config(
                 "--local",
                 "--unset-all",

@@ -26,7 +26,7 @@ import typing as typ
 
 from git import GitCommandError
 
-from git_donkey import helpers, stack_store, stack_writes
+from git_donkey import helpers, stack_record_ports, stack_writes
 from git_donkey.plonk_adapters import _GitWorktreeAdapter
 from git_donkey.plonk_records import (
     _SKIP_REASON_LABELS,
@@ -207,7 +207,7 @@ def _preserve_tip(
     branch_name = removable.candidate.branch_name
     try:
         state.records.preserve_tip(branch_name, tip)
-    except (stack_store.StackRecordError, ValueError) as exc:
+    except (stack_record_ports.StackRecordError, ValueError) as exc:
         _record_failure(
             "stack_record_entomb",
             state.mode,
@@ -258,7 +258,7 @@ def _clear_record(
     branch_name = removable.candidate.branch_name
     try:
         state.records.clear_orphan_record(branch_name)
-    except (stack_store.StackRecordError, ValueError) as exc:
+    except (stack_record_ports.StackRecordError, ValueError) as exc:
         _record_failure(
             "stack_record_sweep",
             state.mode,
@@ -548,7 +548,7 @@ def _swept(
         if dry_run:
             return records.rescuable(orphans)
         return records.sweep(orphans)
-    except (stack_store.StackRecordError, GitCommandError, ValueError) as exc:
+    except (stack_record_ports.StackRecordError, GitCommandError, ValueError) as exc:
         _record_failure(
             "stack_record_sweep", mode, error_kind=stack_writes.refusal_kind(exc)
         )
@@ -596,7 +596,7 @@ def _sweep_orphans(
     """
     try:
         orphans = records.orphans()
-    except (stack_store.StackRecordError, GitCommandError, ValueError) as exc:
+    except (stack_record_ports.StackRecordError, GitCommandError, ValueError) as exc:
         _record_failure(
             "stack_record_sweep", mode, error_kind=stack_writes.refusal_kind(exc)
         )
@@ -646,7 +646,7 @@ def _prune_tombstones(
     """
     try:
         pruned = tuple(records.expired(expire) if dry_run else records.prune(expire))
-    except (stack_store.StackRecordError, GitCommandError, ValueError) as exc:
+    except (stack_record_ports.StackRecordError, GitCommandError, ValueError) as exc:
         _record_failure(
             "stack_record_prune", mode, error_kind=stack_writes.refusal_kind(exc)
         )

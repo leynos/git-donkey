@@ -17,7 +17,7 @@ from unittest import mock
 
 import pytest
 
-from git_donkey import cli, wheresat, wheresat_records, wheresat_report
+from git_donkey import cli, wheresat, wheresat_report
 
 # An argument the parser cannot coerce, which is the failure a caller reading a
 # stream of envelopes meets most often.
@@ -37,7 +37,7 @@ def test_an_argument_the_parser_cannot_coerce_is_an_envelope(
     with pytest.raises(SystemExit) as exc_info:
         cli._wheresat_main(["--json", *_COERCION])
 
-    assert exc_info.value.code == wheresat_records.EXIT_USAGE, (
+    assert exc_info.value.code == wheresat_report.EXIT_USAGE, (
         "a refused argument is a usage failure, not a refused boundary"
     )
     captured = capsys.readouterr()
@@ -45,7 +45,7 @@ def test_an_argument_the_parser_cannot_coerce_is_an_envelope(
     assert payload["schema"] == wheresat_report.JSON_SCHEMA, (
         "the envelope is the versioned one a reader is told to expect"
     )
-    assert payload["exitCode"] == wheresat_records.EXIT_USAGE, (
+    assert payload["exitCode"] == wheresat_report.EXIT_USAGE, (
         "the status the process exits with is the one the envelope carries"
     )
     assert "notanumber" in payload["error"], (
@@ -61,7 +61,7 @@ def test_an_unknown_option_asked_for_as_json_is_an_envelope(
     with pytest.raises(SystemExit) as exc_info:
         cli._wheresat_main([_UNKNOWN_OPTION, "--json"])
 
-    assert exc_info.value.code == wheresat_records.EXIT_USAGE, (
+    assert exc_info.value.code == wheresat_report.EXIT_USAGE, (
         "an option the parser refuses is a usage failure too"
     )
     payload = json.loads(capsys.readouterr().out)
@@ -84,7 +84,7 @@ def test_a_parse_failure_without_json_keeps_the_parser_diagnostic(
     with pytest.raises(SystemExit) as exc_info:
         cli._wheresat_main(list(_COERCION))
 
-    assert exc_info.value.code == wheresat_records.EXIT_USAGE, (
+    assert exc_info.value.code == wheresat_report.EXIT_USAGE, (
         "a refused argument is a usage failure whether or not a report was asked for"
     )
     captured = capsys.readouterr()
@@ -104,7 +104,7 @@ def test_json_turned_off_is_not_a_request_for_the_envelope(
     with pytest.raises(SystemExit) as exc_info:
         cli._wheresat_main([asking, *_COERCION])
 
-    assert exc_info.value.code == wheresat_records.EXIT_USAGE, (
+    assert exc_info.value.code == wheresat_report.EXIT_USAGE, (
         f"{asking} is a refused argument, and refusals carry the usage status"
     )
     captured = capsys.readouterr()
@@ -132,7 +132,7 @@ def test_an_assigned_no_json_still_turns_an_earlier_request_off(
     with pytest.raises(SystemExit) as exc_info:
         cli._wheresat_main(["--json", off, *_COERCION])
 
-    assert exc_info.value.code == wheresat_records.EXIT_USAGE, (
+    assert exc_info.value.code == wheresat_report.EXIT_USAGE, (
         "the refused argument still carries the usage status"
     )
     captured = capsys.readouterr()

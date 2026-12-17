@@ -24,7 +24,7 @@ from pathlib import Path
 
 from git import Repo
 
-from git_donkey import donkey, plonk_policy, stack_records
+from git_donkey import donkey, plonk_policy, stack_record_git, stack_records
 from tests.git_repo_helpers import configure_repo
 from tests.output_assertions import require_stream
 
@@ -152,11 +152,11 @@ class PlonkStackScenario:
 
     def tombstone(self, branch_name: str) -> str | None:
         """Return the commit the tombstone for ``branch_name`` names, if any."""
-        return self.ref_commit(stack_records.tombstone_ref_path(branch_name))
+        return self.ref_commit(stack_record_git.tombstone_ref_path(branch_name))
 
     def anchor(self, branch_name: str) -> str | None:
         """Return the commit the stack-base anchor for ``branch_name`` names."""
-        return self.ref_commit(stack_records.base_ref_path(branch_name))
+        return self.ref_commit(stack_record_git.base_ref_path(branch_name))
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

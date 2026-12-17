@@ -9,10 +9,11 @@ than behaviour: a boundary that came from a rewritten parent, a gate that could
 not be answered, and a record a later integration superseded are all values a
 test can build without a repository.
 
-The only intra-package import is :mod:`git_donkey.stack_records`, for the
-identity type the command shares with ``git donkey`` and ``git plonk``. The
-dependency runs one way, from this command's types towards the shared contract,
-never back.
+Its intra-package imports are :mod:`git_donkey.stack_records`, for the
+identity type the command shares with ``git donkey`` and ``git plonk``, and
+:mod:`git_donkey.stack_record_git`, for the branch-name encoding the backup ref
+shares with a record's anchor and tombstone refs. The dependency runs one way,
+from this command's types towards the shared contract, never back.
 """
 
 from __future__ import annotations
@@ -22,10 +23,12 @@ import enum
 import types
 import typing as typ
 
-from git_donkey import stack_records
+from git_donkey import stack_record_git, stack_records
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from git_donkey.wheresat_errors import FailureClass
 
 
 class Ancestry(enum.StrEnum):
@@ -74,6 +77,27 @@ A candidate's class is not chosen by the collector but by this table, through
 the assessment an attested candidate.
 """
 
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RungOutcome:
+    """What one collection rung answered, for the orchestrator to record.
+
+    Attributes
+    ----------
+    kind : EvidenceKind
+        The rung's evidence kind, whose tier the observation is labelled with.
+    outcome : typ.Literal["success", "empty", "failure"]
+        What became of the rung's question.
+    error_kind : FailureClass | None
+        The bounded class of the failure, when the rung could not answer.
+
+    """
+
+    kind: EvidenceKind
+    outcome: typ.Literal["success", "empty", "failure"]
+    error_kind: FailureClass | None = None
+
+
 _RECORD_EVIDENCE_KINDS: typ.Final = frozenset({
     EvidenceKind.STACK_RECORD_BIRTH,
     EvidenceKind.STACK_RECORD_REFRESHED,
@@ -116,6 +140,21 @@ class CommitRange:
 
     commits: tuple[str, ...]
     truncated: bool = False
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class PathChange:
+    """How one path differs between two commits.
+
+    ``before`` and ``after`` are the path's ``(mode, blob)`` states on either
+    side of the diff, or ``None`` where the path is absent — an added path has
+    no before state and a deleted one no after state. Keeping both states lets
+    two diffs be compared for the same change to one path even when their patch
+    identifiers differ because they also changed other paths.
+    """
+
+    before: tuple[str, str] | None
+    after: tuple[str, str] | None
 
 
 COMMIT_ABBREVIATION: typ.Final = 7
@@ -202,7 +241,7 @@ def backup_ref(branch: str) -> str:
     'refs/wheresat-backup/feature%2Fchild'
 
     """
-    return f"{BACKUP_REF_PREFIX}{stack_records.encode_ref_component(branch)}"
+    return f"{BACKUP_REF_PREFIX}{stack_record_git.encode_ref_component(branch)}"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -467,6 +506,17 @@ class GraphFacts:
     prefix_patches: cabc.Mapping[str, tuple[str | None, ...]] = dataclasses.field(
         default_factory=dict
     )
+    # The per-path changes the landed commit makes against its first parent.
+    # ``None`` is a read that was not made or faulted; an empty mapping is a
+    # landing that changed no path and is still an answer.
+    landed_changes: cabc.Mapping[str, PathChange] | None = None
+    # The cumulative per-path changes each prefix of a replay range makes,
+    # keyed like prefix_patches and aligned one mapping per prefix length. A
+    # key absent here is a range whose path changes were not read, which reads
+    # as indeterminate rather than as a range that changed nothing.
+    prefix_changes: cabc.Mapping[str, tuple[cabc.Mapping[str, PathChange], ...]] = (
+        dataclasses.field(default_factory=dict)
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -505,20 +555,3 @@ class Indeterminate:
 
 
 type Assessment = Established | Unresolved | Indeterminate
-
-EXIT_CODES: typ.Final[cabc.Mapping[type, int]] = types.MappingProxyType({
-    Established: 0,
-    Unresolved: 1,
-    Indeterminate: 3,
-})
-"""Exit status per assessment.
-
-``2`` is reserved for a usage, configuration, or write failure, which is
-decided at the command-line boundary rather than by an assessment. A credential
-the ladder needed is not one of those: it is caught where the forge is opened
-and reported as an unanswered question, so the run that wanted GitHub and could
-not reach it exits ``3``.
-"""
-
-EXIT_USAGE: typ.Final = 2
-"""Exit status for a usage, configuration, or write failure with no assessment."""

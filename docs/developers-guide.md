@@ -267,29 +267,31 @@ of both `run_git_donkey()` and the CLI wrapper, so the two entry points share
 one immutable default rather than declaring their own.
 
 `_PullMode` is the `Literal["--rebase", "--ff-only"]` of the supported
-strategies, with `None` meaning no update. `_pull_mode(options, *, no_pull)`
-maps the flags onto that type and rejects conflicting combinations before any
-repository discovery or mutation, exiting 2 with the `git-donkey:` prefix.
-`no_pull` participates in the same mutual-exclusion check, so it stays valid on
-its own and conflicts with either pull flag.
+strategies, with `None` meaning no update. `git_donkey.donkey_pull` owns the
+pull workflow: `_pull_mode(options, *, no_pull)` maps the flags onto that type
+and rejects conflicting combinations before any repository discovery or
+mutation, exiting 2 with the `git-donkey:` prefix. `no_pull` participates in
+the same mutual-exclusion check, so it stays valid on its own and conflicts
+with either pull flag.
 
 ### Pull invariants
 
-- No update happens without an explicit mode: `_pull_mode()` returns `None`
-  unless `--pull-rebase` or `--pull-ff` is enabled, and
-  `_maybe_update_base_branch()` returns immediately for `None`.
+- No update happens without an explicit mode: `donkey_pull._pull_mode()`
+  returns `None` unless `--pull-rebase` or `--pull-ff` is enabled, and
+  `donkey_pull._maybe_update_base_branch()` returns immediately for `None`.
 - An update runs only inside the worktree that holds the selected local base.
-  `_update_base_branch_in_worktree()` looks the branch up in the context's
-  branch-to-worktree map and exits 1 rather than pulling into an unrelated
-  checkout when no worktree holds it.
-- The behind count is a query. `_base_branch_behind_count()` must not create
-  a tracking branch to measure a base: that would leave a branch no worktree
-  holds and that this command cannot pull into. A base with no local branch has
-  nothing to update and counts as zero behind.
+  `donkey_pull._update_base_branch_in_worktree()` looks the branch up in the
+  context's branch-to-worktree map and exits 1 rather than pulling into an
+  unrelated checkout when no worktree holds it.
+- The behind count is a query. `donkey_pull._base_branch_behind_count()` must
+  not create a tracking branch to measure a base: that would leave a branch no
+  worktree holds and that this command cannot pull into. A base with no local
+  branch has nothing to update and counts as zero behind.
 - In the workflow, the prompt is the only path to
-  `_update_base_branch_in_worktree()`. `_maybe_update_base_branch()` prompts
-  through `helpers._prompt_yes_no()` and skips the update when the answer is no
-  or the terminal is non-interactive.
+  `donkey_pull._update_base_branch_in_worktree()`.
+  `donkey_pull._maybe_update_base_branch()` prompts through
+  `helpers._prompt_yes_no()` and skips the update when the answer is no or the
+  terminal is non-interactive.
 
 ### Base resolution
 
@@ -318,11 +320,13 @@ alias is not trusted.
 
 ### Adding a pull mode
 
-1. Add a boolean field to `_PullOptions`.
-2. Extend the `_PullMode` literal with the new strategy's flag string.
-3. Map the field in `_pull_mode()`, adding it to the mutual-exclusion guard so
-   the check stays exhaustive.
-4. Extend `_pull_in_worktree()` with the matching `git pull` invocation.
+1. Add a boolean field to `_PullOptions` in `git_donkey.donkey_context`.
+2. Extend the `_PullMode` literal in `git_donkey.donkey_pull` with the new
+   strategy's flag string.
+3. Map the field in `donkey_pull._pull_mode()`, adding it to the
+   mutual-exclusion guard so the check stays exhaustive.
+4. Extend `donkey_pull._pull_in_worktree()` with the matching `git pull`
+   invocation, and `donkey_pull._pull_mode_label()` with the observation label.
 
 The CLI wrapper passes `_PullOptions` through Cyclopts, which projects the
 dataclass fields onto the flags `--pull-rebase` and `--pull-ff` today. A new
@@ -435,10 +439,50 @@ output, not rules about this one command's keys:
   diagnostic on standard error, and exits with the usage status just as the run
   that did ask for one does.
 
-`git_donkey.wheresat_report` owns both renderers, and neither reads anything:
-the text report and the envelope are projections of one assessment and one
-request, so they cannot disagree about what a run found, and a snapshot test
-can pin every forensic path without a repository.
+`git_donkey.wheresat_report` owns both renderers and the exit-code map
+(`EXIT_CODES` and `EXIT_USAGE`), and neither renderer reads anything: the text
+report and the envelope are projections of one assessment and one request, so
+they cannot disagree about what a run found, and a snapshot test can pin every
+forensic path without a repository.
+
+## Shared stack-record internal API
+
+`git donkey`, `git plonk` and `git wheresat` share one versioned record of a
+branch's parent and replay boundary. Its modules are split by direction:
+
+- `git_donkey.stack_records` holds the typed record values
+  (`StackRecord`, `StackParent`, `PullRequestIdentity`, `RecordResult`,
+  `RecordFields`), the pure `should_record()` and `reconcile()` decisions. It
+  imports no Git, filesystem or observability module. All three commands build
+  and judge records through it.
+- `git_donkey.stack_record_git` holds the Git storage vocabulary: the ref
+  namespaces and paths, branch-name component encoding, the configuration-key
+  enum, and the stored parent spelling. `stack_store` and `stack_writes` decode
+  and render through it.
+- `git_donkey.stack_record_ports` holds the reader protocol and the bounded
+  `StackRecordError` and `StackRecordConflictError` classes, so a domain module
+  can type a reader or catch a failed read without importing GitPython.
+- `git_donkey.stack_store` is the read boundary: it lists anchors and
+  tombstones and parses the configuration section. `git wheresat` holds a
+  `GitStackRecordReader` on its default path, and the writers extend it so
+  every command reads through one interface.
+- `git_donkey.stack_writes` is the write boundary: create, refresh, preserve,
+  clear, and the tombstone retirement a create performs. `git donkey` creates
+  records at birth, `git plonk --hard` preserves and clears them, and
+  `git wheresat --record` refreshes an existing record through
+  `wheresat_refs.GitWheresatRefWriter`.
+- `git_donkey.stack_record_lock` owns the advisory lock the writers hold,
+  placed in the repository's common directory so every linked worktree contends
+  for the same lock. Every module that mutates a record acquires it through
+  this module.
+- `git_donkey.stack_record_sweep` owns the two repository-wide operations,
+  sweeping orphaned records and pruning expired tombstones. `git plonk`'s hard
+  cleanup calls them through `StackRecordWriter.sweep` and `prune`; no other
+  command sweeps or prunes records.
+
+See [the stack-record design](stack-records.md) and
+[ADR-005](adrs/adr-0005-shared-stack-records.md) for the record's shape,
+versioning, and precedence rules.
 
 ## Module boundaries
 

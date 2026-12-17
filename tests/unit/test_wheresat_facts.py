@@ -1,20 +1,24 @@
 """What the content question makes of the commits above a candidate boundary.
 
 Gate 7 asks whether a replay range holds work the target has already taken, and
-two of its three clauses read history: the suffix clause asks what the parent
+two of its four clauses read history: the suffix clause asks what the parent
 head reaches, and the patch clause compares the range's cumulative patch with
-the one the landing applied. The third reads content, and it is the one that
-survives a parent that was rewritten before it merged, because a rewrite moves
-a commit and keeps its content.
+the one the landing applied. A third compares trees, and the fourth compares
+every prefix of the range with the landing, both by patch identifier and by
+the per-path state change. The content and prefix clauses are the ones that
+survive a parent that was rewritten before it merged, because a rewrite moves a
+commit and keeps its content.
 
-That clause compares trees, and sitting at a tree is not the same as applying
-it. The shape ``git wheresat`` exists for is exactly where the two come apart:
-a squash merge leaves the parent head's content on the trunk, so any commit
-above the boundary that carries nothing of its own sits at the landed content
-without applying any of it. A comparison that named such a commit would refuse
-the boundary it was asked about — and the run would print a rebase it had just
-told the reader not to run — so the commits that apply nothing are left out of
-what the clause sees.
+The tree clause compares trees, and sitting at a tree is not the same as
+applying it. The shape ``git wheresat`` exists for is exactly where the two come
+apart: a squash merge leaves the parent head's content on the trunk, so any
+commit above the boundary that carries nothing of its own sits at the landed
+content without applying any of it. A comparison that named such a commit would
+refuse the boundary it was asked about — and the run would print a rebase it had
+just told the reader not to run — so the commits that apply nothing are left out
+of what the tree clause sees. The prefix clause's path comparison is what
+catches a single commit that combines landed work with child work, whose patch
+identifier differs from the landing's.
 
 The repository each test builds is real, because the question is Git's own: a
 commit applies the difference between its tree and its first parent's, and a
@@ -81,6 +85,15 @@ _PARENT_WORK: typ.Final = "parent work"
 _CHILD_EDIT: typ.Final = "changed by the child"
 """Contents the child writes over the parent's, which applies a change."""
 
+_CHILD_WORK: typ.Final = "child work"
+"""Contents the child commits to its own file, which is independent of the parent."""
+
+_TRUNK_FILE: typ.Final = "trunk.txt"
+"""File the trunk commits independently of the parent."""
+
+_TRUNK_WORK: typ.Final = "trunk work"
+"""Contents the trunk commits, which the landing's tree carries beside the parent's."""
+
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class _SquashedParent:
@@ -96,8 +109,11 @@ class _SquashedParent:
     boundary : str
         Commit the child was cut from: the parent's own head, whose tree the
         landing carries.
+    parent_head : str
+        Commit the parent's branch names now. It is the boundary unless the
+        parent was rewritten, in which case it is the rebuilt commit.
     landed : str
-        Commit the squash merge left on the trunk, whose tree is the boundary's.
+        Commit the squash merge left on the trunk.
     target : str
         Commit the run replays onto, which is where the landing is.
 
@@ -106,6 +122,7 @@ class _SquashedParent:
     repo: Repo
     root: Path
     boundary: str
+    parent_head: str
     landed: str
     target: str
 
@@ -142,15 +159,75 @@ def _squashed_parent(root: Path) -> _SquashedParent:
     landed = repo.head.commit.hexsha
     repo.git.checkout("-b", _CHILD, boundary)
     return _SquashedParent(
-        repo=repo, root=repo_path, boundary=boundary, landed=landed, target=landed
+        repo=repo,
+        root=repo_path,
+        boundary=boundary,
+        parent_head=boundary,
+        landed=landed,
+        target=landed,
     )
+
+
+def _rewritten_parent_beside_trunk(root: Path) -> _SquashedParent:
+    """Build a rewritten parent whose landing sits beside an unrelated trunk commit.
+
+    The trunk commits a file of its own before the parent is rebuilt and
+    squash-merged, so the landed tree carries both the parent's work and the
+    trunk's. The child is cut from the trunk's seed commit — a boundary below
+    the parent's old commit — so a replay range above it can hold the parent's
+    work without any whole-range comparison naming the landing.
+
+    Returns
+    -------
+    _SquashedParent
+        The repository and the commits that describe the rewritten shape.
+    """
+    repo_path = root / "repo"
+    repo = git_repo_helpers.seed_repo(repo_path)
+    boundary = repo.head.commit.hexsha
+    repo.git.checkout("-b", _PARENT)
+    git_repo_helpers.commit_file(
+        repo, repo_path / _PARENT_FILE, _PARENT_WORK, "Parent work"
+    )
+    repo.git.checkout(_TRUNK)
+    git_repo_helpers.commit_file(
+        repo, repo_path / _TRUNK_FILE, _TRUNK_WORK, "Trunk work"
+    )
+    repo.git.checkout("-B", _PARENT, _TRUNK)
+    parent_head = git_repo_helpers.commit_file(
+        repo, repo_path / _PARENT_FILE, _PARENT_WORK, "Rewritten parent work"
+    )
+    repo.git.checkout(_TRUNK)
+    repo.git.merge("--squash", _PARENT)
+    repo.git.commit("--no-gpg-sign", "--no-verify", "-m", "Squash-merge the parent")
+    landed = repo.head.commit.hexsha
+    repo.git.checkout("-b", _CHILD, boundary)
+    return _SquashedParent(
+        repo=repo,
+        root=repo_path,
+        boundary=boundary,
+        parent_head=parent_head,
+        landed=landed,
+        target=landed,
+    )
+
+
+def _commit_together(
+    shape: _SquashedParent, files: dict[str, str], message: str
+) -> str:
+    """Write several files, commit them as one commit, and return its ID."""
+    for name, text in files.items():
+        (shape.root / name).write_text(text, encoding="utf-8")
+    shape.repo.git.add(*files)
+    shape.repo.git.commit("--no-gpg-sign", "--no-verify", "-m", message)
+    return shape.repo.head.commit.hexsha
 
 
 def _gate_seven(
     shape: _SquashedParent, child_tip: str, facts: GraphFacts
 ) -> wheresat_gates.GateResult:
     """Return gate 7's result for the boundary of ``shape`` at ``child_tip``."""
-    parent = parent_pull_request(head_sha=shape.boundary, landed=shape.landed)
+    parent = parent_pull_request(head_sha=shape.parent_head, landed=shape.landed)
     request = wheresat_records.BoundaryRequest(
         branch=_CHILD,
         child_tip=child_tip,
@@ -202,8 +279,8 @@ def _facts(
         The graph answers the gates read, with the twins of every listed range.
 
     """
-    parent = parent_pull_request(head_sha=shape.boundary, landed=shape.landed)
-    head = ParentHead(shape.boundary, ref=None)
+    parent = parent_pull_request(head_sha=shape.parent_head, landed=shape.landed)
+    head = ParentHead(shape.parent_head, ref=None)
     return wheresat_facts.assemble_facts(
         wheresat_collect.CollectionContext(
             request=BoundaryRequest(
@@ -327,49 +404,209 @@ def test_a_range_equal_to_the_window_is_scanned(tmp_path: Path) -> None:
     )
 
 
+def _clauses(
+    shape: _SquashedParent, tip: str, facts: GraphFacts
+) -> tuple[
+    wheresat_gates._Clause,
+    wheresat_gates._Clause,
+    wheresat_gates._Clause,
+    wheresat_gates._Clause,
+]:
+    """Return gate 7's four clauses for the shape's boundary at ``tip``."""
+    key = range_key(shape.boundary, tip)
+    contents = facts.range_contents[key]
+    without_parent = facts.range_minus_parent[key]
+    return (
+        wheresat_gates._suffix_clause(shape.boundary, tip, contents, without_parent),
+        wheresat_gates._patch_clause(shape.boundary, facts),
+        wheresat_gates._tree_clause(shape.boundary, tip, facts),
+        wheresat_gates._prefix_clause(shape.boundary, tip, facts),
+    )
+
+
 def test_a_prefix_reapplying_the_landed_patch_refuses_the_boundary(
     tmp_path: Path,
 ) -> None:
-    """A real mixed range does not establish the boundary.
+    """A rewritten parent's range whose first commit applies the landed patch fails.
 
-    This is the shape the review reproduced, built from Git rather than from
-    synthetic facts: a range whose prefixes include one that cannot be
-    identified and one that re-applies the landing's content, beside the
-    child's own work. Gate 7 must not pass it.
-
-    What this case proves is the wiring — that the scan asks Git for the right
-    bases and records what it gets — not that the prefix clause alone refuses.
-    Isolating the clause needs a shape where all three whole-range checks pass
-    while a prefix matches, which the synthetic case
-    ``test_a_replay_prefix_that_applies_the_landed_patch_refuses`` supplies: it
-    fails when the clause is removed, so the clause carries that assertion.
+    The parent was rebuilt and merged, so the rewritten head reaches none of
+    the replay commits and the child's range starts with a commit that adds
+    the landed file exactly as the landing added it. All three whole-range
+    clauses pass; only the prefix clause sees the first commit's patch
+    identifier matched the landing's. The assertion names that clause and
+    would fail if it answered a constant ``PASSED``.
     """
-    shape = _squashed_parent(tmp_path)
-    # The boundary already holds the parent work, so a prefix that applies the
-    # landing's patch is one that puts it back after removing it — the content
-    # the squash carried, reached again by a change of the range's own.
-    git_repo_helpers.commit_file(
-        shape.repo, shape.root / _PARENT_FILE, "changed", "Change the parent work"
-    )
+    shape = _rewritten_parent_beside_trunk(tmp_path)
     reapplied = git_repo_helpers.commit_file(
-        shape.repo, shape.root / _PARENT_FILE, _PARENT_WORK, "Re-apply the parent work"
+        shape.repo, shape.root / _PARENT_FILE, _PARENT_WORK, "Apply the parent work"
     )
     tip = git_repo_helpers.commit_file(
-        shape.repo, shape.root / "child.txt", "child", "Child work"
+        shape.repo,
+        shape.root / git_repo_helpers.CHILD_FILE,
+        _CHILD_WORK,
+        "Child work",
     )
 
     facts = _facts(shape, candidate=shape.boundary, child_tip=tip)
-
-    prefixes = facts.prefix_patches[range_key(shape.boundary, tip)]
-    assert len(prefixes) == _THREE_COMMITS, (
-        f"every prefix of the three-commit range was asked about: {prefixes!r}"
-    )
-    assert reapplied != tip, "the re-applying commit is not the range's tip"
-
+    suffix, patch, tree, prefix = _clauses(shape, tip, facts)
     gate = _gate_seven(shape, tip, facts)
-    assert gate.outcome is not GateOutcome.PASSED, (
-        "gate 7 must not pass a range whose prefixes include one it could not "
-        f"compare, and one that re-applies the landing: {gate!r} over {prefixes!r}"
+
+    assert reapplied != tip, "the re-applying commit is not the range's tip"
+    assert suffix.outcome is GateOutcome.PASSED, suffix
+    assert patch.outcome is GateOutcome.PASSED, patch
+    assert tree.outcome is GateOutcome.PASSED, tree
+    assert prefix.outcome is GateOutcome.FAILED, prefix
+    assert "applies exactly the patch the parent landed" in prefix.detail, prefix.detail
+    assert gate.outcome is GateOutcome.FAILED, gate
+    assert gate.detail == prefix.detail, (
+        "the prefix clause is the one that refuses the range"
+    )
+
+
+def test_a_mixed_commit_reapplying_landed_work_is_refused_by_the_prefix_clause(
+    tmp_path: Path,
+) -> None:
+    """One replay commit combining landed and child work fails via prefix clause.
+
+    The single commit adds the parent's landed file and the child's own file
+    together. Its patch identifier differs from the landing's because of the
+    child work, the landed tree differs because the trunk carries its own file,
+    and the rewritten parent head reaches none of the range — so all three
+    whole-range clauses pass. The prefix clause compares paths and sees the
+    landing's exact change to ``parent.txt`` re-applied in the first prefix.
+    """
+    shape = _rewritten_parent_beside_trunk(tmp_path)
+    tip = _commit_together(
+        shape,
+        {_PARENT_FILE: _PARENT_WORK, git_repo_helpers.CHILD_FILE: _CHILD_WORK},
+        "Re-apply the parent work beside child work",
+    )
+
+    facts = _facts(shape, candidate=shape.boundary, child_tip=tip)
+    suffix, patch, tree, prefix = _clauses(shape, tip, facts)
+    gate = _gate_seven(shape, tip, facts)
+
+    assert suffix.outcome is GateOutcome.PASSED, suffix
+    assert patch.outcome is GateOutcome.PASSED, patch
+    assert tree.outcome is GateOutcome.PASSED, tree
+    assert prefix.outcome is GateOutcome.FAILED, prefix
+    assert "prefix of 1 commit(s)" in prefix.detail, prefix.detail
+    assert _PARENT_FILE in prefix.detail, prefix.detail
+    assert gate.outcome is GateOutcome.FAILED, gate
+    assert gate.detail == prefix.detail, (
+        "the prefix clause is the one that refuses the mixed range"
+    )
+
+
+def test_a_mixed_commit_with_a_different_change_to_a_landed_path_is_indeterminate(
+    tmp_path: Path,
+) -> None:
+    """A replay prefix touching a landed path in another way cannot be cleared.
+
+    The single commit writes different contents to the parent's landed file
+    beside its own work. Its change is not the landing's and does not build on
+    the landed content, so the evidence cannot establish that the range is
+    safe; the prefix clause reports that rather than passing it.
+    """
+    shape = _rewritten_parent_beside_trunk(tmp_path)
+    tip = _commit_together(
+        shape,
+        {
+            _PARENT_FILE: f"{_PARENT_WORK} plus child",
+            git_repo_helpers.CHILD_FILE: _CHILD_WORK,
+        },
+        "Change the parent's file beside child work",
+    )
+
+    facts = _facts(shape, candidate=shape.boundary, child_tip=tip)
+    suffix, patch, tree, prefix = _clauses(shape, tip, facts)
+    gate = _gate_seven(shape, tip, facts)
+
+    assert suffix.outcome is GateOutcome.PASSED, suffix
+    assert patch.outcome is GateOutcome.PASSED, patch
+    assert tree.outcome is GateOutcome.PASSED, tree
+    assert prefix.outcome is GateOutcome.INDETERMINATE, prefix
+    assert "prefix of 1 commit(s)" in prefix.detail, prefix.detail
+    assert gate.outcome is GateOutcome.INDETERMINATE, gate
+    assert gate.detail == prefix.detail, (
+        "the prefix clause is the one that leaves the mixed range open"
+    )
+
+
+def test_a_linear_child_range_is_cleared_by_the_prefix_clause(tmp_path: Path) -> None:
+    """The control: a child range touching only its own paths passes.
+
+    The child commits twice to its own file above the rewritten parent's
+    boundary. Every prefix touches a path the landing did not, so the prefix
+    clause reports the range clear with a detail naming how many prefixes it
+    compared; replacing the clause with a constant ``PASSED`` loses that
+    detail and fails this case.
+    """
+    shape = _rewritten_parent_beside_trunk(tmp_path)
+    git_repo_helpers.commit_file(
+        shape.repo, shape.root / git_repo_helpers.CHILD_FILE, "child", "Child work"
+    )
+    tip = git_repo_helpers.commit_file(
+        shape.repo,
+        shape.root / git_repo_helpers.CHILD_FILE,
+        _CHILD_WORK,
+        "More child work",
+    )
+
+    facts = _facts(shape, candidate=shape.boundary, child_tip=tip)
+    suffix, patch, tree, prefix = _clauses(shape, tip, facts)
+    gate = _gate_seven(shape, tip, facts)
+
+    assert suffix.outcome is GateOutcome.PASSED, suffix
+    assert patch.outcome is GateOutcome.PASSED, patch
+    assert tree.outcome is GateOutcome.PASSED, tree
+    assert prefix.outcome is GateOutcome.PASSED, prefix
+    assert f"none of the {_TWO_COMMITS} prefix(es)" in prefix.detail, prefix.detail
+    assert gate.outcome is GateOutcome.PASSED, gate
+
+
+def test_a_change_and_restore_range_is_refused_by_the_tree_clause(
+    tmp_path: Path,
+) -> None:
+    """A range that restores the landed content is refused by the tree clause.
+
+    The child edits the parent's file, restores it, and then commits its own
+    work. The restoring commit's tree is the landed tree, so the tree clause
+    names it; the prefix clause's path comparison reads the first prefix as
+    building on the landed content and the later prefixes as touching only
+    child paths, so it passes. The prefix scan still records one patch and one
+    path-change mapping per prefix length.
+    """
+    shape = _squashed_parent(tmp_path)
+    git_repo_helpers.commit_file(
+        shape.repo, shape.root / _PARENT_FILE, "changed", "Change the parent work"
+    )
+    restoring = git_repo_helpers.commit_file(
+        shape.repo, shape.root / _PARENT_FILE, _PARENT_WORK, "Re-apply the parent work"
+    )
+    tip = git_repo_helpers.commit_file(
+        shape.repo, shape.root / git_repo_helpers.CHILD_FILE, "child", "Child work"
+    )
+
+    facts = _facts(shape, candidate=shape.boundary, child_tip=tip)
+    key = range_key(shape.boundary, tip)
+    suffix, patch, tree, prefix = _clauses(shape, tip, facts)
+    gate = _gate_seven(shape, tip, facts)
+
+    assert len(facts.prefix_patches[key]) == _THREE_COMMITS, (
+        "one prefix identifier is recorded per commit"
+    )
+    assert len(facts.prefix_changes[key]) == _THREE_COMMITS, (
+        "one prefix change mapping is recorded per commit"
+    )
+    assert suffix.outcome is GateOutcome.PASSED, suffix
+    assert patch.outcome is GateOutcome.PASSED, patch
+    assert prefix.outcome is GateOutcome.PASSED, prefix
+    assert tree.outcome is GateOutcome.FAILED, tree
+    assert restoring in tree.detail or restoring[:7] in tree.detail, tree.detail
+    assert gate.outcome is GateOutcome.FAILED, gate
+    assert gate.detail == tree.detail, (
+        "the tree clause is the one that refuses the change-and-restore range"
     )
 
 

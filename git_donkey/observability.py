@@ -111,8 +111,16 @@ type ErrorKind = typ.Literal[
     "credential_unavailable",
     "shallow_history",
     "search_incomplete",
+    "usage_refusal",
 ]
-"""Fixed labels for the class of failure an operation reported."""
+"""Fixed labels for the class of failure an operation reported.
+
+``usage_refusal`` is the one a ``git wheresat`` run records when it could not
+start or could not carry out what it was asked to write — an unresolved branch
+or target, a malformed ``--parent``, a repository with no remote to name a
+default branch, or a write the anchor refused. Its message names the offending
+value, so the label and not the text is what reaches a record.
+"""
 
 type EvidenceTierLabel = typ.Literal["attested", "derived", "inferred"]
 """Fixed labels for how much weight a boundary candidate carries."""
@@ -124,9 +132,10 @@ type WheresatVerdictLabel = typ.Literal[
 
 ``error`` is the fourth, and it is the one no assessment carries: a run that
 refused to start — a usage, configuration, or write failure — reached no
-verdict about the boundary, and the envelope it emits says so. It is a label
-here because that envelope is what a consumer reads, so the vocabulary a
-recorder stores and the vocabulary a script matches on are one set.
+verdict about the boundary. Its envelope prints ``error`` and its observation
+records outcome ``failure`` with this verdict and a bounded error kind, so the
+vocabulary a recorder stores and the vocabulary a script matches on are one
+set.
 """
 
 type CleanupModeLabel = typ.Literal["default", "soft", "hard"]

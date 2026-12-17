@@ -33,7 +33,11 @@ import typing as typ
 
 from git import GitCommandError
 
-from git_donkey import stack_record_lock, stack_records, stack_store
+from git_donkey import (
+    stack_record_git,
+    stack_record_lock,
+    stack_record_ports,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -138,7 +142,7 @@ def prune(
             for branch, tip in classified.items()
             if _delete_ref_if_present(
                 writer,
-                stack_records.tombstone_ref_path(branch),
+                stack_record_git.tombstone_ref_path(branch),
                 expected_old=tip,
             )
         ]
@@ -178,7 +182,7 @@ def _sweep_one(
 
     Raises
     ------
-    stack_store.StackRecordError
+    stack_record_ports.StackRecordError
         If the tip could not be preserved and no tombstone stands, which leaves
         the record, and the tip it alone names, in place for a later run.
     ValueError
@@ -207,7 +211,7 @@ def _sweep_one(
                 f"the tombstone of {branch!r} could not be written, so the "
                 "record that names its tip is left as it is"
             )
-            raise stack_store.StackRecordError(msg)
+            raise stack_record_ports.StackRecordError(msg)
     writer.clear_record(branch)
     return tip is not None
 
@@ -226,7 +230,7 @@ def _write_create_only_tombstone(
     every other refusal is left for the caller to report, which is why nothing
     is suppressed here.
     """
-    with contextlib.suppress(stack_store.StackRecordError):
+    with contextlib.suppress(stack_record_ports.StackRecordError):
         writer._preserve_tip(branch, tip, expected_old="")
 
 
@@ -259,7 +263,7 @@ def _commit_tip(
 
     Raises
     ------
-    stack_store.StackRecordError
+    stack_record_ports.StackRecordError
         If Git could not answer for a reason other than the object being
         missing, which is a repository this call cannot reason about rather
         than one it may clear.
@@ -271,7 +275,7 @@ def _commit_tip(
         if exc.status == _MISSING_OBJECT:
             return False
         msg = f"cannot read the recorded tip of {branch!r}: {_git_failure(exc)}"
-        raise stack_store.StackRecordError(msg) from exc
+        raise stack_record_ports.StackRecordError(msg) from exc
     return True
 
 
@@ -306,7 +310,7 @@ def _delete_ref_if_present(
 
     Raises
     ------
-    stack_store.StackRecordError
+    stack_record_ports.StackRecordError
         If Git refuses the deletion for a reason other than the ref having
         moved or gone.
 
@@ -320,7 +324,7 @@ def _delete_ref_if_present(
         if _REF_MOVED in (exc.stderr or ""):
             return False
         msg = f"cannot delete {ref!r}: {_git_failure(exc)}"
-        raise stack_store.StackRecordError(msg) from exc
+        raise stack_record_ports.StackRecordError(msg) from exc
     return True
 
 
@@ -340,7 +344,7 @@ def _mutation_lock(repo: Repo) -> typ.Iterator[None]:
 
     Raises
     ------
-    stack_store.StackRecordError
+    stack_record_ports.StackRecordError
         If the lock cannot be opened.
 
     """
@@ -348,7 +352,7 @@ def _mutation_lock(repo: Repo) -> typ.Iterator[None]:
         with stack_record_lock.record_lock(repo):
             yield
     except stack_record_lock.RecordLockError as exc:
-        raise stack_store.StackRecordError(str(exc)) from exc
+        raise stack_record_ports.StackRecordError(str(exc)) from exc
 
 
 def _git_failure(exc: GitCommandError) -> str:

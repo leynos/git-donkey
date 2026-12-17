@@ -59,6 +59,7 @@ from hypothesis.stateful import (
 )
 
 from git_donkey import (
+    stack_record_git,
     stack_records,
     stack_writes,
 )
@@ -79,7 +80,7 @@ _PARENT = stack_records.StackParent(
     ),
 )
 
-_RECORD_SUFFIXES: typ.Final = frozenset(key.value for key in stack_records.RecordKey)
+_RECORD_SUFFIXES: typ.Final = frozenset(key.value for key in stack_record_git.RecordKey)
 
 # The evidence kind and the retention expression the commands themselves pass,
 # so a change to either is a change to what this module exercises.
@@ -147,8 +148,8 @@ class _Snapshot:
         """Read every artefact the record is split across, in two calls."""
         refs = {}
         namespaces = (
-            stack_records.BASE_NAMESPACE,
-            stack_records.TOMBSTONE_NAMESPACE,
+            stack_record_git.BASE_NAMESPACE,
+            stack_record_git.TOMBSTONE_NAMESPACE,
             "refs/heads",
         )
         # Split on LF alone: a ref name may hold U+2028, which ``splitlines``
@@ -160,8 +161,8 @@ class _Snapshot:
             refs[ref] = value
         return cls(
             branches=frozenset(_under(refs, "refs/heads")),
-            anchors=_under(refs, stack_records.BASE_NAMESPACE),
-            tombstones=_under(refs, stack_records.TOMBSTONE_NAMESPACE),
+            anchors=_under(refs, stack_record_git.BASE_NAMESPACE),
+            tombstones=_under(refs, stack_record_git.TOMBSTONE_NAMESPACE),
             sections=_sections(repo),
         )
 
@@ -187,7 +188,7 @@ def _under(refs: dict[str, str], namespace: str) -> dict[str, str]:
     """
     prefix = f"{namespace}/"
     return {
-        stack_records.decode_ref_component(ref[len(prefix) :]): value
+        stack_record_git.decode_ref_component(ref[len(prefix) :]): value
         for ref, value in refs.items()
         if ref.startswith(prefix)
     }
@@ -228,9 +229,10 @@ def _assert_exclusive(snapshot: _Snapshot, name: str) -> None:
 
     """
     exists = name in snapshot.branches
+    fields = stack_record_git.record_fields(snapshot.sections.get(name, {}))
     record = stack_records.reconcile(
         name,
-        snapshot.sections.get(name, {}),
+        fields,
         snapshot.anchors.get(name),
         branch_exists=exists,
     )
@@ -510,7 +512,7 @@ class _Lifecycle(RuleBasedStateMachine):
         """
         try:
             observed = self.repo.git.rev_parse(
-                "--verify", "--quiet", stack_records.base_ref_path(branch.name)
+                "--verify", "--quiet", stack_record_git.base_ref_path(branch.name)
             )
         except GitCommandError:
             return ""
@@ -617,7 +619,7 @@ def test_the_exclusivity_check_rejects_a_record_beside_a_tombstone(
     # The state a create that forgot to retire the tombstone would leave: the
     # name is live again, and still described by its previous incarnation.
     repo.git.update_ref(
-        "--create-reflog", stack_records.tombstone_ref_path("child"), tip
+        "--create-reflog", stack_record_git.tombstone_ref_path("child"), tip
     )
 
     with pytest.raises(AssertionError, match="live record and a tombstone"):

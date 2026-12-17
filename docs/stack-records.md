@@ -48,7 +48,10 @@ _Figure 1: the stack-record lifecycle across three commands._
 There is exactly one record format, one pair of owning modules, and one
 lifecycle. No command parses a record key, builds a record ref path, or decides
 the lifecycle for itself; each command reaches the artefact through
-`git_donkey.stack_records` for the format and its pure decisions,
+`git_donkey.stack_records` for the typed record values and pure decisions,
+`git_donkey.stack_record_git` for the Git storage vocabulary (namespaces, ref
+paths, component encoding, configuration keys, and the stored parent spelling),
+`git_donkey.stack_record_ports` for the reader protocol and bounded errors,
 `git_donkey.stack_store` for every read, and `git_donkey.stack_writes` for
 every write.
 
@@ -274,18 +277,21 @@ recorded.
 
 ## Verification contract
 
-The format and its decisions are pinned by `tests/unit/test_stack_records.py`:
-round-tripping a record through render and parse, rejecting a truncated or
-unversioned `stackParent`, returning `RecordAbsent` for a branch with neither
-artefact, and returning `RecordMalformed` for each disagreement in the
-reconciliation table. `tests/unit/test_stack_records.py` also pins the
-component encoding: an encode/decode round trip for a flat name, a hierarchical
-one, a name holding `%`, and a name holding the literal text `2F`, and that a
-parent's encoded ref path is not a prefix of its child's.
-`tests/unit/test_stack_store.py` pins the namespace invariant by comparing
-`git for-each-ref refs/stack-bases/` against `refs/heads/` after each lifecycle
-operation, and writes a `release` anchor and then a `release/fix` anchor in a
-real repository to prove both refs exist afterwards.
+The domain model and its decisions are pinned by
+`tests/unit/test_stack_records.py`: returning `RecordAbsent` for a branch with
+neither artefact, reconciling typed `RecordFields` against the anchor, returning
+`RecordMalformed` for each disagreement or unreadable value, and the pure
+stacking decision. The Git storage vocabulary is pinned by
+`tests/unit/test_stack_record_git.py`: round-tripping a record through render
+and parse, rejecting a truncated or unversioned `stackParent`, the
+configuration-key spellings, and the component encoding — an encode/decode
+round trip for a flat name, a hierarchical one, a name holding `%`, and a name
+holding the literal text `2F`, and that a parent's encoded ref path is not a
+prefix of its child's. `tests/unit/test_stack_store.py` pins the namespace
+invariant by comparing `git for-each-ref refs/stack-bases/` against
+`refs/heads/` after each lifecycle operation, and writes a `release` anchor and
+then a `release/fix` anchor in a real repository to prove both refs exist
+afterwards.
 
 The lifecycle is pinned by `tests/integration/test_stack_record_lifecycle.py`,
 a Hypothesis `RuleBasedStateMachine` over the operations create, refresh,

@@ -27,7 +27,12 @@ import typing as typ
 import pytest
 from git import Repo
 
-from git_donkey import plonk, stack_records, wheresat, wheresat_records
+from git_donkey import (
+    plonk,
+    stack_record_git,
+    wheresat,
+    wheresat_records,
+)
 from tests.integration.conftest import _setup_repo
 from tests.integration.plonk_helpers import (
     commit_completion_marker,
@@ -182,7 +187,7 @@ def _assert_the_evidence_names(
         "attested",
         "stack-record-birth",
         boundary,
-        stack_records.base_ref_path(CHILD),
+        stack_record_git.base_ref_path(CHILD),
     ) in lines, f"expected the record in the evidence, got:\n{run.stdout}"
     assert (
         "derived",
@@ -191,7 +196,7 @@ def _assert_the_evidence_names(
         "fork",
         "point",
         "of",
-        stack_records.tombstone_ref_path(PARENT),
+        stack_record_git.tombstone_ref_path(PARENT),
     ) in lines, f"expected the tombstone in the evidence, got:\n{run.stdout}"
     assert (
         "derived",
@@ -252,11 +257,11 @@ def _exact_report(plonked: WheresatScenario) -> str:
         "",
         "Evidence",
         f"  derived   fork-point               {boundary}  fork point of "
-        f"{stack_records.tombstone_ref_path(PARENT)}",
+        f"{stack_record_git.tombstone_ref_path(PARENT)}",
         f"  derived   merge-base               {boundary}  merge base of the "
         "parent head and the child",
         f"  attested  stack-record-birth       {boundary}  "
-        f"{stack_records.base_ref_path(CHILD)}",
+        f"{stack_record_git.base_ref_path(CHILD)}",
         "",
         f"Included ({len(included)} commit{'s' if len(included) != 1 else ''})",
         *(f"  {commit[:width]}" for commit in included),
@@ -334,8 +339,8 @@ def test_the_sweep_leaves_the_boundary_to_the_record_and_the_tombstone(
     parent branch survived or the sweep never ran, which would test nothing
     about a plonked stack.
     """
-    tombstone = stack_records.tombstone_ref_path(PARENT)
-    anchor = stack_records.base_ref_path(CHILD)
+    tombstone = stack_record_git.tombstone_ref_path(PARENT)
+    anchor = stack_record_git.base_ref_path(CHILD)
 
     with plonked.repo() as repo:
         assert PARENT not in repo.heads, "expected the sweep to delete the parent"

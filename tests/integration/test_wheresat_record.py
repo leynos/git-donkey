@@ -46,6 +46,7 @@ import pytest
 
 from git_donkey import (
     observability,
+    stack_record_git,
     stack_records,
     stack_store,
     wheresat,
@@ -79,16 +80,16 @@ if typ.TYPE_CHECKING:
 pytestmark = pytest.mark.timeout(120)
 
 
-_ANCHOR: typ.Final = stack_records.base_ref_path(CHILD)
+_ANCHOR: typ.Final = stack_record_git.base_ref_path(CHILD)
 """Ref the child's record is anchored by, and the ref a refresh replaces."""
 
 _RECORD_OPERATION: typ.Final[observability.Operation] = "stack_record_write"
 """Operation a refreshed record is recorded under."""
 
-_RECORDED_FROM: typ.Final = stack_records.RecordKey.RECORDED_FROM.value
-_EVIDENCE: typ.Final = stack_records.RecordKey.EVIDENCE.value
-_PARENT: typ.Final = stack_records.RecordKey.PARENT.value
-_BASE: typ.Final = stack_records.RecordKey.BASE.value
+_RECORDED_FROM: typ.Final = stack_record_git.RecordKey.RECORDED_FROM.value
+_EVIDENCE: typ.Final = stack_record_git.RecordKey.EVIDENCE.value
+_PARENT: typ.Final = stack_record_git.RecordKey.PARENT.value
+_BASE: typ.Final = stack_record_git.RecordKey.BASE.value
 
 _TRUNK: typ.Final = "main"
 """Branch the child's parent was grown a commit ahead of."""
@@ -134,7 +135,7 @@ def _stored(scenario: WheresatScenario) -> stack_records.StackRecord:
 
 def _parent_value() -> str:
     """Return the parent the child's birth record names, as the store stores it."""
-    return stack_records.render_parent(
+    return stack_record_git.render_parent(
         stack_records.StackParent(branch=PARENT, pull_request=None)
     )
 

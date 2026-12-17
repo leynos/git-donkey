@@ -131,7 +131,7 @@ class TestGetTemplateDirPath:
         with pytest.raises(ValueError, match="origin"):
             templates.get_template_dir_path(mock_repo)
 
-    # Shared two-remote fixture; extract it when these tests are refactored.
+    # Repeated mock-remote setup; extract it when these tests are refactored.
     # @codescene(disable:"Code Duplication") (2026-12-17)
     @staticmethod
     def test_with_remote_returns_path(mock_template_base_dir: Path) -> None:
@@ -189,7 +189,7 @@ class TestGetTemplateDir:
         result = templates.get_template_dir(mock_repo)
         assert result is None, "expected None when template directory does not exist"
 
-    # Shared two-remote fixture; extract it when these tests are refactored.
+    # Repeated mock-remote setup; extract it when these tests are refactored.
     # @codescene(disable:"Code Duplication") (2026-12-17)
     @staticmethod
     def test_template_dir_exists_returns_path(mock_template_base_dir: Path) -> None:

@@ -29,9 +29,12 @@ from git_donkey.wheresat_records import (
     GateName,
     GateOutcome,
     GraphFacts,
+    PathChange,
 )
 from tests.unit.wheresat_helpers import (
     CHILD_BELOW,
+    CHILD_CHANGE,
+    CHILD_PATH,
     CHILD_TIP,
     FOREIGN_REPOSITORY,
     LANDED,
@@ -177,6 +180,12 @@ def with_prefix_patches(
 ) -> GraphFacts:
     """Return the permissive facts with one range's prefix patches set.
 
+    The per-path changes recorded for the range stay aligned with the prefixes:
+    a prefix list shortened or extended is given disjoint child-path changes of
+    the same length, and omitting the prefixes omits its path changes too.
+    Callers that need a particular path overlap replace the changes with
+    :func:`with_prefix_changes` or ``dataclasses.replace``.
+
     Parameters
     ----------
     key : str
@@ -195,14 +204,72 @@ def with_prefix_patches(
     """
     facts = permissive_facts()
     if prefixes is None:
-        trimmed = {
-            range_key_: value
-            for range_key_, value in facts.prefix_patches.items()
-            if range_key_ != key
+        trimmed_patches = {
+            k: value for k, value in facts.prefix_patches.items() if k != key
+        }
+        trimmed_changes = {
+            k: value for k, value in facts.prefix_changes.items() if k != key
         }
     else:
-        trimmed = {**facts.prefix_patches, key: prefixes}
-    return dataclasses.replace(facts, prefix_patches=trimmed)
+        trimmed_patches = {**facts.prefix_patches, key: prefixes}
+        trimmed_changes = {
+            **facts.prefix_changes,
+            key: tuple({CHILD_PATH: CHILD_CHANGE} for _ in prefixes),
+        }
+    return dataclasses.replace(
+        facts, prefix_patches=trimmed_patches, prefix_changes=trimmed_changes
+    )
+
+
+def with_landed_changes(changes: cabc.Mapping[str, PathChange] | None) -> GraphFacts:
+    """Return the permissive facts with the landing's path changes set or absent.
+
+    Parameters
+    ----------
+    changes : collections.abc.Mapping[str, PathChange] | None
+        The per-path changes the landing makes, or ``None`` when the read was
+        not made: an absent read must leave gate 7's prefix clause
+        indeterminate, never clear.
+
+    Returns
+    -------
+    GraphFacts
+        The permissive facts, with that landing path-change answer recorded or
+        omitted.
+
+    """
+    return dataclasses.replace(permissive_facts(), landed_changes=changes)
+
+
+def with_prefix_changes(
+    key: str,
+    changes: tuple[cabc.Mapping[str, PathChange], ...] | None,
+) -> GraphFacts:
+    """Return the permissive facts with one range's prefix path changes set.
+
+    Parameters
+    ----------
+    key : str
+        Range key the prefix changes were read for.
+    changes : tuple[collections.abc.Mapping[str, PathChange], ...] | None
+        One change mapping per prefix length, or ``None`` to leave the read
+        out of the facts: an absent key reads as indeterminate rather than as
+        a range whose prefixes changed no path.
+
+    Returns
+    -------
+    GraphFacts
+        The permissive facts, with that range's prefix path changes recorded or
+        omitted.
+
+    """
+    facts = permissive_facts()
+    trimmed = dict(facts.prefix_changes)
+    if changes is None:
+        trimmed.pop(key, None)
+    else:
+        trimmed[key] = changes
+    return dataclasses.replace(facts, prefix_changes=trimmed)
 
 
 def with_recorded_from(

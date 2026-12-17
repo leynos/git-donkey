@@ -38,7 +38,7 @@ from git_donkey.wheresat_records import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from git_donkey import observability
+    from git_donkey.wheresat_errors import FailureClass
 
 _RANK: typ.Final = {
     EvidenceTier.ATTESTED: 0,
@@ -56,8 +56,9 @@ class Fault:
     ----------
     reason : str
         Why the question went unanswered, in the operator's words.
-    error_kind : observability.ErrorKind
-        The bounded class of the failure, for the run's observation.
+    error_kind : FailureClass
+        The bounded class of the failure, in the domain's own vocabulary. The
+        orchestrator maps it to the recorder's label where it records one.
     tier : EvidenceTier | None, optional
         The strongest evidence the failed source could have produced, or
         ``None`` when the source is not one whose reach this version ranks.
@@ -65,7 +66,7 @@ class Fault:
     """
 
     reason: str
-    error_kind: observability.ErrorKind
+    error_kind: FailureClass
     tier: EvidenceTier | None = None
 
 

@@ -34,6 +34,7 @@ from git_donkey.wheresat_records import (
     GateOutcome,
     GraphFacts,
     ParentPullRequest,
+    PathChange,
     range_key,
 )
 from tests.unit.wheresat_candidates import attested
@@ -61,6 +62,16 @@ CHILD_HISTORY = (CHILD_TIP, CHILD_BELOW, INHERITED, TRUNK)
 # passes by default and one spoiler can make the two agree.
 BOUNDARY_PATCH = "a" * 40
 LANDED_PATCH = "b" * 40
+
+# The landed path change the permissive facts record, and a disjoint child path
+# change the synthetic prefixes make. The paths are deliberately different so
+# the path comparison in gate 7's prefix clause passes by default and a spoiler
+# can make one of them overlap the landing.
+LANDED_PATH = "landed.txt"
+CHILD_PATH = "child.txt"
+LANDED_CHANGE = PathChange(before=("100644", "d" * 40), after=("100644", "e" * 40))
+CHILD_CHANGE = PathChange(before=None, after=("100644", "c" * 40))
+LANDED_CHANGES = {LANDED_PATH: LANDED_CHANGE}
 
 REPLAY_RANGE = range_key(OLD_BASE, CHILD_TIP)
 OTHER_RANGE = range_key(OTHER_BASE, CHILD_TIP)
@@ -150,6 +161,11 @@ def permissive_facts() -> GraphFacts:
         prefix_patches={
             REPLAY_RANGE: ("c" * 40, BOUNDARY_PATCH),
             OTHER_RANGE: ("c" * 40, BOUNDARY_PATCH),
+        },
+        landed_changes=LANDED_CHANGES,
+        prefix_changes={
+            REPLAY_RANGE: ({CHILD_PATH: CHILD_CHANGE}, {CHILD_PATH: CHILD_CHANGE}),
+            OTHER_RANGE: ({CHILD_PATH: CHILD_CHANGE}, {CHILD_PATH: CHILD_CHANGE}),
         },
         landed_patch=LANDED_PATCH,
         record_recorded_from=CHILD_TIP,

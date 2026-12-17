@@ -40,7 +40,6 @@ import typing as typ
 import pytest
 
 from git_donkey import (
-    observability,
     stack_store,
     wheresat_collect,
     wheresat_graph,
@@ -48,6 +47,7 @@ from git_donkey import (
 )
 from git_donkey.wheresat_heads import ParentHead
 from git_donkey.wheresat_records import (
+    TIERS,
     AttestedCandidate,
     BoundaryRequest,
     Candidate,
@@ -69,10 +69,6 @@ if typ.TYPE_CHECKING:
     from git import Repo
 
     from git_donkey.wheresat_records import ParentPullRequest
-    from tests.observability_helpers import RecordingRecorder
-
-_COLLECTION: typ.Final[observability.Operation] = "evidence_collection"
-"""Operation every rung's observation is recorded under."""
 
 _ATTESTED: typ.Final = EvidenceTier.ATTESTED.value
 """Tier label the three rungs that read a deliberately stated fact share."""
@@ -201,18 +197,17 @@ def _claimed(collected: wheresat_collect.CollectedEvidence) -> tuple[Candidate, 
     )
 
 
-def _attested(recorder: RecordingRecorder) -> list[observability.Outcome]:
+def _attested(collected: wheresat_collect.CollectedEvidence) -> list[str]:
     """Return what each rung that read attested evidence answered, in order."""
     return [
-        observation.outcome
-        for observation in recorder.observations
-        if observation.operation == _COLLECTION
-        and observation.evidence_tier == _ATTESTED
+        outcome.outcome
+        for outcome in collected.rung_outcomes
+        if TIERS[outcome.kind].value == _ATTESTED
     ]
 
 
 def test_a_fetched_head_is_proposed_as_the_pull_requests_own_evidence(
-    tmp_path: Path, recording_recorder: RecordingRecorder
+    tmp_path: Path,
 ) -> None:
     """A head the run fetched carries a boundary on its own, under its own kind.
 
@@ -228,7 +223,8 @@ def test_a_fetched_head_is_proposed_as_the_pull_requests_own_evidence(
     head = _head(repo)
     context = _context(repo, parent=parent_pull_request(), head=head)
 
-    proposed = _proposed(wheresat_collect.collect_evidence(context))
+    collected = wheresat_collect.collect_evidence(context)
+    proposed = _proposed(collected)
 
     assert len(proposed) == 1, "a fetched head is one candidate, not none and not two"
     candidate = proposed[0]
@@ -242,13 +238,13 @@ def test_a_fetched_head_is_proposed_as_the_pull_requests_own_evidence(
     assert candidate.source == _SOURCE, (
         f"the candidate should name the pull request; it says {candidate.source!r}"
     )
-    assert _attested(recording_recorder) == ["empty", "empty", "success"], (
+    assert _attested(collected) == ["empty", "empty", "success"], (
         "the two rungs above found nothing and the head rung answered, in that order"
     )
 
 
 def test_a_head_the_ladder_recovered_is_left_to_the_rungs_that_read_refs(
-    tmp_path: Path, recording_recorder: RecordingRecorder
+    tmp_path: Path,
 ) -> None:
     """The same commit is withheld when a ref, rather than the run, named it.
 
@@ -268,7 +264,7 @@ def test_a_head_the_ladder_recovered_is_left_to_the_rungs_that_read_refs(
     collected = wheresat_collect.collect_evidence(context)
 
     assert not _proposed(collected), "a head read from a ref is not this rung's offer"
-    assert _attested(recording_recorder) == ["empty", "empty", "empty"], (
+    assert _attested(collected) == ["empty", "empty", "empty"], (
         "the head rung answered with nothing rather than going unanswered"
     )
     kinds = {
@@ -282,9 +278,7 @@ def test_a_head_the_ladder_recovered_is_left_to_the_rungs_that_read_refs(
     )
 
 
-def test_a_run_that_fetched_no_head_proposes_nothing(
-    tmp_path: Path, recording_recorder: RecordingRecorder
-) -> None:
+def test_a_run_that_fetched_no_head_proposes_nothing(tmp_path: Path) -> None:
     """A parent the run could not fetch a head for has no commit to propose.
 
     This is what ``--no-fetch``, an unreachable forge, and a head no ref at the
@@ -294,10 +288,10 @@ def test_a_run_that_fetched_no_head_proposes_nothing(
     repo = git_repo_helpers.seed_repo(tmp_path / "repo")
     context = _context(repo, parent=parent_pull_request(), head=None)
 
-    proposed = _proposed(wheresat_collect.collect_evidence(context))
+    collected = wheresat_collect.collect_evidence(context)
 
-    assert not proposed, "a run with no head has nothing to propose"
-    assert _attested(recording_recorder) == ["empty", "empty", "empty"], (
+    assert not _proposed(collected), "a run with no head has nothing to propose"
+    assert _attested(collected) == ["empty", "empty", "empty"], (
         "the head rung answered with nothing rather than going unanswered"
     )
 
@@ -322,7 +316,7 @@ def test_a_head_with_no_parent_to_attribute_it_to_is_not_proposed(
 
 
 def test_a_body_the_child_wrote_is_proposed_as_its_own_evidence(
-    tmp_path: Path, recording_recorder: RecordingRecorder
+    tmp_path: Path,
 ) -> None:
     """A boundary the child's author claimed in its body is attested evidence.
 
@@ -345,7 +339,8 @@ def test_a_body_the_child_wrote_is_proposed_as_its_own_evidence(
         ),
     )
 
-    claimed = _claimed(wheresat_collect.collect_evidence(context))
+    collected = wheresat_collect.collect_evidence(context)
+    claimed = _claimed(collected)
 
     assert len(claimed) == 1, "a claim is one candidate, not none and not two"
     candidate = claimed[0]
@@ -356,13 +351,13 @@ def test_a_body_the_child_wrote_is_proposed_as_its_own_evidence(
     assert candidate.source == _SHARED_SOURCE, (
         f"the candidate should name the body's PR; it says {candidate.source!r}"
     )
-    assert _attested(recording_recorder) == ["empty", "success", "success"], (
+    assert _attested(collected) == ["empty", "success", "success"], (
         "the shared record answered, and it answered before the head rung did"
     )
 
 
 def test_a_run_that_read_no_body_leaves_the_shared_rung_silent(
-    tmp_path: Path, recording_recorder: RecordingRecorder
+    tmp_path: Path,
 ) -> None:
     """A rung with no reading to hand in answers nothing, and faults nothing.
 
@@ -379,7 +374,7 @@ def test_a_run_that_read_no_body_leaves_the_shared_rung_silent(
 
     assert not _claimed(collected), "a run that read no body claims no boundary"
     assert not collected.faults, "a question the run never put is not a fault"
-    assert _attested(recording_recorder) == ["empty", "empty", "success"], (
+    assert _attested(collected) == ["empty", "empty", "success"], (
         "the rung was asked and answered nothing, rather than going unasked"
     )
 

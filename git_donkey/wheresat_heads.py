@@ -39,7 +39,7 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-from git_donkey import stack_records, stack_store
+from git_donkey import stack_record_git, stack_record_ports, stack_records
 from git_donkey.wheresat_errors import WheresatGraphError
 
 if typ.TYPE_CHECKING:
@@ -91,7 +91,7 @@ class _ParentIdentity:
 
 def parent_head(
     graph: WheresatGraph,
-    records: stack_store.StackRecordReader,
+    records: stack_record_ports.StackRecordReader,
     record: stack_records.RecordResult,
     fetched: ParentHead | None = None,
 ) -> tuple[ParentHead | None, str | None]:
@@ -101,7 +101,7 @@ def parent_head(
     ----------
     graph : WheresatGraph
         Read-only history questions.
-    records : stack_store.StackRecordReader
+    records : stack_record_ports.StackRecordReader
         Read-only access to the tombstones ``git plonk`` left behind.
     record : stack_records.RecordResult
         The child's record, which names the parent branch the lower rungs are
@@ -135,13 +135,13 @@ def parent_head(
 
 
 def _tombstoned_head(
-    records: stack_store.StackRecordReader, branch: str
+    records: stack_record_ports.StackRecordReader, branch: str
 ) -> tuple[ParentHead | None, str | None]:
     """Return the parent's tip as the tombstone ``git plonk`` left behind names it.
 
     Parameters
     ----------
-    records : stack_store.StackRecordReader
+    records : stack_record_ports.StackRecordReader
         Read-only access to the tombstones.
     branch : str
         Parent branch the child's record names.
@@ -157,11 +157,11 @@ def _tombstoned_head(
     """
     try:
         commit = records.tombstone(branch)
-    except (stack_store.StackRecordError, WheresatGraphError, ValueError) as exc:
+    except (stack_record_ports.StackRecordError, WheresatGraphError, ValueError) as exc:
         return None, f"the tombstone for {branch} could not be read: {exc}"
     if commit is None:
         return None, None
-    return ParentHead(commit, stack_records.tombstone_ref_path(branch)), None
+    return ParentHead(commit, stack_record_git.tombstone_ref_path(branch)), None
 
 
 def _remote_tracked_head(

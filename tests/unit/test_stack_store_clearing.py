@@ -26,7 +26,13 @@ from pathlib import Path
 import pytest
 from git import Git
 
-from git_donkey import stack_records, stack_store, stack_writes
+from git_donkey import (
+    stack_record_git,
+    stack_record_ports,
+    stack_records,
+    stack_store,
+    stack_writes,
+)
 from tests.git_repo_helpers import config_section
 from tests.unit.stack_store_helpers import (
     CHILD,
@@ -123,7 +129,9 @@ def test_sweep_keeps_a_tombstone_that_already_exists(tmp_path: Path) -> None:
     store = make_writer(repo)
     store.create(make_record(CHILD, base))
     tip = commit_on(repo, CHILD)
-    repo.git.update_ref("--create-reflog", stack_records.tombstone_ref_path(CHILD), tip)
+    repo.git.update_ref(
+        "--create-reflog", stack_record_git.tombstone_ref_path(CHILD), tip
+    )
     delete_ref_surgically(repo, CHILD)
 
     assert store.sweep(store.orphans()) == (CHILD,), "the orphan is cleared"
@@ -255,7 +263,7 @@ def test_prune_deletes_a_tombstone_older_than_the_window(tmp_path: Path) -> None
     assert store.prune(EXPIRE) == (CHILD,), "a tombstone past the window is pruned"
 
     assert store.tombstone(CHILD) is None, "the ref no longer resolves"
-    assert branch_names_in(repo, stack_records.TOMBSTONE_NAMESPACE) == set(), (
+    assert branch_names_in(repo, stack_record_git.TOMBSTONE_NAMESPACE) == set(), (
         "Git itself no longer lists the tombstone"
     )
 
@@ -395,12 +403,12 @@ def test_sweep_keeps_the_record_when_no_tombstone_stands(
     ) -> None:
         """Refuse the create-only write for a reason that writes no tombstone."""
         msg = f"cannot write the tombstone for {branch!r}: the ref is locked"
-        raise stack_store.StackRecordError(msg)
+        raise stack_record_ports.StackRecordError(msg)
 
     monkeypatch.setattr(stack_writes.GitStackRecordWriter, "_preserve_tip", refuse)
 
     with pytest.raises(
-        stack_store.StackRecordError, match="record that names its tip is left"
+        stack_record_ports.StackRecordError, match="record that names its tip is left"
     ):
         store.sweep(store.orphans())
 
@@ -429,13 +437,13 @@ def test_sweep_keeps_the_record_when_git_refuses_the_tombstone_ref(
     store = make_writer(repo)
     store.create(make_record(CHILD, base))
     delete_ref_surgically(repo, CHILD)
-    ref = stack_records.tombstone_ref_path(CHILD)
+    ref = stack_record_git.tombstone_ref_path(CHILD)
     lock = Path(repo.common_dir) / f"{ref}.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
     lock.write_text("")
 
     with pytest.raises(
-        stack_store.StackRecordError, match="record that names its tip is left"
+        stack_record_ports.StackRecordError, match="record that names its tip is left"
     ):
         store.sweep(store.orphans())
 

@@ -24,7 +24,6 @@ import typing as typ
 
 from git_donkey.wheresat_records import (
     COMMIT_ABBREVIATION,
-    EXIT_CODES,
     TIERS,
     Assessment,
     BoundaryRequest,
@@ -49,6 +48,23 @@ RENDER_COMMIT_LIMIT: typ.Final = 20
 JSON_SCHEMA: typ.Final = "git-wheresat/1"
 """Version string of the machine-readable envelope."""
 
+EXIT_CODES: typ.Final[cabc.Mapping[type, int]] = types.MappingProxyType({
+    Established: 0,
+    Unresolved: 1,
+    Indeterminate: 3,
+})
+"""Exit status per assessment.
+
+``2`` is reserved for a usage, configuration, or write failure, which is
+decided at the command-line boundary rather than by an assessment. A credential
+the ladder needed is not one of those: it is caught where the forge is opened
+and reported as an unanswered question, so the run that wanted GitHub and could
+not reach it exits ``3``.
+"""
+
+EXIT_USAGE: typ.Final = 2
+"""Exit status for a usage, configuration, or write failure with no assessment."""
+
 VERDICT_WORDS: typ.Final[cabc.Mapping[type, WheresatVerdictLabel]] = (
     types.MappingProxyType({
         Established: "established",
@@ -70,9 +86,10 @@ strings a reader would have to check by eye.
 ERROR_VERDICT: typ.Final[WheresatVerdictLabel] = "error"
 """The verdict a run that never reached an assessment reports.
 
-Typed as the label rather than written where it is used, so the wire value and
-the vocabulary a recorder stores cannot drift apart: dropping ``error`` from
-:data:`~git_donkey.observability.WheresatVerdictLabel` would fail the
+Both the error envelope and the observation the run records on that path carry
+it. Typed as the label rather than written where it is used, so the wire value
+and the vocabulary a recorder stores cannot drift apart: dropping ``error``
+from :data:`~git_donkey.observability.WheresatVerdictLabel` would fail the
 typecheck here rather than ship a verdict no consumer knows.
 """
 

@@ -41,11 +41,11 @@ behind the shallow-history rule.
 from __future__ import annotations
 
 import dataclasses
-import tempfile
 import typing as typ
 
 from git import GitCommandError, Repo
 
+from git_donkey import wheresat_diffs
 from git_donkey._constants import (
     GIT_ANSWERED_NO,
     GIT_ANSWERED_YES,
@@ -58,9 +58,12 @@ from git_donkey.wheresat_errors import (
     failure_line,
 )
 from git_donkey.wheresat_merges import merge_commits_in_range
-from git_donkey.wheresat_records import Ancestry, WorktreeState
+from git_donkey.wheresat_records import Ancestry, PathChange, WorktreeState
 from git_donkey.wheresat_shallowness import is_shallow, shallow_refusal
 from git_donkey.wheresat_worktrees import worktree_state
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 _PER_RUN_NAMESPACE: typ.Final = f"{WHERESAT_OPERATION_NAMESPACE}/"
 """Refs a transported boundary would be fetched into, one namespace per run.
@@ -109,7 +112,10 @@ class WheresatGraph(typ.Protocol):
         """Return the tree object ID of a commit."""
 
     def cumulative_patch_identifier(self, base: str, tip: str) -> str | None:
-        """Return one stable patch identifier for the whole `base..tip` diff."""
+        """Return one stable patch identifier for the whole ``base..tip`` diff."""
+
+    def changed_paths(self, base: str, tip: str) -> cabc.Mapping[str, PathChange]:
+        """Return each changed path's state before and after ``base..tip``."""
 
     def is_reachable_from_durable_ref(self, commit: str) -> bool:
         """Return whether any ref outside the evidence namespace reaches it."""
@@ -609,38 +615,33 @@ class GitWheresatGraph:
     def cumulative_patch_identifier(self, base: str, tip: str) -> str | None:
         """Return one stable patch identifier for the whole ``base..tip`` diff.
 
-        The comparison that matters for a squash is cumulative: a squash commit
-        is an N-to-1 relationship whose diff equals the combined diff of every
-        commit above the boundary, so one identifier is computed for the range
-        and never one per commit. ``--no-ext-diff`` and ``--no-color`` keep the
-        diff in the plain form ``git patch-id`` reads: a configured external
-        diff prints a formatted view, and colour for a pipe gets escape
-        sequences among the hunks. Either leaves the pipeline with nothing.
-
-        Parameters
-        ----------
-        base : str
-            Commit the range excludes.
-        tip : str
-            Commit the range ends at.
+        The read is in :mod:`git_donkey.wheresat_diffs`; it is delegated so a
+        caller still asks the port rather than that module.
 
         Returns
         -------
         str | None
             The identifier Git reports for the range's cumulative diff, or
-            ``None`` when the range carries no patch to identify: no diff at
-            all, or a change such as a file's mode alone that yields no hunks.
-
-        Raises
-        ------
-        WheresatGraphError
-            If Git cannot diff the range or cannot identify the patch.
+            ``None`` when the range's trees are identical and so there is no
+            diff to identify.
 
         """
-        patch = self._range_diff(base, tip)
-        if not patch.strip():
-            return None
-        return self._patch_identifier(patch, base, tip)
+        return wheresat_diffs.cumulative_patch_identifier(self.repo, base, tip)
+
+    def changed_paths(self, base: str, tip: str) -> cabc.Mapping[str, PathChange]:
+        """Return each changed path's state before and after ``base..tip``.
+
+        The read is in :mod:`git_donkey.wheresat_diffs`; it is delegated so a
+        caller still asks the port rather than that module.
+
+        Returns
+        -------
+        collections.abc.Mapping[str, PathChange]
+            One entry per path whose state differs, with ``None`` on the side
+            where the path is absent.
+
+        """
+        return wheresat_diffs.changed_paths(self.repo, base, tip)
 
     def is_reachable_from_durable_ref(self, commit: str) -> bool:
         """Return whether any ref outside the evidence namespace reaches it.
@@ -741,60 +742,3 @@ class GitWheresatGraph:
             f"refs/remotes/{remote.name}/{branch}" for remote in self.repo.remotes
         )
         return tuple(candidates)
-
-    def _range_diff(self, base: str, tip: str) -> str:
-        """Return the patch that turns ``base``'s tree into ``tip``'s."""
-        status, output, stderr = self.repo.git.diff(
-            "--no-ext-diff",
-            # ``--no-ext-diff`` keeps a configured external diff out of the
-            # pipeline but not ``textconv``, which replaces a blob's text
-            # before the diff is computed: a converter that maps two revisions
-            # to one rendering makes a real change compare equal, and the
-            # patch comparison would read that as a range that changed nothing.
-            "--no-textconv",
-            "--no-color",
-            "--full-index",
-            "--end-of-options",
-            base,
-            tip,
-            with_extended_output=True,
-            with_exceptions=False,
-        )
-        if status != GIT_ANSWERED_YES:
-            reported = failure_line(stderr, status)
-            msg = f"cannot diff {base} against {tip}: {reported}"
-            raise WheresatGraphError(msg)
-        return str(output)
-
-    def _patch_identifier(self, patch: str, base: str, tip: str) -> str | None:
-        """Return the identifier ``git patch-id`` reports for ``patch``."""
-        # The patch is staged in an unnamed temporary file because patch-id
-        # reads it from standard input, and GitPython hands that input to the
-        # process as an open file rather than as a buffer it writes itself. A
-        # storage failure at either step is a fault of this port rather than
-        # an answer about the repository, so it is raised as one: the deep
-        # scan's change-pass handler keeps the tree matches it already found
-        # when it catches a graph fault, and an ``OSError`` would escape that
-        # handler and abort the command without a result.
-        try:
-            with tempfile.TemporaryFile() as staged:
-                staged.write(patch.encode())
-                staged.seek(0)
-                status, output, stderr = self.repo.git.patch_id(
-                    "--stable",
-                    istream=staged,
-                    with_extended_output=True,
-                    with_exceptions=False,
-                )
-        except OSError as exc:
-            msg = (
-                f"cannot identify the patch {base}..{tip} introduces: "
-                f"could not stage it: {exc}"
-            )
-            raise WheresatGraphError(msg) from exc
-        if status != GIT_ANSWERED_YES:
-            reported = failure_line(stderr, status)
-            msg = f"cannot identify the patch {base}..{tip} introduces: {reported}"
-            raise WheresatGraphError(msg)
-        fields = str(output).split()
-        return fields[0] if fields else None

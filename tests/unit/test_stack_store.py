@@ -25,7 +25,13 @@ import typing as typ
 
 import pytest
 
-from git_donkey import stack_record_lock, stack_records, stack_store, stack_writes
+from git_donkey import (
+    stack_record_git,
+    stack_record_lock,
+    stack_record_ports,
+    stack_records,
+    stack_writes,
+)
 from tests.git_repo_helpers import config_section
 from tests.unit.stack_store_helpers import (
     CHILD,
@@ -77,7 +83,7 @@ def test_create_refuses_a_second_record_and_changes_nothing(tmp_path: Path) -> N
     store.create(make_record(CHILD, base))
     moved = advance(repo)
 
-    with pytest.raises(stack_store.StackRecordConflictError):
+    with pytest.raises(stack_record_ports.StackRecordConflictError):
         store.create(make_record(CHILD, moved))
 
     assert anchor(repo, CHILD) == base, "the first writer's anchor survives"
@@ -93,7 +99,7 @@ def test_create_refuses_when_only_the_configuration_survives(tmp_path: Path) -> 
     repo.git.branch(CHILD, base)
     repo.git.config("--local", f"branch.{CHILD}.stackBase", base)
 
-    with pytest.raises(stack_store.StackRecordConflictError):
+    with pytest.raises(stack_record_ports.StackRecordConflictError):
         make_writer(repo).create(make_record(CHILD, base))
 
     assert anchor(repo, CHILD) is None, "the refused create wrote no anchor"
@@ -129,7 +135,7 @@ def test_refresh_requires_the_value_the_caller_expected(tmp_path: Path) -> None:
     store.create(make_record(CHILD, base))
     moved = advance(repo)
 
-    with pytest.raises(stack_store.StackRecordConflictError):
+    with pytest.raises(stack_record_ports.StackRecordConflictError):
         store.refresh(make_record(CHILD, moved), expected_old=moved)
 
     assert anchor(repo, CHILD) == base, "the anchor still names the first boundary"
@@ -269,7 +275,7 @@ def test_refresh_with_an_empty_expectation_refuses_an_existing_anchor(
     store = make_writer(repo)
     store.create(make_record(CHILD, base))
 
-    with pytest.raises(stack_store.StackRecordConflictError):
+    with pytest.raises(stack_record_ports.StackRecordConflictError):
         store.refresh(make_record(CHILD, base), expected_old="")
 
 
@@ -412,7 +418,7 @@ def test_the_record_namespace_is_a_subset_of_the_branch_namespace(
 
 @pytest.mark.parametrize(
     "build",
-    [stack_records.base_ref_path, stack_records.tombstone_ref_path],
+    [stack_record_git.base_ref_path, stack_record_git.tombstone_ref_path],
     ids=["anchor", "tombstone"],
 )
 def test_a_parent_ref_does_not_block_a_nested_branch_ref(

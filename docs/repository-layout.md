@@ -270,30 +270,33 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   candidate types a rung returns, `CommitRange` and `range_key()`, the eight
   `GateName` values with `GateOutcome` and `GateResult`, `GraphFacts`,
   `WorktreeState` and `GitOperation`, the three assessment arms, and the
-  `EXIT_CODES` map with `EXIT_USAGE`. It holds values only — no Git,
-  filesystem, network, or process — so a forensic path such as a superseded
-  record, a gate that could not be answered, or a stored tip that no longer
-  exists is a value a test builds without a repository. Its only intra-package
-  import is `stack_records`, for the pull request identity the shared record
-  carries and for the branch-name encoding `backup_ref()` shares with a
-  record's anchor and tombstone refs.
+  collection rung outcomes the orchestrator records. It holds values only — no
+  Git, filesystem, network, or process — so a forensic path such as a
+  superseded record, a gate that could not be answered, or a stored tip that no
+  longer exists is a value a test builds without a repository. Its
+  intra-package imports are `stack_records`, for the pull request identity the
+  shared record carries, and `stack_record_git`, for the branch-name encoding
+  `backup_ref()` shares with a record's anchor and tombstone refs.
 - `git_donkey.wheresat_errors` is the failure vocabulary, and holds nothing
   that reads anything: `WheresatGraphError` and its `ShallowHistoryError`
   subclass, `WheresatGitHubError`, `WheresatUsageError` and its
-  `WheresatCredentialError` subclass, and `_reported()`, which turns one failed
-  command into the single line a message can carry. The graph failures live
-  below both halves of the read-only port rather than in the reader that
-  history questions happen to be asked through, so the refusal a shallow clone
-  produces is one class whichever half asked the question.
+  `WheresatCredentialError` subclass, the bounded `FailureClass` labels the
+  domain modules report (which the orchestrator maps to the recorder's error
+  kinds), and `failure_line()`, which turns one failed command into the single
+  line a message can carry. The graph failures live below both halves of the
+  read-only port rather than in the reader that history questions happen to be
+  asked through, so the refusal a shallow clone produces is one class whichever
+  half asked the question.
 - `git_donkey.wheresat_graph` is the read-only Git port. It owns the
-  `WheresatGraph` protocol, the `GitWheresatGraph` adapter over GitPython, and
-  `WheresatGraphError` with its `ShallowHistoryError` subclass. Nothing here
-  can write: it resolves revisions, asks ancestry questions, lists ranges,
-  compares trees and patches, and reads what the worktree holding the child
-  branch is in the middle of. A worktree stopped mid-rebase is left behind by
-  its branch rather than holding it, so the port reads both the worktree
-  listing and the operation's own state directory before naming the worktree a
-  branch belongs to.
+  `WheresatGraph` protocol and the `GitWheresatGraph` adapter over GitPython.
+  Nothing here can write: it resolves revisions, asks ancestry questions, lists
+  ranges, compares trees and patches, and reads what the worktree holding the
+  child branch is in the middle of. The two diff reads it delegates — the
+  cumulative patch identifier and the per-path before-and-after states — are in
+  `wheresat_diffs`. A worktree stopped mid-rebase is left behind by its branch
+  rather than holding it, so the port reads both the worktree listing and the
+  operation's own state directory before naming the worktree a branch belongs
+  to.
 - `git_donkey.wheresat_worktrees` is the other half of that port: it reads
   whether the worktree holding a branch is in a state a replay could be run in.
   It shares nothing with the history reader but the failure vocabulary, and is
@@ -372,9 +375,11 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   quotes is a claim like any other.
 - `git_donkey.wheresat_ladder` is the ladder's vocabulary rather than its
   policy: what a rung answers with, what it is handed to read through, and the
-  two recorders that make an answer and a fault. Every rung answers the same
-  way whichever question it put, and the module that asks them reads as the
-  order and the refusals it is.
+  two constructors that make an answer and a fault. An answer carries its
+  outcome and a fault its bounded failure class, so the orchestrator records
+  one observation per decision; nothing here emits one. Every rung answers the
+  same way whichever question it put, and the module that asks them reads as
+  the order and the refusals it is.
 - `git_donkey.wheresat_parents` identifies the parent pull request the child is
   stacked on, by asking five rungs in order: an explicit `--parent`, the pull
   request the child's own stack record names, the stack GitHub records, the
@@ -409,7 +414,8 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   ladder rather than here, so this rung asks no forge, and it is silent for a
   claim the ladder already refused — one unusable claim is reported once, where
   it was found. The parent head the gates ask about is the one `wheresat_heads`
-  recovered.
+  recovered. Each rung's outcome is returned on the collected evidence for the
+  orchestrator to record, not emitted here.
 - `git_donkey.wheresat_deep` is the content-comparison scan behind `--deep`,
   and the one rung that answers a question of its own rather than reading
   something recorded: has the work a child commit carries already landed on the
@@ -422,32 +428,67 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   `GraphFacts` value, which is what lets a property test hand the policy an
   arbitrary graph. Nothing is asked speculatively: a run that recovered no
   parent head pays for no question about one.
-- `git_donkey.wheresat_patches` collects the patch identities gate 7 compares:
-  the cumulative identifier of each candidate range, the one the integration
-  commit introduces, and the identifier of every *prefix* of a range. Patch
-  identification is a diff piped to `git patch-id`, the most expensive question
-  a run puts, so it is asked only when gate 7 can apply and only within the
-  run's `--heuristic-window`. A range past the window records nothing, which is
-  how the gate tells an unscanned range from a clear one.
+- `git_donkey.wheresat_patches` collects the patch and path answers gate 7
+  compares: the cumulative identifier of each candidate range, the one the
+  integration commit introduces, the identifier and per-path before-and-after
+  states of every *prefix* of a range, and the landing's own path changes.
+  Patch identification is a diff piped to `git patch-id` and path states come
+  from a raw diff, the most expensive questions a run puts, so they are asked
+  only when gate 7 can apply. `--heuristic-window` limits only the prefix scan:
+  whole-range and landing patch identifiers are still computed for an
+  over-window range, while the prefix scan is omitted and the range records no
+  prefix key, which is how the gate tells an unscanned range from a clear one.
+  It takes `range_key` from `wheresat_records`.
+- `git_donkey.wheresat_faults` (called by `wheresat`, `wheresat_collect` and
+  the parent-walk modules) is the typed fault values a collection rung reports
+  instead of a negative answer.
+- `git_donkey.wheresat_github_refusals` (called by `wheresat_github`,
+  `wheresat_parents_forge` and the request resolution) classifies GitHub
+  refusal responses into the bounded error kinds observability records.
+- `git_donkey.wheresat_merges` (called by `wheresat_graph`) lists the merge
+  commits in a range, which a default rebase would drop.
+- `git_donkey.wheresat_shallowness` (called by `wheresat_graph`) detects a
+  shallow repository and builds the refusal that tells the user to deepen it.
+- `git_donkey.wheresat_diffs` (called by `wheresat_graph`) turns Git's diff
+  output into the values the gates compare: the cumulative patch identifier for
+  a range and the per-path before-and-after state from a raw diff, which is
+  what lets gate 7 compare a mixed commit with the landing.
+- `git_donkey.wheresat_landed` (called by `wheresat_gates`) owns gate 7 and its
+  four clauses, combined by the worse answer: the range's reach of the parent's
+  history, its cumulative patch identifier against the landing's, the landed
+  tree, and the prefix scan by patch identifier and per-path state. The prefix
+  clauses are model-checked by `scripts/verify_wheresat_prefix.py`.
 - `git_donkey.wheresat_gates` owns the eight named gates, each with a
   specified decision procedure and three answers. `ancestry_outcome()` decides
   the "cannot tell is not no" rule once: an ancestry question Git could not
   answer never becomes `FAILED`, so no refusal can rest on a question that was
-  never put.
-- `git_donkey.stack_store`, `git_donkey.stack_writes`,
-  `git_donkey.stack_record_lock` and `git_donkey.stack_record_sweep` split the
-  shared stack record by direction. `stack_store` is the read boundary: it
-  lists anchors and tombstones and parses the configuration section, and it
-  writes nothing. `stack_writes` is the write boundary: create, refresh,
-  preserve, clear, and the tombstone retirement a create performs.
-  `stack_record_lock` owns the advisory lock those writes hold, placed in the
-  repository's common directory so every linked worktree of one repository
-  contends for the same lock. `stack_record_sweep` is the two repository-wide
-  operations, sweeping orphaned records into tombstones and pruning expired
-  ones, each revalidating at its mutation boundary because the list it
-  classified is a claim about a moment another command can overtake.
-  `wheresat_patches` shares their vocabulary through `stack_records`, which
-  stays the one module that names a ref path.
+  never put. Gate 7 is evaluated through `wheresat_landed`.
+- `git_donkey.stack_records`, `git_donkey.stack_record_git`,
+  `git_donkey.stack_record_ports`, `git_donkey.stack_store`,
+  `git_donkey.stack_writes`, `git_donkey.stack_record_lock` and
+  `git_donkey.stack_record_sweep` split the shared stack record into domain,
+  vocabulary and storage adapters. `stack_records` holds the typed record
+  values and pure decisions, including the typed `RecordFields` that
+  `reconcile()` reads. `stack_record_git` is the Git storage vocabulary: ref
+  namespaces and paths, the component encoding, the configuration-key enum, and
+  the stored parent spelling; it is the one module that names a ref path or a
+  configuration key. `stack_record_ports` is the pure reader protocol and the
+  bounded `StackRecordError` and `StackRecordConflictError` classes, so domain
+  modules can type a reader and catch a failed read without importing GitPython.
+  `stack_store` is the read boundary: it lists anchors and tombstones and
+  parses the configuration section, and it writes nothing. `stack_writes` is
+  the write boundary: create, refresh, preserve, clear, and the tombstone
+  retirement a create performs. `stack_record_lock` owns the advisory lock
+  those writes hold, placed in the repository's common directory so every
+  linked worktree of one repository contends for the same lock.
+  `stack_record_sweep` is the two repository-wide operations, sweeping orphaned
+  records and pruning expired tombstones, each revalidating at its mutation
+  boundary because the list it classified is a claim about a moment another
+  command can overtake. An orphan sweep preserves a tip only when the record's
+  recorded tip still exists: after a plain `git branch -D` the branch
+  configuration and recorded tip are already gone, so sweeping the orphaned
+  anchor clears it without creating a tombstone. Not every orphan sweep
+  preserves a tip.
 - `git_donkey.wheresat_policy` reads gate results into a verdict, and is pure:
   no Git, filesystem, network, or process. `may_establish()` owns the
   corroboration rule, and the module owns precedence — candidates at the
@@ -458,10 +499,12 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   demoted to derived evidence rather than discarded, so it can still support
   the commit it names once another source agrees with it.
 - `git_donkey.wheresat_report` renders an assessment as text or as the
-  versioned JSON envelope. Nothing in it reads anything: both renderers are
-  projections of the assessment and the request, so they cannot disagree about
-  what a run found, and a snapshot test can pin an established boundary, a
-  refusal, and an environment that could not answer without a repository.
+  versioned JSON envelope, and owns the `EXIT_CODES` map with `EXIT_USAGE`: the
+  exit status belongs to the command-line and report layer, not to the value
+  vocabulary. Nothing in it reads anything: both renderers are projections of
+  the assessment and the request, so they cannot disagree about what a run
+  found, and a snapshot test can pin an established boundary, a refusal, and an
+  environment that could not answer without a repository.
 - `git_donkey.wheresat_request` is what the run was asked and how it is
   resolved: the options as the command line spells them, the two checks that
   refuse an `--op-id` that could escape its namespace and an `--expected-old`

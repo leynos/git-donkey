@@ -94,7 +94,11 @@ from git_donkey import (
     wheresat_writes,
 )
 from git_donkey._constants import GIT_WHERESAT_PREFIX
-from git_donkey.wheresat_errors import WheresatGraphError, WheresatUsageError
+from git_donkey.wheresat_errors import (
+    FailureClass,
+    WheresatGraphError,
+    WheresatUsageError,
+)
 from git_donkey.wheresat_graph import GitWheresatGraph, WheresatGraph
 from git_donkey.wheresat_request import WheresatOptions
 
@@ -112,6 +116,27 @@ a caller states a run through.
 
 _ASSESSMENT: typ.Final[observability.Operation] = "boundary_assessment"
 """Operation a completed assessment is recorded under."""
+
+_PARENT_IDENTIFICATION: typ.Final[observability.Operation] = "parent_identification"
+"""Operation the ladder's answer about the parent is recorded under."""
+
+_COLLECTION: typ.Final[observability.Operation] = "evidence_collection"
+"""Operation every collection rung's answer is recorded under."""
+
+_ERROR_KINDS: typ.Final[cabc.Mapping[FailureClass, observability.ErrorKind]] = {
+    "git_command_error": "git_command_error",
+    "shallow_history": "shallow_history",
+    "stack_record_malformed": "stack_record_malformed",
+    "github_api_error": "github_api_error",
+    "credential_unavailable": "credential_unavailable",
+    "search_incomplete": "search_incomplete",
+}
+"""The recorder's label for each failure class the boundary search reports.
+
+The domain names a failure class in its own vocabulary; this is the one place
+it is turned into the recorder's, so the two sets are checked against each other
+by the typechecker instead of by a comment.
+"""
 
 _VERDICT_OUTCOMES: typ.Final[cabc.Mapping[type, observability.Outcome]] = {
     wheresat_records.Established: "success",
@@ -142,6 +167,9 @@ class _Session:
     repo: Repo
     graph: WheresatGraph
     context: wheresat_collect.CollectionContext
+    parent: wheresat_parents.ParentIdentification = dataclasses.field(
+        default_factory=wheresat_parents.ParentIdentification
+    )
     parent_faults: tuple[str, ...] = ()
 
 
@@ -185,6 +213,7 @@ def run_git_wheresat(
     # of those refusals is reported as the same usage failure.
     try:
         session = _session(options, repo=repo, graph=graph, github=github)
+        _observe_parent(session.parent)
         assessment, caveats = _assess(session)
         writes = wheresat_writes.WheresatWrites(session.repo, session.context)
         recorded = writes.record(
@@ -198,7 +227,7 @@ def run_git_wheresat(
     _observe(assessment)
     warnings = _warnings(session) + caveats + recorded
     _write(options, assessment, session.context.request, warnings)
-    return wheresat_records.EXIT_CODES[type(assessment)]
+    return wheresat_report.EXIT_CODES[type(assessment)]
 
 
 def _session(
@@ -257,6 +286,7 @@ def _session(
             records=records,
             shared_record=identified.shared_record,
         ),
+        parent=identified,
         parent_faults=identified.faults + _faults_of(fetched),
     )
 
@@ -432,6 +462,7 @@ def _assess(
 
     """
     evidence = wheresat_collect.collect_evidence(session.context)
+    _observe_collection(evidence.rung_outcomes)
     facts = wheresat_facts.assemble_facts(session.context, evidence)
     assessment = wheresat_policy.assess(
         session.context.request,
@@ -458,6 +489,41 @@ def _observe(assessment: wheresat_records.Assessment) -> None:
             verdict=wheresat_report.VERDICT_WORDS[type(assessment)],
         )
     )
+
+
+def _observe_parent(identified: wheresat_parents.ParentIdentification) -> None:
+    """Record the ladder's answer about the parent, once per walk."""
+    error_kind = (
+        _ERROR_KINDS[identified.error_kind]
+        if identified.error_kind is not None
+        else None
+    )
+    observability.get_recorder().record(
+        observability.Observation(
+            operation=_PARENT_IDENTIFICATION,
+            outcome=identified.outcome,
+            error_kind=error_kind,
+        )
+    )
+
+
+def _observe_collection(
+    outcomes: cabc.Sequence[wheresat_records.RungOutcome],
+) -> None:
+    """Record one bounded observation per collection rung, in the order asked."""
+    recorder = observability.get_recorder()
+    for rung in outcomes:
+        error_kind = (
+            _ERROR_KINDS[rung.error_kind] if rung.error_kind is not None else None
+        )
+        recorder.record(
+            observability.Observation(
+                operation=_COLLECTION,
+                outcome=rung.outcome,
+                error_kind=error_kind,
+                evidence_tier=wheresat_records.TIERS[rung.kind].value,
+            )
+        )
 
 
 def _warnings(session: _Session) -> tuple[str, ...]:
@@ -505,6 +571,13 @@ def _write(
 def _failed(options: WheresatOptions, message: str) -> int:
     """Report a run that could not start, and return its exit status.
 
+    The bounded observation is recorded before anything is written, so a
+    consumer watching the recorder sees the failure even if writing the
+    envelope itself fails. Only the label is recorded — never the message, the
+    branch, the path, or any URL the refusal may name: the message is written
+    to the envelope or standard error where a person reads it, and the record
+    carries the bounded class of the refusal alone.
+
     Returns
     -------
     int
@@ -513,10 +586,18 @@ def _failed(options: WheresatOptions, message: str) -> int:
         one, and prose on standard error otherwise.
 
     """
+    observability.get_recorder().record(
+        observability.Observation(
+            operation=_ASSESSMENT,
+            outcome="failure",
+            verdict=wheresat_report.ERROR_VERDICT,
+            error_kind="usage_refusal",
+        )
+    )
     if options.json:
         sys.stdout.write(
-            wheresat_report.render_error_json(wheresat_records.EXIT_USAGE, message)
+            wheresat_report.render_error_json(wheresat_report.EXIT_USAGE, message)
         )
     else:
         helpers._eprint(f"{GIT_WHERESAT_PREFIX}: {message}")
-    return wheresat_records.EXIT_USAGE
+    return wheresat_report.EXIT_USAGE

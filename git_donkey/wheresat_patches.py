@@ -1,15 +1,18 @@
 """The patch identities gate 7 compares, and the prefixes it scans.
 
-Gate 7 asks two kinds of question about a replay range. The whole range is
-compared with the patch the parent landed, and — because a range can inherit
-that work beside its own — every *prefix* of the range is compared too. Both
-are diffs fed to ``git patch-id``, the most expensive question a run puts, so
+Gate 7 asks whether a replay range re-applies work the parent already landed.
+The whole range is compared with the patch the parent landed, and — because a
+range can inherit that work beside its own — every *prefix* of the range is
+compared too. A patch identifier alone can miss a prefix that combines landed
+work with child work, because the combined patch has a different identifier,
+so each prefix's per-path changes are read as well; those are compared path by
+path with the changes the landing makes. Both are diffs Git must compute, so
 they are collected here rather than beside the cheap graph reads, and only when
 gate 7 can apply.
 
 The prefix scan is bounded by the run's own ``--heuristic-window``: a prefix
-costs a diff and an identifier, and a range past the window is left unscanned.
-An unscanned range is recorded by absence, which the gate reads as
+costs a diff, an identifier and a raw diff, and a range past the window is left
+unscanned. An unscanned range is recorded by absence, which the gate reads as
 indeterminate — a question never put is not a negative answer.
 """
 
@@ -26,11 +29,12 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from git_donkey.wheresat_collect import CollectionContext
+    from git_donkey.wheresat_records import PathChange
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class _PatchAnswers:
-    """The cumulative patch identifiers read, and those that could not be read."""
+    """The patch and path answers read, and those that could not be read."""
 
     identifiers: cabc.Mapping[str, str | None]
     landed: str | None
@@ -38,6 +42,21 @@ class _PatchAnswers:
     prefixes: cabc.Mapping[str, tuple[str | None, ...]] = dataclasses.field(
         default_factory=dict
     )
+    landed_changes: cabc.Mapping[str, PathChange] | None = None
+    prefix_changes: cabc.Mapping[str, tuple[cabc.Mapping[str, PathChange], ...]] = (
+        dataclasses.field(default_factory=dict)
+    )
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _PrefixScan:
+    """One range's scanned prefixes: identifiers and per-path changes.
+
+    Both tuples hold one entry per prefix length, oldest first.
+    """
+
+    identifiers: tuple[str | None, ...]
+    changes: tuple[cabc.Mapping[str, PathChange], ...]
 
 
 def _patch_answers(
@@ -52,14 +71,16 @@ def _patch_answers(
     candidate, and the other side is the change the integration commit itself
     introduces against its first parent. Both are asked for only when gate 7
     can apply, because patch identification is the most expensive question the
-    run can put.
+    run can put. The per-path changes of the landing and of every prefix are
+    asked alongside them, because a patch identifier alone cannot tell a mixed
+    prefix from one that applies nothing the landing did.
 
     Returns
     -------
     _PatchAnswers
-        The cumulative identifier per candidate commit, the identifier of the
-        patch the integration commit introduces, and a reason for every
-        identifier that could not be computed.
+        The cumulative identifier per candidate commit, the identifier and path
+        changes of the patch the integration commit introduces, the per-prefix
+        answers, and a reason for every answer that could not be read.
 
     """
     if landed is None:
@@ -86,7 +107,13 @@ def _patch_answers(
     )
     if fault is not None:
         faults.append(fault.reason)
-    prefixes, prefix_faults = _prefix_answers(
+    landed_changes, fault = ask(
+        f"cannot read the changes {landed} introduces",
+        functools.partial(context.graph.changed_paths, f"{landed}^", landed),
+    )
+    if fault is not None:
+        faults.append(fault.reason)
+    prefixes, changes, prefix_faults = _prefix_answers(
         context, identifiers=identifiers, child_tip=child_tip
     )
     faults.extend(prefix_faults)
@@ -95,6 +122,8 @@ def _patch_answers(
         landed=patch,
         faults=tuple(faults),
         prefixes=prefixes,
+        landed_changes=landed_changes,
+        prefix_changes=changes,
     )
 
 
@@ -103,39 +132,60 @@ def _prefix_answers(
     *,
     identifiers: cabc.Mapping[str, str | None],
     child_tip: str,
-) -> tuple[cabc.Mapping[str, tuple[str | None, ...]], list[str]]:
-    """Return each replay range's per-prefix patch identifiers, within the window.
+) -> tuple[
+    cabc.Mapping[str, tuple[str | None, ...]],
+    cabc.Mapping[str, tuple[cabc.Mapping[str, PathChange], ...]],
+    list[str],
+]:
+    """Return each replay range's per-prefix patch and path answers, within the window.
 
-    A prefix of the range is the range's first N commits, and its patch is the
-    cumulative change those commits make. Asking every prefix is what catches a
-    range that inherits the parent's landed work beside its own: no whole-range
-    check sees it, but its first commit alone applies exactly what the parent
-    landed.
+    A prefix of the range is the range's first N commits, and its cumulative
+    change is what those commits make together. Asking every prefix is what
+    catches a range that inherits the parent's landed work beside its own: no
+    whole-range check sees it, but its first commit alone applies exactly what
+    the parent landed. The per-path changes are recorded beside the identifiers
+    because a prefix that combines landed work with child work has a different
+    patch identifier from the landing while still touching the paths it
+    changed.
 
     A range is scanned only while it is no longer than the run's own window,
-    because a prefix is a diff and a patch identifier per position. A range past
-    the window is left out of the mapping: an absent key is a question never
-    put, which the gate reads as indeterminate rather than as a clear range.
+    because a prefix costs a diff, an identifier and a raw diff per position. A
+    range past the window is left out of both mappings: an absent key is a
+    question never put, which the gate reads as indeterminate rather than as a
+    clear range.
 
     Returns
     -------
-    tuple[collections.abc.Mapping[str, tuple[str | None, ...]], list[str]]
-        The prefixes per range key and a reason for every range that could not
-        be scanned.
+    tuple[
+        collections.abc.Mapping[str, tuple[str | None, ...]],
+        collections.abc.Mapping[
+            str, tuple[collections.abc.Mapping[str, PathChange], ...]
+        ],
+        list[str],
+    ]
+        The prefix identifiers and per-path changes per range key, and a reason
+        for every range that could not be scanned.
 
     """
     horizon = context.request.heuristic_window
     answers: dict[str, tuple[str | None, ...]] = {}
+    changes: dict[str, tuple[cabc.Mapping[str, PathChange], ...]] = {}
     faults: list[str] = []
     for commit, identifier in identifiers.items():
         if identifier is None:
+            # The whole range's cumulative diff is empty, so gate 7's patch
+            # clause already reports that it cannot identify the range. No
+            # prefix comparison can change that verdict, so the scan is
+            # skipped and the range is read as unscanned rather than clear.
             continue
-        scanned, reason = _scan_prefixes(context, commit, child_tip, horizon=horizon)
+        scan, reason = _scan_prefixes(context, commit, child_tip, horizon=horizon)
         if reason is not None:
             faults.append(reason)
-        if scanned is not None:
-            answers[range_key(commit, child_tip)] = scanned
-    return answers, faults
+        if scan is not None:
+            key = range_key(commit, child_tip)
+            answers[key] = scan.identifiers
+            changes[key] = scan.changes
+    return answers, changes, faults
 
 
 def _scan_prefixes(
@@ -144,35 +194,58 @@ def _scan_prefixes(
     child_tip: str,
     *,
     horizon: int,
-) -> tuple[tuple[str | None, ...] | None, str | None]:
-    """Return one range's per-prefix identifiers, or why it was not scanned.
+) -> tuple[_PrefixScan | None, str | None]:
+    """Return one range's per-prefix answers, or why it was not scanned.
 
     ``None`` with no reason is a range the commit list puts past the window: it
     was deliberately not scanned, so no key is recorded for it and the gate
-    reads the range as unasked rather than as clear.
+    reads the range as unasked rather than as clear. A prefix whose identifier
+    or per-path changes cannot be read abandons the whole scan, because a
+    half-scanned range must not read as a range whose prefixes were all
+    compared.
 
     Returns
     -------
-    tuple[tuple[str | None, ...] | None, str | None]
-        One identifier per prefix length, or no scan and the reason for it.
+    tuple[_PrefixScan | None, str | None]
+        One identifier and one path-change mapping per prefix length, or no
+        scan and the reason for it.
 
     """
     listed = _prefix_commits(context, commit, child_tip)
     if listed is None or len(listed) > horizon:
         return None, None
-    asked: list[str | None] = []
+    key = range_key(commit, child_tip)
+    identifiers: list[str | None] = []
+    changes: list[cabc.Mapping[str, PathChange]] = []
     for position in range(1, len(listed) + 1):
         answer, fault = ask(
             f"cannot identify the cumulative patch of the first {position} "
-            f"commit(s) of {range_key(commit, child_tip)}",
+            f"commit(s) of {key}",
             functools.partial(
                 context.graph.cumulative_patch_identifier, commit, listed[position - 1]
             ),
         )
         if fault is not None:
             return None, fault.reason
-        asked.append(answer)
-    return tuple(asked), None
+        paths, fault = ask(
+            f"cannot read the changes the first {position} commit(s) of {key} make",
+            functools.partial(
+                context.graph.changed_paths, commit, listed[position - 1]
+            ),
+        )
+        if fault is not None:
+            return None, fault.reason
+        if paths is None:
+            # ``ask`` reports no answer only alongside a fault, which was
+            # handled above; keeping the guard means an unexpected absence is
+            # read as an unscanned range rather than as an empty change set.
+            return (
+                None,
+                f"cannot read the changes the first {position} commit(s) of {key} make",
+            )
+        identifiers.append(answer)
+        changes.append(paths)
+    return _PrefixScan(tuple(identifiers), tuple(changes)), None
 
 
 def _prefix_commits(
