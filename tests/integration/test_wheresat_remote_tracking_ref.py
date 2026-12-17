@@ -155,6 +155,30 @@ def test_a_full_ref_path_is_answered_with_itself(tracking: _Tracking) -> None:
     )
 
 
+def test_a_full_ref_path_is_not_retried_under_a_remote_prefix(
+    tracking: _Tracking,
+) -> None:
+    """A missing full ref path is an answer, not a guess at a composed name.
+
+    A full ref path already names its ref. Appending it to
+    ``refs/remotes/<remote>/`` would ask Git about an invented ref such as
+    ``refs/remotes/origin/refs/heads/gone``, which nothing wrote for the branch
+    the record names. Here such a ref is planted and points at a real commit,
+    so a port that tried the composition would answer with it.
+    """
+    port = GitWheresatGraph(tracking.repo)
+    missing = "refs/heads/gone"
+    invented = f"refs/remotes/origin/{missing}"
+    tracking.repo.git.update_ref(invented, tracking.unpushed_tip)
+
+    assert tracking.repo.rev_parse(invented).hexsha == tracking.unpushed_tip, (
+        "the invented ref exists and would answer if it were consulted"
+    )
+    assert port.remote_tracking_ref(missing) is None, (
+        "a full ref path that does not resolve is not composed with a remote"
+    )
+
+
 def test_a_short_remote_form_names_the_tracking_ref(tracking: _Tracking) -> None:
     """A record that wrote ``origin/<branch>`` still names the ref it meant."""
     assert (

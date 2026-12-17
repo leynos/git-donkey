@@ -8331,7 +8331,8 @@ git for-each-ref --format='%(refname) %(committerdate:unix)' \
 A stack record is removed with:
 
 ```shell
-git update-ref -d "refs/stack-bases/$BRANCH"
+ENCODED_BRANCH="$(printf '%s' "$BRANCH" | sed -e 's/%/%25/g' -e 's|/|%2F|g')"
+git update-ref -d "refs/stack-bases/$ENCODED_BRANCH"
 for key in stackParent stackBase stackBaseRecordedFrom stackBaseEvidence; do
   git config --local --unset-all "branch.$BRANCH.$key" 2>/dev/null || true
 done
@@ -8401,6 +8402,7 @@ component (`%` → `%25`, then `/` → `%2F`), so `feature/child` is stored at
 branch's own name:
 
 ```shell
+ENCODED_BRANCH="$(printf '%s' "$BRANCH" | sed -e 's/%/%25/g' -e 's|/|%2F|g')"
 git update-ref --create-reflog "refs/stack-bases/$ENCODED_BRANCH" "$OLD_BASE" ""
 git config --local "branch.$BRANCH.stackParent" "v1:pr:$PARENT_REPOSITORY#$PARENT_PR"
 git config --local "branch.$BRANCH.stackBase" "$OLD_BASE"

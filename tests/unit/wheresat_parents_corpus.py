@@ -41,12 +41,13 @@ DECOY_IDENTITY: typ.Final = stack_records.PullRequestIdentity(
 """A pull request on an older commit, which a stronger rung should pre-empt."""
 
 FOREIGN_IDENTITY: typ.Final = stack_records.PullRequestIdentity(
-    repository="someone/elsewhere", number=PARENT_IDENTITY.number
+    repository="someone/elsewhere", number=CHILD_IDENTITY.number
 )
-"""A pull request in another repository, numbering the same as the parent.
+"""A pull request in another repository, numbering the same as the child.
 
 It is what tells a forge keyed by the pull request whole from one keyed by its
-number: the two answers cannot both be held by the latter.
+number: the two answers cannot both be held by the latter, because the child's
+own pull request has the same number in a different repository.
 """
 
 BOUNDARY: typ.Final = "d" * 40

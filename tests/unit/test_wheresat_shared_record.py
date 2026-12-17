@@ -179,6 +179,43 @@ def test_a_tilde_fence_may_carry_a_backtick_in_its_info_string() -> None:
     ), "a tilde block still quotes what it holds"
 
 
+def test_a_delimiter_indented_four_spaces_neither_opens_nor_closes_a_fence() -> None:
+    """CommonMark stops treating a delimiter as one at four spaces of indent.
+
+    An indented line is code content, not a fence: inside a block it cannot
+    close the block, so the record after it stays quoted, and outside one it
+    cannot open a block, so the record after it is the author's own claim.
+    """
+    quoted = f"{_block()}\n\n~~~\n    ~~~\n{_block(boundary=_OTHER_BOUNDARY)}\n~~~\n"
+    claim = f"    ```\n\n{_block()}\n\n    ```\n"
+
+    assert parse_shared_record(quoted) == SharedRecord(
+        parent=_PARENT, boundary=_BOUNDARY
+    ), "a four-space delimiter inside a block is content, not a closer"
+    assert parse_shared_record(claim) == SharedRecord(
+        parent=_PARENT, boundary=_BOUNDARY
+    ), "a four-space delimiter outside a block is code, not an opener"
+
+
+@pytest.mark.parametrize("indent", [0, 1, 2, 3])
+def test_a_delimiter_indented_up_to_three_spaces_is_still_a_fence(
+    indent: int,
+) -> None:
+    """Up to three spaces is within CommonMark's fence indentation allowance.
+
+    The same delimiter must open and close a block at each allowed indent, or
+    the four-space rule would be implemented as "never indented".
+    """
+    spaces = " " * indent
+    body = (
+        f"{_block()}\n\n{spaces}~~~\n{_block(boundary=_OTHER_BOUNDARY)}\n{spaces}~~~\n"
+    )
+
+    assert parse_shared_record(body) == SharedRecord(
+        parent=_PARENT, boundary=_BOUNDARY
+    ), f"a delimiter indented {indent} space(s) still opens and closes a block"
+
+
 def test_a_body_with_no_record_at_all_is_absent() -> None:
     """Prose that never claims a label leaves the body without a record."""
     body = "A branch created from the trunk is not recorded, whatever it is called."

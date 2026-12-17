@@ -44,6 +44,9 @@ _FENCE_CHARACTERS: typ.Final = ("`", "~")
 _FENCE_LENGTH: typ.Final = 3
 """The shortest fence CommonMark accepts, which is the length of an opener."""
 
+_FENCE_INDENT: typ.Final = 3
+"""The most spaces a fence delimiter may be indented, in CommonMark's rule."""
+
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class SharedRecord:
@@ -402,33 +405,56 @@ def _content(body: str) -> list[str]:
     -------
     list[str]
         One stripped line per line outside a fence, in the order the body
-        gives them. A fence opens on a line that begins with three or more
-        backticks or tildes, and closes only on a line that uses the same
-        character for at least as many of them, which is CommonMark's rule: the
-        block may hold a shorter fence of either character, and a tilde block
-        is never ended by a backtick fence. A backtick opener whose info string
-        holds another backtick opens nothing, because CommonMark reads such a
-        line as inline code. A fence left open quotes the rest of the body
-        rather than opening it.
+        gives them. A fence opens on a line that begins, after up to three
+        spaces of indentation, with three or more backticks or tildes, and
+        closes only on a line that uses the same character for at least as
+        many of them, which is CommonMark's rule: the block may hold a shorter
+        fence of either character, and a tilde block is never ended by a
+        backtick fence. A delimiter indented four or more spaces is content
+        rather than a fence, so it neither opens nor closes a block. A backtick
+        opener whose info string holds another backtick opens nothing, because
+        CommonMark reads such a line as inline code. A fence left open quotes
+        the rest of the body rather than opening it.
 
     """
     lines: list[str] = []
     fence: tuple[str, int] | None = None
     for line in body.splitlines():
-        text = line.strip()
-        fence = _fence_state(text, fence)
+        fence = _fence_state(line, fence)
         if fence is None:
-            lines.append(text)
+            lines.append(line.strip())
     return lines
 
 
-def _fence_state(text: str, fence: tuple[str, int] | None) -> tuple[str, int] | None:
-    """Return the fence in effect after ``text``, or ``None`` outside a block.
+def _fence_text(line: str) -> str | None:
+    """Return the stripped line when its indentation allows it to be a fence.
+
+    CommonMark permits a fence delimiter to be indented by at most three
+    spaces. Four spaces or a tab puts the line in an indented code block, so
+    it is content — inside an open fence it cannot close the block, and
+    outside one it cannot open a block.
+
+    Returns
+    -------
+    str | None
+        The stripped line, or ``None`` when the line is too indented to be a
+        delimiter.
+
+    """
+    stripped = line.lstrip()
+    leading = line[: len(line) - len(stripped)]
+    if len(leading) > _FENCE_INDENT or "\t" in leading:
+        return None
+    return stripped.rstrip()
+
+
+def _fence_state(line: str, fence: tuple[str, int] | None) -> tuple[str, int] | None:
+    """Return the fence in effect after ``line``, or ``None`` outside a block.
 
     Parameters
     ----------
-    text : str
-        One stripped line of the body.
+    line : str
+        One raw line of the body.
     fence : tuple[str, int] | None
         The character and length of the block in effect before this line, or
         ``None`` when the line is outside one.
@@ -440,6 +466,9 @@ def _fence_state(text: str, fence: tuple[str, int] | None) -> tuple[str, int] | 
         length, or ``None`` when the line leaves the reader outside a block.
 
     """
+    text = _fence_text(line)
+    if text is None:
+        return fence
     opening = _fence(text)
     if fence is None:
         return opening

@@ -15,6 +15,7 @@ from __future__ import annotations
 import threading
 import typing as typ
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from git import Repo
@@ -102,7 +103,6 @@ def test_a_lock_held_in_one_checkout_blocks_a_writer_in_another(
 
 def test_a_lock_the_platform_refuses_is_reported_as_the_record_lock_error(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An acquisition the platform abandons is this module's error, not ``OSError``.
 
@@ -120,10 +120,9 @@ def test_a_lock_the_platform_refuses_is_reported_as_the_record_lock_error(
         msg = "deadlock avoided"
         raise OSError(msg)
 
-    monkeypatch.setattr(stack_record_lock, "_acquire", refuse)
     path = stack_record_lock.lock_path(repo)
-
     with (
+        mock.patch.object(stack_record_lock, "_acquire", refuse),
         pytest.raises(stack_record_lock.RecordLockError) as excinfo,
         stack_record_lock.record_lock(repo),
     ):
@@ -140,7 +139,6 @@ def test_a_lock_the_platform_refuses_is_reported_as_the_record_lock_error(
 
 def test_a_refused_acquisition_reaches_a_writer_as_the_store_error(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A writer weighs one lock it could not take, not a platform traceback."""
     repo = make_repo(tmp_path)
@@ -152,9 +150,10 @@ def test_a_refused_acquisition_reaches_a_writer_as_the_store_error(
         msg = "deadlock avoided"
         raise OSError(msg)
 
-    monkeypatch.setattr(stack_record_lock, "_acquire", refuse)
-
-    with pytest.raises(stack_record_ports.StackRecordError, match="cannot take the"):
+    with (
+        mock.patch.object(stack_record_lock, "_acquire", refuse),
+        pytest.raises(stack_record_ports.StackRecordError, match="cannot take the"),
+    ):
         stack_writes.GitStackRecordWriter(repo).create(make_record(CHILD, base))
 
     assert isinstance(

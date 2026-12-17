@@ -213,8 +213,10 @@ def _prefix_clause(commit: str, child_tip: str, facts: GraphFacts) -> _Clause:
 
     The scan is the run's own window wide, because a prefix costs a diff, a
     patch identifier and a raw diff per position. A range longer than the
-    window was not scanned, and an unscanned range is not a clear one: the
-    clause answers that it could not tell rather than that the range is clean.
+    window was not scanned, and a scan that could not be completed leaves no
+    prefix list either. An unscanned range is not a clear one: the clause
+    answers that it could not tell rather than that the range is clean, without
+    claiming which of those reasons left the list absent.
 
     Returns
     -------
@@ -231,8 +233,8 @@ def _prefix_clause(commit: str, child_tip: str, facts: GraphFacts) -> _Clause:
     if prefixes is None:
         return _Clause(
             GateOutcome.INDETERMINATE,
-            "the replay range is longer than the window, so no prefix of it "
-            "was compared with the landed patch",
+            "prefix comparison unavailable: no prefix of the replay range was "
+            "compared with the landed patch",
         )
     theirs = _patch_identifier(facts.landed_patch)
     if theirs is None:

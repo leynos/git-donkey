@@ -139,6 +139,47 @@ def test_an_assigned_no_json_still_turns_an_earlier_request_off(
     assert not captured.out, f"{off} turned the earlier --json off"
 
 
+@pytest.mark.parametrize(
+    ("assigned", "asks"),
+    [
+        ("--no-json=false", True),
+        ("--no-json=no", True),
+        ("--no-json=0", True),
+        ("--no-json=maybe", True),
+        ("--no-json=true", False),
+        ("--json=false", False),
+    ],
+    ids=["false", "no", "zero", "invalid-value", "true", "json-false"],
+)
+def test_an_assigned_negation_reads_its_value_the_way_cyclopts_does(
+    assigned: str,
+    *,
+    asks: bool,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``--no-json=<value>`` is the negation of the value, not a bare turn-off.
+
+    Cyclopts enables JSON on ``--no-json=false`` and refuses values that are
+    not booleans at all. A refusal still owes an asking caller the envelope,
+    so an invalid value must stay on the JSON error path: an earlier value
+    that turned the envelope off does not carry past it.
+    """
+    with pytest.raises(SystemExit) as exc_info:
+        cli._wheresat_main(["--json=false", assigned, *_COERCION])
+
+    assert exc_info.value.code == wheresat_report.EXIT_USAGE, (
+        "the refused argument still carries the usage status"
+    )
+    captured = capsys.readouterr()
+    if asks:
+        payload = json.loads(captured.out)
+        assert payload["exitCode"] == wheresat_report.EXIT_USAGE, (
+            f"{assigned} asks for the envelope, so the refusal is written in it"
+        )
+    else:
+        assert not captured.out, f"{assigned} turned the envelope off"
+
+
 def test_a_run_that_parses_is_left_to_the_command() -> None:
     """A parse that succeeds reaches the command, envelope asked for or not."""
     seen: list[wheresat.WheresatOptions] = []

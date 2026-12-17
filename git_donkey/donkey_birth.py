@@ -208,9 +208,13 @@ def _base_commit(context: _DonkeyContext, base_branch: str) -> str | None:
     # on the principal remote is that remote-tracking ref for the same reason:
     # generic resolution would select a same-named tag first, and the worktree
     # creation localizes such a base into a branch before the worktree exists.
-    # Only a name that is neither falls through to the general revision
-    # resolution, which is how a tag, an object ID, a revision expression, or a
-    # fully qualified ref is named.
+    # A bare name that is neither of those falls through to the general
+    # revision resolution, which is how a tag, an object ID, a revision
+    # expression, or a fully qualified ref is named. A revision expression
+    # such as ``release~1`` must not be rewritten to
+    # ``refs/heads/release~1`` just because a local branch ``release`` exists:
+    # that is a revision of the branch, not the branch, and Git resolves the
+    # expression through its tag-first order.
     if not base_branch.startswith("refs/"):
         resolved = _branch_precedence_commit(context, base_branch)
         if resolved is not None:
@@ -222,12 +226,16 @@ def _branch_precedence_commit(
     context: _DonkeyContext,
     base_branch: str,
 ) -> str | None:
-    """Return the commit a local or principal-remote branch names, or ``None``.
+    """Return the commit an existing local or principal-remote branch names.
 
     The local branch is tried first, so a local name keeps its own meaning
     even when the remote has a branch of the same name. A principal-remote
     branch is tried next, before generic revision resolution can select a
-    same-named tag, and before the base is reported as unresolvable.
+    same-named tag, and before the base is reported as unresolvable. A name
+    that exists as neither branch is left to the caller's general resolution,
+    because it may be a tag, an object ID or a revision expression, and
+    resolving an expression as ``refs/heads/<expression>`` would read it as a
+    different commit than Git's own order does.
 
     Returns
     -------
@@ -236,12 +244,13 @@ def _branch_precedence_commit(
         ``None`` when neither exists.
 
     """
-    local = helpers._resolve_commit(context.caller_repo, f"refs/heads/{base_branch}")
-    if local is not None:
-        return local
-    return helpers._resolve_commit(
-        context.caller_repo, f"refs/remotes/{context.remote}/{base_branch}"
-    )
+    if helpers._local_branch_exists(context.repo_home, base_branch):
+        return helpers._resolve_commit(context.caller_repo, f"refs/heads/{base_branch}")
+    if helpers._remote_branch_exists(context.repo_home, context.remote, base_branch):
+        return helpers._resolve_commit(
+            context.caller_repo, f"refs/remotes/{context.remote}/{base_branch}"
+        )
+    return None
 
 
 def _stack_context(

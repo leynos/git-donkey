@@ -323,13 +323,14 @@ def test_three_questions_about_one_pull_request_cost_two_requests(
 
     Whether a pull request merged, what its body says, and where it sits in a
     stack are three facts one resource holds, and a run that asks all three
-    would otherwise spend three requests of an allowance it shares with
-    everything else the credential does. The count is what this test asserts,
-    because the cache is invisible in every answer: the stacked pull request is
-    asked about three times and its payload read once, and the stack below it
-    is the only other resource the run asks for — two requests rather than
-    three. The answers are asserted too, so a cache that answered from a stale
-    or empty payload cannot pass by spending the right number of requests.
+    would otherwise spend four requests: three payload reads plus one stack
+    read, an allowance it shares with everything else the credential does. The
+    count is what this test asserts, because the cache is invisible in every
+    answer: the stacked pull request is asked about three times and its payload
+    read once, and the stack below it is the only other resource the run asks
+    for — two requests rather than four. The answers are asserted too, so a
+    cache that answered from a stale or empty payload cannot pass by spending
+    the right number of requests.
     """
     before = wheresat_parent_metadata_cassette.play_count
 

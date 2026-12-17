@@ -338,6 +338,36 @@ _OPTIONS_DELIMITER: typ.Final = "--"
 """Token after which every argument is positional rather than an option."""
 _JSON_FALSE_VALUES: typ.Final = frozenset({"no", "n", "0", "false", "f"})
 """What Cyclopts reads as a false value for a boolean flag."""
+_JSON_TRUE_VALUES: typ.Final = frozenset({"yes", "y", "1", "true", "t"})
+"""What Cyclopts reads as a true value for a boolean flag."""
+
+
+def _asked_by_assignment(token: str) -> bool:
+    """Return whether an assigned flag token asks for the JSON envelope.
+
+    ``--json=<value>`` asks for the envelope unless Cyclopts reads the value
+    as a false boolean. ``--no-json=<value>`` is the negation, so the test is
+    the reverse: Cyclopts enables JSON on ``--no-json=false`` and disables it
+    on ``--no-json=true``. An unrecognized value is one the parser will refuse,
+    and a refused argument still owes an asking caller the envelope, so any
+    value that is neither a known true nor a known false boolean counts as
+    asking.
+
+    Parameters
+    ----------
+    token : str
+        An assigned flag token such as ``--json=true`` or ``--no-json=false``.
+
+    Returns
+    -------
+    bool
+        Whether the token asks for the envelope.
+
+    """
+    value = token.split("=", 1)[1].lower()
+    if token.startswith(_JSON_ASSIGNMENT):
+        return value not in _JSON_FALSE_VALUES
+    return value not in _JSON_TRUE_VALUES
 
 
 def _asks_for_json(tokens: cabc.Sequence[str]) -> bool:
@@ -348,9 +378,11 @@ def _asks_for_json(tokens: cabc.Sequence[str]) -> bool:
     the parser refused still owes the caller who asked for JSON the document
     that every other exit status is written in. A later flag overrides an
     earlier one, as it does in Cyclopts, and the scan stops at ``--``, after
-    which a token is positional rather than an option. A value Cyclopts would
-    refuse to read as a boolean counts as asking for the envelope, because the
-    caller plainly meant to ask for one.
+    which a token is positional rather than an option. An assigned negation
+    reads its value the way Cyclopts does, so ``--no-json=false`` enables the
+    envelope rather than turning it off. A value Cyclopts would refuse to read
+    as a boolean counts as asking for the envelope, because the caller plainly
+    meant to ask for one.
 
     Parameters
     ----------
@@ -371,15 +403,10 @@ def _asks_for_json(tokens: cabc.Sequence[str]) -> bool:
             asked = True
         elif token == _NO_JSON_FLAG:
             asked = False
-        elif token.startswith(_NO_JSON_ASSIGNMENT):
-            # Cyclopts accepts an assigned value for the negation as well as the
-            # bare flag, and the assigned form means what the bare flag means.
-            # A caller who wanted the envelope on writes ``--json``; a value
-            # attached to the negation is not taken as a request to invert it.
-            asked = False
-        elif token.startswith(_JSON_ASSIGNMENT):
-            value = token.removeprefix(_JSON_ASSIGNMENT).strip().lower()
-            asked = value not in _JSON_FALSE_VALUES
+        elif token.startswith(_NO_JSON_ASSIGNMENT) or token.startswith(
+            _JSON_ASSIGNMENT
+        ):
+            asked = _asked_by_assignment(token)
     return asked
 
 

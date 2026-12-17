@@ -728,16 +728,20 @@ class GitWheresatGraph:
         Returns
         -------
         tuple[str, ...]
-            One candidate per spelling, most specific first: ``branch`` itself
-            when it is already a ref path, otherwise the short
-            ``refs/remotes/<branch>`` form, then one candidate per configured
-            remote in the order the repository configures them.
+            One candidate per spelling, most specific first: a full ref path is
+            asked as itself only, because it already names its ref; a bare name
+            is asked as the short ``refs/remotes/<branch>`` form and then as one
+            candidate per configured remote in the order the repository
+            configures them.
 
         """
-        # A ref path is asked as itself; a bare name is not, because Git
-        # resolves it against ``refs/heads`` rather than the remotes.
-        ref_path = branch.startswith("refs/")
-        candidates = [branch] if ref_path else [f"refs/remotes/{branch}"]
+        # A full ref path is a ref in its own right: appending it to a remote
+        # prefix would ask about a different, invented ref such as
+        # ``refs/remotes/origin/refs/heads/topic``. A bare name is not asked as
+        # itself because Git resolves that against ``refs/heads``, not remotes.
+        if branch.startswith("refs/"):
+            return (branch,)
+        candidates = [f"refs/remotes/{branch}"]
         candidates.extend(
             f"refs/remotes/{remote.name}/{branch}" for remote in self.repo.remotes
         )

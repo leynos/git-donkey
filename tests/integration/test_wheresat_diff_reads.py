@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import typing as typ
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -106,9 +107,7 @@ def test_a_patch_comparison_ignores_a_configured_conversion(tmp_path: Path) -> N
     )
 
 
-def test_a_staging_failure_is_a_graph_fault(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_staging_failure_is_a_graph_fault(tmp_path: Path) -> None:
     """Temporary storage that cannot take the patch is a graph fault.
 
     The patch is staged before ``git patch-id`` reads it, and a failure there
@@ -125,9 +124,10 @@ def test_a_staging_failure_is_a_graph_fault(
         msg = "No space left on device"
         raise OSError(msg)
 
-    monkeypatch.setattr(wheresat_diffs.tempfile, "TemporaryFile", _full_disk)
-
-    with pytest.raises(WheresatGraphError):
+    with (
+        mock.patch.object(wheresat_diffs.tempfile, "TemporaryFile", _full_disk),
+        pytest.raises(WheresatGraphError),
+    ):
         graph.cumulative_patch_identifier(before, after)
 
 

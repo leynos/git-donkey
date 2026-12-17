@@ -199,10 +199,11 @@ def _scan_prefixes(
 
     ``None`` with no reason is a range the commit list puts past the window: it
     was deliberately not scanned, so no key is recorded for it and the gate
-    reads the range as unasked rather than as clear. A prefix whose identifier
-    or per-path changes cannot be read abandons the whole scan, because a
-    half-scanned range must not read as a range whose prefixes were all
-    compared.
+    reads the range as unasked rather than as clear. A listing that could not
+    be read is a fault, not a past-the-window answer, and carries its reason so
+    the run reports what went wrong. A prefix whose identifier or per-path
+    changes cannot be read abandons the whole scan, because a half-scanned
+    range must not read as a range whose prefixes were all compared.
 
     Returns
     -------
@@ -211,8 +212,10 @@ def _scan_prefixes(
         scan and the reason for it.
 
     """
-    listed = _prefix_commits(context, commit, child_tip)
-    if listed is None or len(listed) > horizon:
+    listed, reason = _prefix_commits(context, commit, child_tip)
+    if listed is None:
+        return None, reason
+    if len(listed) > horizon:
         return None, None
     key = range_key(commit, child_tip)
     identifiers: list[str | None] = []
@@ -250,12 +253,12 @@ def _scan_prefixes(
 
 def _prefix_commits(
     context: CollectionContext, commit: str, child_tip: str
-) -> tuple[str, ...] | None:
-    """Return the replay range's commits oldest first, or ``None`` if unlistable."""
+) -> tuple[tuple[str, ...] | None, str | None]:
+    """Return the replay range's commits oldest first, or the listing fault."""
     answer, fault = ask(
         f"cannot list the commits of {range_key(commit, child_tip)} for its prefixes",
         functools.partial(context.graph.commits_in_range, commit, child_tip),
     )
     if fault is not None:
-        return None
-    return tuple(answer or ())
+        return None, fault.reason
+    return tuple(answer or ()), None

@@ -52,7 +52,7 @@ surface keeps working unchanged.
 | -------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | Omitted base               | Local `main`, created from the remote when absent              | Principal remote's advertised default branch, fetched and resolved to a commit                                                           |
 | Base update                | Prompted and rebased by default                                | No update unless `--pull-rebase` or `--pull-ff` is passed                                                                                |
-| Base not in a worktree     | Rebases the primary checkout onto the remote base              | Fails with exit code 1                                                                                                                   |
+| Base not in a worktree     | Rebases the primary checkout onto the remote base              | Fails with exit code 1 when an opted-in update is needed and no worktree holds the base                                                  |
 | Remote default unavailable | Not applicable; the base was local `main`                      | Fails with exit code 1 and asks for an explicit base                                                                                     |
 | Explicit base or `.`       | Selected as supplied                                           | Unchanged for a local branch; a remote-qualified branch, tag, or commit ID is now accepted                                               |
 | `--no-pull`                | Suppressed the update prompt                                   | Accepted; selects the same no-update default                                                                                             |
@@ -163,8 +163,8 @@ the base is used only when creating a new branch.
 ### Stack records for new branches
 
 `git donkey` now writes a stack record at branch birth, when it creates a
-branch from a base that is not the trunk: four configuration keys in the
-branch's own section — `branch.<branch>.stackParent`, `.stackBase`,
+branch from a nameable non-trunk base: four configuration keys in the branch's
+own section — `branch.<branch>.stackParent`, `.stackBase`,
 `.stackBaseRecordedFrom`, and `.stackBaseEvidence` — and the anchor ref
 `refs/stack-bases/<branch>`, which keeps the boundary commit reachable from
 `git gc`. The record is local to the clone; it is not pushed or fetched. A

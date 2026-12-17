@@ -44,6 +44,7 @@ from git_donkey import (
     wheresat_graph,
     wheresat_records,
 )
+from git_donkey.wheresat_errors import WheresatGraphError
 from git_donkey.wheresat_heads import ParentHead
 from git_donkey.wheresat_records import (
     AttestedCandidate,
@@ -75,6 +76,9 @@ _TWO_COMMITS: typ.Final = 2
 
 _THREE_COMMITS: typ.Final = 3
 """Prefix count of a three-commit replay range."""
+
+_PREFIX_LISTING_CALL: typ.Final = 2
+"""Call number of the prefix scan's unfiltered range listing."""
 
 _PARENT_FILE: typ.Final = "parent.txt"
 """File the parent commits and the squash merge lands."""
@@ -116,6 +120,8 @@ class _SquashedParent:
         Commit the squash merge left on the trunk.
     target : str
         Commit the run replays onto, which is where the landing is.
+    graph : object, optional
+        A graph double to use instead of the repository's own graph port.
 
     """
 
@@ -125,6 +131,7 @@ class _SquashedParent:
     parent_head: str
     landed: str
     target: str
+    graph: object = None
 
 
 def _squashed_parent(root: Path) -> _SquashedParent:
@@ -250,14 +257,14 @@ def _gate_seven(
     )
 
 
-def _facts(
+def _collected(
     shape: _SquashedParent,
     *,
     candidate: str,
     child_tip: str,
     window: int = DEFAULT_WINDOW,
-) -> GraphFacts:
-    """Return the facts a run about ``candidate`` would assemble.
+) -> wheresat_facts.CollectedFacts:
+    """Return the facts and faults a run about ``candidate`` would assemble.
 
     The run is given a parent pull request whose head is the boundary and whose
     integration is the landing, because that is the pair gate 7 needs before it
@@ -272,15 +279,23 @@ def _facts(
         Commit the run proposes as the boundary.
     child_tip : str
         Commit the child branch is at, which the range is listed up to.
+    window : int, optional
+        The heuristic window the request carries.
 
     Returns
     -------
-    GraphFacts
-        The graph answers the gates read, with the twins of every listed range.
+    wheresat_facts.CollectedFacts
+        The graph answers the gates read, the twins of every listed range, and
+        the reasons for every question that could not be put.
 
     """
     parent = parent_pull_request(head_sha=shape.parent_head, landed=shape.landed)
     head = ParentHead(shape.parent_head, ref=None)
+    port = (
+        shape.graph
+        if shape.graph is not None
+        else wheresat_graph.GitWheresatGraph(shape.repo)
+    )
     return wheresat_facts.assemble_facts(
         wheresat_collect.CollectionContext(
             request=BoundaryRequest(
@@ -294,7 +309,7 @@ def _facts(
             ),
             target_ref=None,
             parent=parent,
-            graph=wheresat_graph.GitWheresatGraph(shape.repo),
+            graph=typ.cast("wheresat_graph.WheresatGraph", port),
             records=stack_store.GitStackRecordReader(shape.repo),
             parent_head=head,
         ),
@@ -309,7 +324,50 @@ def _facts(
             parent_head=head,
             recorded_from=None,
         ),
+    )
+
+
+def _facts(
+    shape: _SquashedParent,
+    *,
+    candidate: str,
+    child_tip: str,
+    window: int = DEFAULT_WINDOW,
+) -> GraphFacts:
+    """Return the facts a run about ``candidate`` would assemble."""
+    return _collected(
+        shape, candidate=candidate, child_tip=child_tip, window=window
     ).facts
+
+
+class _FailingPrefixListing:
+    """Graph double whose second unfiltered range listing fails."""
+
+    def __init__(self, inner: wheresat_graph.WheresatGraph) -> None:
+        """Wrap ``inner`` and count its unfiltered range listings."""
+        self._inner = inner
+        self._unfiltered = 0
+
+    def __getattr__(self, name: str) -> object:
+        """Return an attribute the wrapped graph answers."""
+        return getattr(self._inner, name)
+
+    def commits_in_range(
+        self,
+        exclude: str,
+        include: str,
+        *,
+        not_reachable_from: str | None = None,
+    ) -> tuple[str, ...]:
+        """Fail the prefix listing while leaving the range listing intact."""
+        if not_reachable_from is None:
+            self._unfiltered += 1
+            if self._unfiltered == _PREFIX_LISTING_CALL:
+                msg = "prefix listing failed"
+                raise WheresatGraphError(msg)
+        return self._inner.commits_in_range(
+            exclude, include, not_reachable_from=not_reachable_from
+        )
 
 
 def test_a_commit_that_applies_nothing_is_not_a_twin(tmp_path: Path) -> None:
@@ -336,9 +394,11 @@ def test_the_prefix_scan_records_one_identifier_per_length(tmp_path: Path) -> No
 
     Gate 7 asks the per-prefix question of a live graph, so the wiring has to
     be exercised against Git rather than only against synthetic facts: two
-    commits above the boundary must yield two identifiers, each distinct from
-    the whole range's cumulative one, because a prefix is genuinely a shorter
-    diff and not the range's answer repeated.
+    commits above the boundary must yield two identifiers, with the shorter
+    prefix's identifier distinct from the whole range's cumulative one and the
+    longest prefix matching it. A producer that asked about the tip for every
+    position would record the whole range's identifier twice and fail the
+    difference assertion.
     """
     shape = _squashed_parent(tmp_path)
     git_repo_helpers.commit_file(
@@ -357,6 +417,9 @@ def test_the_prefix_scan_records_one_identifier_per_length(tmp_path: Path) -> No
         "one identifier is recorded per prefix length"
     )
     assert all(prefixes), "every prefix of a two-commit range was identified"
+    assert prefixes[0] != facts.cumulative_patch[shape.boundary], (
+        "the shorter prefix differs from the whole range's cumulative identifier"
+    )
     assert prefixes[-1] == facts.cumulative_patch[shape.boundary], (
         "the longest prefix is the whole range, so the two agree"
     )
@@ -401,6 +464,36 @@ def test_a_range_equal_to_the_window_is_scanned(tmp_path: Path) -> None:
 
     assert len(facts.prefix_patches[range_key(shape.boundary, tip)]) == _TWO_COMMITS, (
         "a range exactly as long as the window is scanned in full"
+    )
+
+
+def test_a_prefix_listing_fault_is_reported_while_the_range_stays_unscanned(
+    tmp_path: Path,
+) -> None:
+    """A listing that fails is a fault, not a range quietly past the window.
+
+    The range listing and the prefix listing ask Git the same unfiltered
+    question. When the prefix listing fails, the fault is reported so the run
+    says what could not be read, while the range is left unscanned so gate 7
+    reads it as indeterminate rather than clear.
+    """
+    shape = _squashed_parent(tmp_path)
+    git_repo_helpers.commit_file(shape.repo, shape.root / "one.txt", "one", "First")
+    tip = git_repo_helpers.commit_file(
+        shape.repo, shape.root / "two.txt", "two", "Second"
+    )
+    failing = dataclasses.replace(
+        shape,
+        graph=_FailingPrefixListing(wheresat_graph.GitWheresatGraph(shape.repo)),
+    )
+
+    collected = _collected(failing, candidate=shape.boundary, child_tip=tip)
+
+    assert any("prefix listing failed" in fault for fault in collected.faults), (
+        f"the failed prefix listing must be reported, got: {collected.faults}"
+    )
+    assert range_key(shape.boundary, tip) not in collected.facts.prefix_patches, (
+        "a range whose prefix listing failed is not recorded as scanned"
     )
 
 

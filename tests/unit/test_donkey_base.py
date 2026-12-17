@@ -184,6 +184,42 @@ def test_a_branch_base_wins_over_a_same_named_tag(
     )
 
 
+def test_a_revision_expression_is_not_read_as_a_branch_of_the_same_name(
+    context: donkey._DonkeyContext,
+) -> None:
+    """``release~1`` is a revision expression, not a branch named ``release~1``.
+
+    Git resolves a short name that matches a tag and a branch to the tag, and a
+    local branch ``release`` must not make the expression ``release~1`` resolve
+    to the branch's parent by accident. Here the branch and the tag lead to
+    different parents, so the two resolutions disagree and the assertion names
+    which one the frozen base uses.
+    """
+    repo = context.repo_home
+    root = repo.head.commit.hexsha
+    first = git_repo_helpers.commit_file(
+        repo, Path(repo.working_tree_dir or ".") / "first.txt", "first", "First"
+    )
+    second = git_repo_helpers.commit_file(
+        repo, Path(repo.working_tree_dir or ".") / "second.txt", "second", "Second"
+    )
+    repo.git.branch("release", second)
+    repo.git.checkout("main")
+    repo.git.reset("--hard", root)
+    tagged = git_repo_helpers.commit_file(
+        repo, Path(repo.working_tree_dir or ".") / "tagged.txt", "tagged", "Tagged"
+    )
+    repo.git.tag("release", tagged)
+    repo.git.checkout("main")
+
+    assert first != root, "the branch's parent differs from the tag's parent"
+
+    assert donkey._base_commit(context, "release~1") == root, (
+        "Git resolves release~1 through the tag's first parent, not the "
+        "local branch's parent"
+    )
+
+
 def test_a_remote_only_branch_base_wins_over_a_same_named_tag(
     context: donkey._DonkeyContext,
 ) -> None:
