@@ -9914,6 +9914,27 @@ GitHub evidence and `--json` plateau, is in progress on the
 `git-wheresat-sub-command` branch. The milestone board above records what each
 plateau delivered.
 
+### Gate 7's prefix logic is model-checked (2026-12-17)
+
+The per-prefix clause decides whether a replay range re-applies landed work,
+and three edge cases carry that decision: a matching prefix must fail the gate,
+an unscanned range must be indeterminate, and a `None` or blank identifier — a
+diff with no hunks — must be a non-match rather than an unknown. Those are
+properties of one pure function over a `GraphFacts` value, so they are stated
+as CrossHair assertion contracts rather than sampled tests.
+
+`scripts/verify_wheresat_prefix.py`, run by `make crosshair`, reports
+**CONFIRMED over all paths** for all three. Each claim was shown load-bearing
+by mutating the clause: returning PASSED for an unscanned range, treating a
+no-hunk identifier as indeterminate (the remedy first proposed in review, which
+made three BDD scenarios fail), and comparing only the first prefix. Each
+mutation was killed by the intended assertion with a concrete witness, and each
+model's domain was shown non-empty so none passes vacuously.
+
+Scope: the models cover the clause's decision over the values a scan can hand
+it. The scan itself asks Git for real diffs and is covered by
+`tests/unit/test_wheresat_facts.py` against a repository.
+
 ### Review remediation, round two (2026-12-15)
 
 The first full CodeRabbit review raised 94 inline findings. All 94 now carry a
