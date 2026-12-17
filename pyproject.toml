@@ -60,6 +60,7 @@ dev = [
     "packaging>=25.0,<27",
     "df12-python-lints @ git+https://github.com/leynos/df12-python-lints@v0.2.0",
     "vcrpy>=7.0.0,<9",
+    "crosshair-tool>=0.0.118",
 ]
 
 [tool.ruff]
@@ -138,6 +139,11 @@ extend-ignore = [
 # been removed and the underlying violations fixed.
 "**/test_*.py" = ["assert"]
 "tests/steps/*.py" = ["assert"]
+# The CrossHair models state their claims as assertions, because that is the
+# contract mechanism the engine reads: a leading assertion is a precondition and
+# a trailing one an obligation. There is no compliant alternative for the same
+# reason there is none in a test.
+"scripts/verify_wheresat_prefix.py" = ["assert"]
 
 [tool.ruff.lint.flake8-import-conventions]
 # Declare the banned `from` imports.
