@@ -99,6 +99,44 @@ _OMIT: typ.Final = object()
 """Sentinel distinguishing ``None`` facts from a model's defaults."""
 
 
+def _default_prefix_changes(
+    prefixes: tuple[str | None, ...],
+) -> tuple[typ.Mapping[str, wheresat_records.PathChange], ...]:
+    """Return a child-path change for each prefix that changed something."""
+    return tuple(
+        {} if not (identifier or "").strip() else {_CHILD_PATH: _CHILD_CHANGE}
+        for identifier in prefixes
+    )
+
+
+def _recorded_prefix_changes(
+    prefixes: tuple[str | None, ...] | None,
+    prefix_changes: object,
+) -> dict[str, tuple[typ.Mapping[str, wheresat_records.PathChange], ...]]:
+    """Return the per-prefix path changes recorded for the modelled range."""
+    if prefixes is None or prefix_changes is None:
+        return {}
+    if prefix_changes is _OMIT:
+        return {_RANGE: _default_prefix_changes(prefixes)}
+    return {
+        _RANGE: typ.cast(
+            "tuple[typ.Mapping[str, wheresat_records.PathChange], ...]",
+            prefix_changes,
+        )
+    }
+
+
+def _landing_changes(
+    landed_changes: object,
+) -> typ.Mapping[str, wheresat_records.PathChange] | None:
+    """Return the landing's path changes, or the modelled default."""
+    if landed_changes is _OMIT:
+        return {_PATH: _LANDED_CHANGE}
+    return typ.cast(
+        "typ.Mapping[str, wheresat_records.PathChange] | None", landed_changes
+    )
+
+
 def _facts(
     prefixes: tuple[str | None, ...] | None,
     landed: str | None,
@@ -121,38 +159,6 @@ def _facts(
     wheresat_records.GraphFacts
         Facts whose only populated fields are the prefix and path answers.
     """
-    if prefixes is None:
-        recorded: dict[str, tuple[str | None, ...]] = {}
-        recorded_changes: dict[
-            str, tuple[typ.Mapping[str, wheresat_records.PathChange], ...]
-        ] = {}
-    else:
-        recorded = {_RANGE: prefixes}
-        if prefix_changes is _OMIT:
-            recorded_changes = {
-                _RANGE: tuple(
-                    {}
-                    if not (identifier or "").strip()
-                    else {_CHILD_PATH: _CHILD_CHANGE}
-                    for identifier in prefixes
-                )
-            }
-        elif prefix_changes is not None:
-            recorded_changes = {
-                _RANGE: typ.cast(
-                    "tuple[typ.Mapping[str, wheresat_records.PathChange], ...]",
-                    prefix_changes,
-                )
-            }
-        else:
-            recorded_changes = {}
-    landing: typ.Mapping[str, wheresat_records.PathChange] | None
-    if landed_changes is _OMIT:
-        landing = {_PATH: _LANDED_CHANGE}
-    else:
-        landing = typ.cast(
-            "typ.Mapping[str, wheresat_records.PathChange] | None", landed_changes
-        )
     return wheresat_records.GraphFacts(
         parent_head=None,
         landed=None,
@@ -164,9 +170,9 @@ def _facts(
         cumulative_patch={},
         landed_patch=landed,
         record_recorded_from=None,
-        prefix_patches=recorded,
-        landed_changes=landing,
-        prefix_changes=recorded_changes,
+        prefix_patches={} if prefixes is None else {_RANGE: prefixes},
+        landed_changes=_landing_changes(landed_changes),
+        prefix_changes=_recorded_prefix_changes(prefixes, prefix_changes),
     )
 
 

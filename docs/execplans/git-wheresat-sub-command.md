@@ -4366,6 +4366,18 @@ Stop and escalate rather than improvising when any of these is reached.
     a constant `PASSED`; `make crosshair` confirms all nine conditions over
     all paths.
 
+- [x] CodeScene repair: three files the branch introduced scored below 10.00
+      after the domain refactor. `_facts` in
+      `scripts/verify_wheresat_prefix.py` was decomposed into
+      `_default_prefix_changes`, `_recorded_prefix_changes` and
+      `_landing_changes`; the two missing-path-evidence tests in
+      `tests/unit/test_wheresat_gates.py` were parametrized as
+      `test_missing_path_evidence_is_indeterminate`; and the three
+      `record_values` refusal tests in `tests/unit/test_stack_record_git.py`
+      were parametrized as
+      `test_record_values_refuses_a_record_that_would_not_round_trip` around a
+      shared `_COMPLETE_RECORD`. Local `cs check` reports 10.00 for all three.
+
 ## Surprises & discoveries
 
 - Observation: this repository has no roadmap document.

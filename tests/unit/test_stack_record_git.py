@@ -13,6 +13,7 @@ the store that puts them on disk is covered by the ``stack_store`` suites.
 
 from __future__ import annotations
 
+import dataclasses
 import shutil
 
 # Git's own ref checker is the only oracle for what Git accepts.
@@ -213,17 +214,18 @@ def _complete_fields() -> stack_records.RecordFields:
     )
 
 
+_COMPLETE_RECORD = stack_records.StackRecord(
+    branch="child",
+    parent=stack_records.StackParent(branch="parent", pull_request=None),
+    base=_SEED,
+    recorded_from=_OTHER,
+    evidence="stack-record-birth",
+)
+
+
 def test_record_values_render_a_record_and_round_trip() -> None:
     """Rendering a record produces the four values and parses back unchanged."""
-    record = stack_records.StackRecord(
-        branch="child",
-        parent=stack_records.StackParent(branch="parent", pull_request=None),
-        base=_SEED,
-        recorded_from=_OTHER,
-        evidence="stack-record-birth",
-    )
-
-    values = stack_record_git.record_values(record)
+    values = stack_record_git.record_values(_COMPLETE_RECORD)
 
     assert set(values) == set(stack_record_git.RecordKey), (
         "the values are keyed by the canonical lower-case spellings"
@@ -244,49 +246,44 @@ def test_record_values_render_a_record_and_round_trip() -> None:
         key.value: value for key, value in values.items()
     })
     assert (
-        stack_records.reconcile("child", decoded, _SEED, branch_exists=True) == record
+        stack_records.reconcile("child", decoded, _SEED, branch_exists=True)
+        == _COMPLETE_RECORD
     ), "the rendered values reconcile back to the same record"
 
 
-def test_record_values_refuses_a_parent_that_names_nothing() -> None:
-    """A parent naming neither a branch nor a pull request has no stored form."""
-    record = stack_records.StackRecord(
-        branch="child",
-        parent=stack_records.StackParent(branch=None, pull_request=None),
-        base=_SEED,
-        recorded_from=_OTHER,
-        evidence="stack-record-birth",
-    )
-
-    with pytest.raises(ValueError, match="a stack parent names"):
-        stack_record_git.record_values(record)
-
-
-def test_record_values_refuses_a_parent_branch_that_is_not_a_ref_component() -> None:
-    """A parent branch Git could not hold as a ref is refused before it is written."""
-    record = stack_records.StackRecord(
-        branch="child",
-        parent=stack_records.StackParent(branch="bad..branch", pull_request=None),
-        base=_SEED,
-        recorded_from=_OTHER,
-        evidence="stack-record-birth",
-    )
-
-    with pytest.raises(ValueError, match="round trip"):
-        stack_record_git.record_values(record)
-
-
-def test_record_values_refuses_a_record_with_an_empty_evidence_kind() -> None:
-    """An empty evidence kind reads back as missing, so writing is refused."""
-    record = stack_records.StackRecord(
-        branch="child",
-        parent=stack_records.StackParent(branch="parent", pull_request=None),
-        base=_SEED,
-        recorded_from=_OTHER,
-        evidence="",
-    )
-
-    with pytest.raises(ValueError, match="round trip"):
+@pytest.mark.parametrize(
+    ("record", "match"),
+    [
+        pytest.param(
+            dataclasses.replace(
+                _COMPLETE_RECORD,
+                parent=stack_records.StackParent(branch=None, pull_request=None),
+            ),
+            "a stack parent names",
+            id="parent-names-nothing",
+        ),
+        pytest.param(
+            dataclasses.replace(
+                _COMPLETE_RECORD,
+                parent=stack_records.StackParent(
+                    branch="bad..branch", pull_request=None
+                ),
+            ),
+            "round trip",
+            id="parent-branch-not-a-ref-component",
+        ),
+        pytest.param(
+            dataclasses.replace(_COMPLETE_RECORD, evidence=""),
+            "round trip",
+            id="empty-evidence-kind",
+        ),
+    ],
+)
+def test_record_values_refuses_a_record_that_would_not_round_trip(
+    record: stack_records.StackRecord, match: str
+) -> None:
+    """A record whose stored form would not read back the same way is refused."""
+    with pytest.raises(ValueError, match=match):
         stack_record_git.record_values(record)
 
 

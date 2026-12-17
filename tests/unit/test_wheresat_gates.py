@@ -354,26 +354,24 @@ def test_a_prefix_building_on_the_landed_path_state_passes() -> None:
     )
 
 
-def test_missing_landed_path_evidence_is_indeterminate() -> None:
-    """Without the landing's path changes the prefix clause cannot clear a range."""
-    case = changed(with_landed_changes(None))
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            changed(with_landed_changes(None)), id="missing-landed-path-evidence"
+        ),
+        pytest.param(
+            changed(with_prefix_changes(REPLAY_RANGE, None)),
+            id="missing-prefix-path-evidence",
+        ),
+    ],
+)
+def test_missing_path_evidence_is_indeterminate(case: Case) -> None:
+    """Without either path read the prefix clause cannot clear a range."""
     assessment = assessment_of(case)
 
     assert not isinstance(assessment, Established), (
         f"missing path evidence must not establish a boundary: {assessment!r}"
-    )
-    assert GateName.REPLAY_RANGE_EXCLUDES_LANDED_WORK in undecided_gates(assessment), (
-        f"gate 7 must be unanswered: {undecided_gates(assessment)}"
-    )
-
-
-def test_missing_prefix_path_evidence_is_indeterminate() -> None:
-    """Without the prefixes' path changes the prefix clause cannot clear a range."""
-    case = changed(with_prefix_changes(REPLAY_RANGE, None))
-    assessment = assessment_of(case)
-
-    assert not isinstance(assessment, Established), (
-        f"missing prefix path evidence must not establish a boundary: {assessment!r}"
     )
     assert GateName.REPLAY_RANGE_EXCLUDES_LANDED_WORK in undecided_gates(assessment), (
         f"gate 7 must be unanswered: {undecided_gates(assessment)}"
