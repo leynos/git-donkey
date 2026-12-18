@@ -60,7 +60,7 @@ dev = [
     "packaging>=25.0,<27",
     "df12-python-lints @ git+https://github.com/leynos/df12-python-lints@v0.2.0",
     "vcrpy>=7.0.0,<9",
-    "crosshair-tool>=0.0.118",
+    "crosshair-tool>=0.0.118,<0.1",
 ]
 
 [tool.ruff]

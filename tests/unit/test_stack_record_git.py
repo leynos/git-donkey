@@ -203,6 +203,42 @@ def test_complete_configuration_decodes_to_every_typed_field() -> None:
     )
 
 
+def test_repeated_configuration_values_are_preserved_for_reconciliation() -> None:
+    """Repeated keys reach the decision layer instead of being silently collapsed."""
+    config = (*_complete_config().items(), ("stackbase", _OTHER))
+
+    fields = stack_record_git.record_fields(config)
+
+    assert ("stackbase", (_SEED, _OTHER)) in fields.repeated_values, (
+        "every repeated value must be retained"
+    )
+
+
+def test_identical_repeated_values_decode_to_the_same_record() -> None:
+    """Repeating one value is not a disagreement and still reads as a record."""
+    config = (*_complete_config().items(), ("stackbase", _SEED))
+
+    fields = stack_record_git.record_fields(config)
+    result = stack_records.reconcile("child", fields, _SEED, branch_exists=True)
+
+    assert result == _COMPLETE_RECORD, (
+        "identical repeats name the same value and reconcile as a record"
+    )
+
+
+def test_conflicting_repeated_values_are_reported_as_malformed() -> None:
+    """A field with disagreeing values is reported rather than resolved by order."""
+    config = (*_complete_config().items(), ("stackbase", _OTHER))
+
+    fields = stack_record_git.record_fields(config)
+    result = stack_records.reconcile("child", fields, _SEED, branch_exists=True)
+
+    assert isinstance(result, stack_records.RecordMalformed), (
+        "disagreeing repeated values must not resolve silently"
+    )
+    assert "stackbase" in result.reason, "the reason names the conflicting field"
+
+
 def _complete_fields() -> stack_records.RecordFields:
     """Return the typed fields a complete birth record decodes to."""
     return stack_records.RecordFields(

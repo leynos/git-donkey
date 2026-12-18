@@ -40,6 +40,7 @@ from tests.unit.stack_store_helpers import (
     RENAMED,
     advance,
     anchor,
+    commit_on,
     delete_branch,
     delete_ref_surgically,
     make_record,
@@ -491,3 +492,122 @@ def _perform_destructive(
         case _:  # pragma: no cover - the parameter list is closed
             msg = f"unknown operation {operation!r}"
             raise AssertionError(msg)
+
+
+def test_creating_a_record_retains_an_incompatible_tombstone_as_a_generation(
+    tmp_path: Path,
+) -> None:
+    """A reused name keeps the old incarnation's tip for its surviving child."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    old_tip = commit_on(repo, CHILD)
+    new_tip = advance(repo)
+    repo.git.update_ref(f"refs/heads/{CHILD}", new_tip)
+    store = make_writer(repo)
+    store.preserve_tip(CHILD, old_tip)
+
+    store.create(make_record(CHILD, new_tip))
+
+    generation = stack_record_git.tombstone_generation_ref_path(CHILD, old_tip)
+    assert store.tombstone(CHILD) is None, (
+        "the primary tombstone is retired beside the live record"
+    )
+    assert store.tombstones(CHILD) == ((generation, old_tip),), (
+        "the incompatible old tip is retained under its generation-qualified ref"
+    )
+    assert repo.git.rev_parse(generation) == old_tip, (
+        "Git names the old tip at the retained generation ref"
+    )
+    assert isinstance(store.read(CHILD), stack_records.StackRecord), (
+        "the new incarnation's record is live"
+    )
+
+
+def test_creating_a_record_retires_a_tombstone_the_new_base_reaches(
+    tmp_path: Path,
+) -> None:
+    """An ancestor tombstone adds nothing once the new branch descends from it."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    new_tip = advance(repo)
+    repo.git.update_ref(f"refs/heads/{CHILD}", new_tip)
+    store = make_writer(repo)
+    store.preserve_tip(CHILD, base)
+
+    store.create(make_record(CHILD, new_tip))
+
+    assert store.tombstone(CHILD) is None, "the compatible tombstone is retired"
+    assert not store.tombstones(CHILD), (
+        "no generation is kept when the new base already reaches the old tip"
+    )
+
+
+def test_preserving_a_divergent_tip_retains_the_previous_tombstone(
+    tmp_path: Path,
+) -> None:
+    """Re-entombing a reused name keeps both incarnations' parent heads."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    old_tip = commit_on(repo, CHILD)
+    new_tip = advance(repo)
+    store = make_writer(repo)
+    store.preserve_tip(CHILD, old_tip)
+
+    store.preserve_tip(CHILD, new_tip)
+
+    generation = stack_record_git.tombstone_generation_ref_path(CHILD, old_tip)
+    assert store.tombstone(CHILD) == new_tip, "the primary names the new tip"
+    assert store.tombstones(CHILD) == (
+        (stack_record_git.tombstone_ref_path(CHILD), new_tip),
+        (generation, old_tip),
+    ), "the old primary is retained as a generation beside the new primary"
+    assert repo.git.rev_parse(generation) == old_tip, (
+        "the generation ref points at the old tip"
+    )
+
+
+def test_preserving_a_descendant_tip_replaces_the_previous_tombstone(
+    tmp_path: Path,
+) -> None:
+    """A later tip that reaches the old one subsumes its tombstone."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    old_tip = commit_on(repo, CHILD)
+    new_tip = commit_on(repo, CHILD)
+    store = make_writer(repo)
+    store.preserve_tip(CHILD, old_tip)
+
+    store.preserve_tip(CHILD, new_tip)
+
+    assert store.tombstone(CHILD) == new_tip, "the primary names the later tip"
+    assert store.tombstones(CHILD) == (
+        (stack_record_git.tombstone_ref_path(CHILD), new_tip),
+    ), "no generation is needed when the new tip reaches the old one"
+
+
+def test_tombstones_lists_the_primary_before_retained_generations(
+    tmp_path: Path,
+) -> None:
+    """The reader's order puts the current tombstone first."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    old_tip = commit_on(repo, CHILD)
+    new_tip = advance(repo)
+    store = make_writer(repo)
+    store.preserve_tip(CHILD, old_tip)
+
+    store.preserve_tip(CHILD, new_tip)
+
+    entries = store.tombstones(CHILD)
+    assert entries[0] == (stack_record_git.tombstone_ref_path(CHILD), new_tip), (
+        "the primary ref is listed first"
+    )
+    assert entries[1] == (
+        stack_record_git.tombstone_generation_ref_path(CHILD, old_tip),
+        old_tip,
+    ), "the retained generation follows"

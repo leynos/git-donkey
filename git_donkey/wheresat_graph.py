@@ -49,6 +49,7 @@ from git_donkey import wheresat_diffs
 from git_donkey._constants import (
     GIT_ANSWERED_NO,
     GIT_ANSWERED_YES,
+    NO_LAZY_FETCH_ENV,
     REF_NAME_FORMAT,
     WHERESAT_OPERATION_NAMESPACE,
 )
@@ -132,10 +133,18 @@ class GitWheresatGraph:
     ----------
     repo : Repo
         Repository to read. This class never writes to it.
+    offline : bool, optional
+        Whether every Git read must refuse a lazy fetch from a promisor remote,
+        so a run promised no network access cannot fetch a missing object.
 
     """
 
     repo: Repo
+    offline: bool = False
+
+    def _git_env(self) -> dict[str, str] | None:
+        """Return the environment additions an offline read needs."""
+        return NO_LAZY_FETCH_ENV if self.offline else None
 
     def resolve(self, rev: str) -> str:
         """Return the full commit object ID for a revision.
@@ -162,6 +171,7 @@ class GitWheresatGraph:
                 "--verify",
                 "--end-of-options",
                 f"{rev}^{{commit}}",
+                env=self._git_env(),
             )
         except GitCommandError as exc:
             reported = failure_line(exc.stderr, exc.status)
@@ -205,6 +215,7 @@ class GitWheresatGraph:
             descendant,
             with_extended_output=True,
             with_exceptions=False,
+            env=self._git_env(),
         )
         if status == GIT_ANSWERED_YES:
             return Ancestry.ANCESTOR
@@ -212,7 +223,7 @@ class GitWheresatGraph:
             question = f"cannot tell whether {ancestor} is an ancestor of {descendant}"
             msg = f"{question}: {failure_line(stderr, status)}"
             raise WheresatGraphError(msg)
-        if is_shallow(self.repo):
+        if is_shallow(self.repo, offline=self.offline):
             return Ancestry.UNKNOWN
         return Ancestry.NOT_ANCESTOR
 
@@ -253,12 +264,13 @@ class GitWheresatGraph:
             right,
             with_extended_output=True,
             with_exceptions=False,
+            env=self._git_env(),
         )
         if status not in {GIT_ANSWERED_YES, GIT_ANSWERED_NO}:
             reported = failure_line(stderr, status)
             msg = f"cannot find the merge bases of {left} and {right}: {reported}"
             raise WheresatGraphError(msg)
-        if is_shallow(self.repo):
+        if is_shallow(self.repo, offline=self.offline):
             msg = (
                 f"cannot trust a merge base of {left} and {right}: {shallow_refusal()}"
             )
@@ -302,12 +314,13 @@ class GitWheresatGraph:
             head,
             with_extended_output=True,
             with_exceptions=False,
+            env=self._git_env(),
         )
         if status not in {GIT_ANSWERED_YES, GIT_ANSWERED_NO}:
             reported = failure_line(stderr, status)
             msg = f"cannot find the fork point of {head} and {upstream_ref}: {reported}"
             raise WheresatGraphError(msg)
-        if is_shallow(self.repo):
+        if is_shallow(self.repo, offline=self.offline):
             msg = (
                 f"cannot trust a fork point of {head} and {upstream_ref}: "
                 f"{shallow_refusal()}"
@@ -355,6 +368,7 @@ class GitWheresatGraph:
             rev,
             with_extended_output=True,
             with_exceptions=False,
+            env=self._git_env(),
         )
         if status == GIT_ANSWERED_NO:
             return None
@@ -395,6 +409,7 @@ class GitWheresatGraph:
             name,
             with_extended_output=True,
             with_exceptions=False,
+            env=self._git_env(),
         )
         if status == GIT_ANSWERED_NO:
             return None
@@ -449,6 +464,7 @@ class GitWheresatGraph:
                 f"{candidate}^{{commit}}",
                 with_extended_output=True,
                 with_exceptions=False,
+                env=self._git_env(),
             )
             if status == GIT_ANSWERED_YES:
                 return candidate
@@ -498,12 +514,13 @@ class GitWheresatGraph:
             rev,
             with_extended_output=True,
             with_exceptions=False,
+            env=self._git_env(),
         )
         if status != GIT_ANSWERED_YES:
             reported = failure_line(stderr, status)
             msg = f"cannot list the history of {rev}: {reported}"
             raise WheresatGraphError(msg)
-        if is_shallow(self.repo):
+        if is_shallow(self.repo, offline=self.offline):
             msg = f"cannot trust the history of {rev}: {shallow_refusal()}"
             raise ShallowHistoryError(msg)
         return tuple(str(output).split())
@@ -558,12 +575,13 @@ class GitWheresatGraph:
             *arguments,
             with_extended_output=True,
             with_exceptions=False,
+            env=self._git_env(),
         )
         if status != GIT_ANSWERED_YES:
             reported = failure_line(stderr, status)
             msg = f"cannot list the commits {exclude}..{include}: {reported}"
             raise WheresatGraphError(msg)
-        if is_shallow(self.repo):
+        if is_shallow(self.repo, offline=self.offline):
             msg = f"cannot trust the range {exclude}..{include}: {shallow_refusal()}"
             raise ShallowHistoryError(msg)
         return tuple(str(output).split())
@@ -579,7 +597,7 @@ class GitWheresatGraph:
         tuple[str, ...]
             The merge commits in the range, oldest first.
         """
-        return merge_commits_in_range(self.repo, base, tip)
+        return merge_commits_in_range(self.repo, base, tip, offline=self.offline)
 
     def tree_of(self, rev: str) -> str:
         """Return the tree object ID of a commit.
@@ -605,6 +623,7 @@ class GitWheresatGraph:
                 "--verify",
                 "--end-of-options",
                 f"{rev}^{{tree}}",
+                env=self._git_env(),
             )
         except GitCommandError as exc:
             reported = failure_line(exc.stderr, exc.status)
@@ -626,7 +645,9 @@ class GitWheresatGraph:
             diff to identify.
 
         """
-        return wheresat_diffs.cumulative_patch_identifier(self.repo, base, tip)
+        return wheresat_diffs.cumulative_patch_identifier(
+            self.repo, base, tip, offline=self.offline
+        )
 
     def changed_paths(self, base: str, tip: str) -> cabc.Mapping[str, PathChange]:
         """Return each changed path's state before and after ``base..tip``.
@@ -641,7 +662,7 @@ class GitWheresatGraph:
             where the path is absent.
 
         """
-        return wheresat_diffs.changed_paths(self.repo, base, tip)
+        return wheresat_diffs.changed_paths(self.repo, base, tip, offline=self.offline)
 
     def is_reachable_from_durable_ref(self, commit: str) -> bool:
         """Return whether any ref outside the evidence namespace reaches it.
@@ -675,6 +696,7 @@ class GitWheresatGraph:
             REF_NAME_FORMAT,
             with_extended_output=True,
             with_exceptions=False,
+            env=self._git_env(),
         )
         if status != GIT_ANSWERED_YES:
             reported = failure_line(stderr, status)
@@ -715,7 +737,7 @@ class GitWheresatGraph:
             or read its state.
 
         """
-        return worktree_state(self.repo, branch)
+        return worktree_state(self.repo, branch, offline=self.offline)
 
     def _remote_tracking_candidates(self, branch: str) -> tuple[str, ...]:
         """Return the ref names ``branch`` could be known by, in the order tried.

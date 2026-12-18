@@ -129,8 +129,8 @@ def test_a_record_that_names_a_branch_leaves_the_search_to_answer() -> None:
     assert identified.faults == (), "a record naming a branch is not a fault"
 
 
-def test_a_record_that_cannot_be_read_does_not_fault_the_ladder() -> None:
-    """The collection phase reports a broken record; the ladder must not also."""
+def test_a_record_that_cannot_be_read_carries_a_fault_and_still_walks() -> None:
+    """A failed record read is a fault that survives even if collection reads later."""
     forge = Forge(
         payloads={
             CHILD_IDENTITY: child_payload(),
@@ -158,11 +158,15 @@ def test_a_record_that_cannot_be_read_does_not_fault_the_ladder() -> None:
     )
 
     assert records.reads == [CHILD_BRANCH], "the ladder reads the record it was handed"
-    assert identified.faults == (), (
-        "one unusable record is reported once, by the rung that owns it"
+    assert identified.faults, (
+        "the failed identification read must remain a reported fault"
+    )
+    assert "anchor disagrees" in identified.faults[0], "the failure reason is retained"
+    assert identified.error_kind == "git_command_error", (
+        "the read failure kind is retained"
     )
     assert identified.parent is not None, (
-        "a record that could not be read should send the walk to the rungs below"
+        "the walk still falls through to the lower rungs after the failed read"
     )
 
 

@@ -32,6 +32,7 @@ import dataclasses
 import re
 import typing as typ
 
+import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from git_donkey import (
@@ -42,13 +43,18 @@ from git_donkey import (
 )
 from tests import git_repo_helpers
 from tests.integration import wheresat_helpers, wheresat_scenarios
-from tests.integration.wheresat_fingerprint import EVIDENCE_NAMESPACE, Fingerprint
+from tests.integration.wheresat_fingerprint import (
+    EVIDENCE_NAMESPACE,
+    Fingerprint,
+    in_namespace,
+)
 from tests.integration.wheresat_helpers import (
     CHILD,
     WheresatRun,
     anchor,
     configuration,
     reading,
+    require_stream_snapshot,
 )
 from tests.integration.wheresat_scenarios import PULL_REQUEST, Journey
 from tests.output_assertions import require_line
@@ -56,7 +62,13 @@ from tests.output_assertions import require_line
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
+    from syrupy.assertion import SnapshotAssertion
+
+pytestmark = [
+    pytest.mark.timeout(120),
+    pytest.mark.usefixtures("_fixed_commit_dates"),
+]
+
 
 _BACKUP_REF: typ.Final = wheresat_records.backup_ref(CHILD)
 """Ref a run advises creating before it replays the child's work."""
@@ -181,21 +193,6 @@ def _replay(scenario: WheresatJourney) -> tuple[str, ...]:
         f"{_reported(scenario).stdout}"
     )
     return rows[0]
-
-
-def _in_namespace(print_of: Fingerprint, namespace: str) -> list[str]:
-    """Return the refs of ``print_of`` that live under ``namespace``.
-
-    Returns
-    -------
-    list[str]
-        The ``git for-each-ref`` lines for those refs, so two readings of one
-        namespace are compared as the commits they name and not only as names.
-
-    """
-    return sorted(
-        ref for ref in print_of.refs if ref.split(" ")[0].startswith(namespace)
-    )
 
 
 def _short(commit: str) -> str:
@@ -447,42 +444,57 @@ def history_is_shallow(scenario: WheresatJourney, tmp_path: Path) -> None:
 
 
 @when("I run git wheresat")
-def run_wheresat(scenario: WheresatJourney, capsys: pytest.CaptureFixture[str]) -> None:
+def run_wheresat(
+    scenario: WheresatJourney,
+    capsys: pytest.CaptureFixture[str],
+    snapshot: SnapshotAssertion,
+) -> None:
     """Run the command on the branch the journey's working tree holds."""
-    scenario.runs.append(scenario.journey.run(wheresat.WheresatOptions(), capsys))
+    run = scenario.journey.run(wheresat.WheresatOptions(), capsys)
+    scenario.runs.append(run)
+    require_stream_snapshot(run, snapshot)
 
 
 @when("I run git wheresat, naming the parent pull request")
 def run_wheresat_naming_the_parent(
     scenario: WheresatJourney,
     capsys: pytest.CaptureFixture[str],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Run the command with the parent pull request named on the command line."""
     options = wheresat.WheresatOptions(parent=PULL_REQUEST)
+    run = scenario.journey.run(options, capsys)
+    scenario.runs.append(run)
 
-    scenario.runs.append(scenario.journey.run(options, capsys))
+    require_stream_snapshot(run, snapshot)
 
 
 @when("I run git wheresat, naming the parent pull request, with deep scanning enabled")
 def run_wheresat_naming_the_parent_deeply(
     scenario: WheresatJourney,
     capsys: pytest.CaptureFixture[str],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Run the command naming the parent and asking for the content comparison."""
     options = wheresat.WheresatOptions(parent=PULL_REQUEST, deep=True)
+    run = scenario.journey.run(options, capsys)
+    scenario.runs.append(run)
 
-    scenario.runs.append(scenario.journey.run(options, capsys))
+    require_stream_snapshot(run, snapshot)
 
 
 @when("I run git wheresat with deep scanning enabled")
 def run_wheresat_deeply(
     scenario: WheresatJourney,
     capsys: pytest.CaptureFixture[str],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Run the command asking for the content comparison, naming no parent."""
     options = wheresat.WheresatOptions(deep=True)
+    run = scenario.journey.run(options, capsys)
+    scenario.runs.append(run)
 
-    scenario.runs.append(scenario.journey.run(options, capsys))
+    require_stream_snapshot(run, snapshot)
 
 
 @then("the report names the recorded commit as the exclusive replay boundary")
@@ -743,7 +755,7 @@ def nothing_but_evidence_changed(scenario: WheresatJourney) -> None:
         f"repository moved: {differences}"
     )
     for namespace in ("refs/heads/", "refs/tags/", "refs/remotes/"):
-        assert _in_namespace(before, namespace) == _in_namespace(after, namespace), (
+        assert in_namespace(before, namespace) == in_namespace(after, namespace), (
             f"expected no ref under {namespace} to move"
         )
 

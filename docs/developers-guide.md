@@ -462,15 +462,16 @@ branch's parent and replay boundary. Its modules are split by direction:
 - `git_donkey.stack_record_ports` holds the reader protocol and the bounded
   `StackRecordError` and `StackRecordConflictError` classes, so a domain module
   can type a reader or catch a failed read without importing GitPython.
-- `git_donkey.stack_store` is the read boundary: it lists anchors and
-  tombstones and parses the configuration section. `git wheresat` holds a
-  `GitStackRecordReader` on its default path, and the writers extend it so
-  every command reads through one interface.
+- `git_donkey.stack_store` is the read boundary: it lists anchors, primary
+  tombstones, and retained tombstone generations, and parses the configuration
+  section. `git wheresat` holds a `GitStackRecordReader` on its default path,
+  and the writers extend it so every command reads through one interface.
 - `git_donkey.stack_writes` is the write boundary: create, refresh, preserve,
-  clear, and the tombstone retirement a create performs. `git donkey` creates
-  records at birth, `git plonk --hard` preserves and clears them, and
-  `git wheresat --record` refreshes an existing record through
-  `wheresat_refs.GitWheresatRefWriter`.
+  clear, and the tombstone retirement a create performs; an incompatible
+  earlier tombstone is retained under a generation-qualified ref before the
+  primary ref is replaced or retired. `git donkey` creates records at birth,
+  `git plonk --hard` preserves and clears them, and `git wheresat --record`
+  refreshes an existing record through `wheresat_refs.GitWheresatRefWriter`.
 - `git_donkey.stack_record_lock` owns the advisory lock the writers hold,
   placed in the repository's common directory so every linked worktree contends
   for the same lock. Every module that mutates a record acquires it through

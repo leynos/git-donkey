@@ -24,6 +24,7 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
+import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from git_donkey import stack_record_git, stack_records, wheresat
@@ -36,6 +37,7 @@ from tests.integration.wheresat_helpers import (
     configuration,
     forget_anchor,
     reading,
+    require_stream_snapshot,
     run_wheresat_in,
     stacked_child,
 )
@@ -43,9 +45,14 @@ from tests.integration.wheresat_helpers import (
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
+    from syrupy.assertion import SnapshotAssertion
 
     from tests.integration.wheresat_fingerprint import Fingerprint
+
+pytestmark = [
+    pytest.mark.timeout(120),
+    pytest.mark.usefixtures("_fixed_commit_dates"),
+]
 
 
 _RECORDED_FROM: typ.Final = stack_record_git.RecordKey.RECORDED_FROM.value
@@ -180,6 +187,7 @@ def parent_cannot_be_replayed_onto_itself(tmp_path: Path) -> RecordScenario:
 def run_with_recording(
     scenario: RecordScenario,
     capsys: pytest.CaptureFixture[str],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Run ``git wheresat --record`` from the child's worktree, naming no expectation.
 
@@ -187,40 +195,40 @@ def run_with_recording(
     ``--branch``: it asks about the branch the current directory holds, exactly as
     a user standing on the branch would.
     """
-    scenario.runs.append(
-        run_wheresat_in(
-            scenario.checkout,
-            wheresat.WheresatOptions(record=True),
-            capsys,
-        )
+    run = run_wheresat_in(
+        scenario.checkout,
+        wheresat.WheresatOptions(record=True),
+        capsys,
     )
+    scenario.runs.append(run)
+    require_stream_snapshot(run, snapshot)
 
 
 @when("I run git wheresat with recording enabled and the expected old value")
 def run_with_recording_and_the_expectation(
     scenario: RecordScenario,
     capsys: pytest.CaptureFixture[str],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Run ``git wheresat --record --expected-old`` naming the anchored boundary.
 
     The expectation is the boundary the record attests, which is what the anchor
     ref holds: naming it is the user saying which value the write may replace.
     """
-    scenario.runs.append(
-        run_wheresat_in(
-            scenario.checkout,
-            wheresat.WheresatOptions(
-                record=True, expected_old=scenario.checkout.boundary
-            ),
-            capsys,
-        )
+    run = run_wheresat_in(
+        scenario.checkout,
+        wheresat.WheresatOptions(record=True, expected_old=scenario.checkout.boundary),
+        capsys,
     )
+    scenario.runs.append(run)
+    require_stream_snapshot(run, snapshot)
 
 
 @when("I run git wheresat with recording enabled for parent")
 def run_with_recording_for_the_parent(
     scenario: RecordScenario,
     capsys: pytest.CaptureFixture[str],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Run ``git wheresat --record`` from the checkout, asking about the parent.
 
@@ -228,14 +236,14 @@ def run_with_recording_for_the_parent(
     made from the checkout, which is where the command reads its repository from
     when it was not started on the branch under question.
     """
-    scenario.runs.append(
-        run_wheresat_in(
-            scenario.checkout,
-            wheresat.WheresatOptions(branch=PARENT, onto=PARENT, record=True),
-            capsys,
-            where="checkout",
-        )
+    run = run_wheresat_in(
+        scenario.checkout,
+        wheresat.WheresatOptions(branch=PARENT, onto=PARENT, record=True),
+        capsys,
+        where="checkout",
     )
+    scenario.runs.append(run)
+    require_stream_snapshot(run, snapshot)
 
 
 @then("git wheresat succeeds")

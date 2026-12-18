@@ -66,6 +66,7 @@ from tests.integration.wheresat_helpers import (
     Where,
     WheresatScenario,
     reading,
+    require_stream_snapshot,
     run_wheresat_in,
     stacked_child,
 )
@@ -75,14 +76,23 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from git import Repo
+    from syrupy.assertion import SnapshotAssertion
 
     from tests.integration.wheresat_scenarios import Journey
     from tests.observability_helpers import RecordingRecorder
 
-pytestmark = pytest.mark.timeout(120)
+pytestmark = [
+    pytest.mark.timeout(120),
+    pytest.mark.usefixtures("_fixed_commit_dates"),
+]
+
 
 _TRACKED: typ.Final = "README.md"
 """Tracked file the dirt and the conflicting edits are made to."""
+
+
+_REFUSAL_CANDIDATES: typ.Final = 2
+"""Derived candidates the refusal vector evaluates: fork-point and merge-base."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -449,6 +459,7 @@ class TestThePathsTheVectorsReach:
         answerable: Journey,
         capsys: pytest.CaptureFixture[str],
         recording_recorder: RecordingRecorder,
+        snapshot: SnapshotAssertion,
     ) -> None:
         """``--no-fetch`` is what stops the fetch, and no ref stands in its place.
 
@@ -482,6 +493,7 @@ class TestThePathsTheVectorsReach:
             "that may fetch, so run once without --no-fetch to fill it",
             context="git wheresat stdout",
         )
+        require_stream_snapshot(run, snapshot)
         assert before.refs == after.refs, "and nothing is written in the head's place"
         assert not before.differences(after), (
             "and the repository is left as it was found"
@@ -601,6 +613,7 @@ class TestThePathsTheVectorsReach:
     def test_a_refused_run_names_its_gate_and_prints_no_replay_command(
         scenario: WheresatScenario,
         capsys: pytest.CaptureFixture[str],
+        snapshot: SnapshotAssertion,
     ) -> None:
         """A refusal says which gate refused, and offers nothing to run.
 
@@ -613,15 +626,18 @@ class TestThePathsTheVectorsReach:
         run = run_wheresat_in(scenario, vector.options, capsys, where=vector.where)
         gate = wheresat_records.GateName.REPLAY_RANGE_NON_EMPTY.value
 
-        # The gate table renders one row per gate and one detail line under it,
-        # so the row is pinned as that whole line rather than by its fields:
-        # a padded row and an unpadded one are different reports.
+        # Each candidate is evaluated and rendered separately, and this refusal
+        # has two derived candidates (fork-point and merge-base), so the gate
+        # row appears once per candidate. The whole stream snapshot below pins
+        # the complete report, including that count.
         row = f"  {'failed':<15} {gate}"
 
-        assert run.stdout.splitlines().count(row) >= 1, (
-            f"expected {gate} to be reported as failed, got:\n{run.stdout}"
+        assert run.stdout.splitlines().count(row) == _REFUSAL_CANDIDATES, (
+            f"expected {gate} to be reported as failed once per candidate, "
+            f"got:\n{run.stdout}"
         )
         assert "git rebase --onto" not in run.stdout, "a refusal offers nothing to run"
+        require_stream_snapshot(run, snapshot)
 
 
 class TestWarnedStates:
@@ -631,6 +647,7 @@ class TestWarnedStates:
     def test_a_dirty_worktree_is_warned_about_and_left_alone(
         dirtied: WheresatScenario,
         capsys: pytest.CaptureFixture[str],
+        snapshot: SnapshotAssertion,
     ) -> None:
         """Uncommitted changes warn, do not decide, and are still there afterwards.
 
@@ -651,6 +668,7 @@ class TestWarnedStates:
             "replay can run there until they are committed or stashed",
             context="git wheresat stdout",
         )
+        require_stream_snapshot(run, snapshot)
         assert not before.differences(reading(dirtied)), (
             "and the worktree is left exactly as it was"
         )
@@ -664,6 +682,7 @@ class TestWarnedStates:
     def test_a_stopped_rebase_is_warned_about_and_left_running(
         rebasing: WheresatScenario,
         capsys: pytest.CaptureFixture[str],
+        snapshot: SnapshotAssertion,
     ) -> None:
         """A stopped rebase warns, does not decide, and is still stopped afterwards.
 
@@ -693,6 +712,7 @@ class TestWarnedStates:
             "replay can run there until they are committed or stashed",
             context="git wheresat stdout",
         )
+        require_stream_snapshot(run, snapshot)
         assert not before.differences(reading(rebasing)), (
             "and the rebase is left running where it was"
         )

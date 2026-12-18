@@ -455,7 +455,7 @@ def test_a_create_interrupted_while_retiring_a_tombstone_removes_what_it_wrote(
     store.preserve_tip(CHILD, base)
 
     def interrupt_retirement(
-        _writer: stack_writes.GitStackRecordWriter, _: str
+        _writer: stack_writes.GitStackRecordWriter, _branch: str, _base: str
     ) -> None:
         """Stand in for a Ctrl-C during the tombstone's retirement."""
         raise KeyboardInterrupt

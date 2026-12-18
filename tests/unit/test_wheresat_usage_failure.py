@@ -45,49 +45,49 @@ def test_a_refused_run_records_one_bounded_error_observation(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """An unresolved branch is recorded as one failure with the error verdict."""
-    repo = git_repo_helpers.seed_repo(tmp_path / "repo")
-    options = wheresat.WheresatOptions(
-        branch=_ABSENT_BRANCH, onto="main", json=True, offline=True
-    )
+    with git_repo_helpers.seed_repo(tmp_path / "repo") as repo:
+        options = wheresat.WheresatOptions(
+            branch=_ABSENT_BRANCH, onto="main", json=True, offline=True
+        )
 
-    exit_code = _recorded(repo, options)
+        exit_code = _recorded(repo, options)
 
-    assert exit_code == wheresat_report.EXIT_USAGE, (
-        "a branch that does not resolve is a usage failure"
-    )
-    observations = list(recording_recorder.observations)
-    assert len(observations) == 1, (
-        f"a refused run records one observation, got {observations}"
-    )
-    observation = observations[0]
-    assert observation.operation == "boundary_assessment", (
-        "the refusal is recorded under the assessment operation"
-    )
-    assert observation.outcome == "failure", "the refusal is a failure outcome"
-    assert observation.verdict == wheresat_report.ERROR_VERDICT, (
-        "the observation carries the same error verdict the envelope prints"
-    )
-    assert observation.error_kind == "usage_refusal", (
-        "the refusal is labelled with the bounded usage class"
-    )
-    assert not observation.attributes().keys() - {
-        "operation",
-        "outcome",
-        "verdict",
-        "error_kind",
-    }, f"no other label is set on a refusal, got {observation.attributes()}"
-    assert not recording_recorder.leaked_details((
-        _ABSENT_BRANCH,
-        str(repo.working_tree_dir),
-        "cannot resolve",
-    )), "no branch, path, or message text reaches the record"
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["verdict"] == observation.verdict, (
-        "the envelope and the observation report one verdict word"
-    )
-    assert _ABSENT_BRANCH in payload["error"], (
-        "the message the person reads still names the branch that did not resolve"
-    )
+        assert exit_code == wheresat_report.EXIT_USAGE, (
+            "a branch that does not resolve is a usage failure"
+        )
+        observations = list(recording_recorder.observations)
+        assert len(observations) == 1, (
+            f"a refused run records one observation, got {observations}"
+        )
+        observation = observations[0]
+        assert observation.operation == "boundary_assessment", (
+            "the refusal is recorded under the assessment operation"
+        )
+        assert observation.outcome == "failure", "the refusal is a failure outcome"
+        assert observation.verdict == wheresat_report.ERROR_VERDICT, (
+            "the observation carries the same error verdict the envelope prints"
+        )
+        assert observation.error_kind == "usage_refusal", (
+            "the refusal is labelled with the bounded usage class"
+        )
+        assert not observation.attributes().keys() - {
+            "operation",
+            "outcome",
+            "verdict",
+            "error_kind",
+        }, f"no other label is set on a refusal, got {observation.attributes()}"
+        assert not recording_recorder.leaked_details((
+            _ABSENT_BRANCH,
+            str(repo.working_tree_dir),
+            "cannot resolve",
+        )), "no branch, path, or message text reaches the record"
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["verdict"] == observation.verdict, (
+            "the envelope and the observation report one verdict word"
+        )
+        assert _ABSENT_BRANCH in payload["error"], (
+            "the message the person reads still names the branch that did not resolve"
+        )
 
 
 def test_a_refusal_kind_is_declared_bounded() -> None:

@@ -89,12 +89,22 @@ commit as `stackBase`. It exists to keep that commit reachable, so `git gc`
 cannot collect the object a surviving child depends on. It is the reachability
 anchor and nothing more.
 
-A tombstone is the ref `refs/stack-tombstones/<encoded-branch>`, alone. It
-names the tip the branch had when it was deleted, and it carries no
+The primary tombstone is the ref `refs/stack-tombstones/<encoded-branch>`,
+alone. It names the tip the branch had when it was deleted, and it carries no
 configuration of its own: `git plonk` writes the tombstone _before_ it deletes
 the branch, while the branch still names that tip, so the tombstone
 deliberately holds nothing but the commit and leaves the live record and its
 section to be cleared once the deletion has happened.
+
+When a reused branch name produces a tip that does not descend from the tip
+already held, the earlier tip is retained at
+`refs/stack-tombstone-generations/<encoded-branch>/<tip>` before the primary
+ref is replaced or retired. A retired primary ref is removed so a live record
+and the primary tombstone never coexist, while the generation ref keeps the
+earlier incarnation as evidence for a child stacked on it. Generations are
+archived history rather than live state: they may coexist with a live record or
+a newer primary tombstone, and each expires under the retention window from its
+own reflog.
 
 `<encoded-branch>` is the branch name percent-encoded into a single ref path
 component: `%` becomes `%25`, then `/` becomes `%2F`, so a branch named
@@ -150,11 +160,14 @@ remote-tracking spelling reaches no reader from here.
   concurrent writer loses rather than silently overwriting.
 - **Death — `git plonk`.** Before deleting a branch it preserves that branch's
   tip by writing `refs/stack-tombstones/<encoded-branch>`, deletes the branch,
-  and clears the live record once the branch has gone. On every completed run —
-  every mode but `--soft`, which leaves Git state untouched — it sweeps records
-  orphaned by a plain `git branch -d`, and prunes tombstones older than the
-  retention window. Cleanup is already plonk's job; this makes it the garbage
-  collector for the stack namespace too.
+  and clears the live record once the branch has gone. An earlier primary tip
+  the new one does not reach is first retained at
+  `refs/stack-tombstone-generations/<encoded-branch>/<tip>`, so reusing a
+  branch name does not discard the parent head an older child still needs. On
+  every completed run — every mode but `--soft`, which leaves Git state
+  untouched — it sweeps records orphaned by a plain `git branch -d`, and prunes
+  tombstones older than the retention window. Cleanup is already plonk's job;
+  this makes it the garbage collector for the stack namespace too.
 
 A branch with no record of its own is still entombed. That is the common case,
 not an edge case: a parent created from the trunk is not itself stacked, so it
@@ -234,6 +247,9 @@ reads a reflog and the reflog was deleted with the branch.
 Preserving every incarnation a branch's reflog held would need one ref per
 incarnation and an expiry policy per ref, for a case — recovering a superseded
 force-push of a deleted parent — that a pull request's head ref covers better.
+An incompatible earlier tombstone is retained as a generation instead, because
+a reused branch name can leave a surviving child whose boundary descends only
+through the earlier incarnation.
 
 ## Operational notes
 
@@ -300,14 +316,18 @@ and prune, run against a real temporary repository. After every step it reads
 `refs/heads/`, `refs/stack-bases/`, and `refs/stack-tombstones/` in one
 `for-each-ref` (decoding each record ref's component) and the `branch.*`
 sections in one `config --list`, reconciles them, and asserts that for any
-branch exactly one of the three states holds — no record, a live record, or a
-tombstone — that the records whose branch has gone are exactly the orphans the
-store reports, and that the subset invariant still holds. Its `start` rule
-reaches a tombstone, a refresh, and an orphan before the first step is
-generated, because the generator does not reach them reliably: a generated step
-draws one of a subset of the enabled rules, and over twenty runs a refresh was
-reached in fifteen of them. The negative control is a record written beside a
-tombstone by hand, which the exclusivity check must reject.
+branch exactly one of the three primary states holds — no record, a live
+record, or a primary tombstone — that the records whose branch has gone are
+exactly the orphans the store reports, and that the subset invariant still
+holds. Retained generation tombstones are archived evidence outside that
+exclusivity check and may coexist with either state; the generation retention
+tests in `test_stack_store.py` and `test_stack_store_clearing.py` cover their
+creation and expiry. Its `start` rule reaches a tombstone, a refresh, and an
+orphan before the first step is generated, because the generator does not reach
+them reliably: a generated step draws one of a subset of the enabled rules, and
+over twenty runs a refresh was reached in fifteen of them. The negative control
+is a record written beside a tombstone by hand, which the exclusivity check
+must reject.
 
 The four ways a record write is refused — the store's conflict class, its base
 error, the ``ValueError`` its ref-path validation raises, and an unwrapped

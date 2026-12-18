@@ -26,7 +26,7 @@ import typing as typ
 
 from git import GitCommandError
 
-from git_donkey import helpers, stack_record_ports, stack_writes
+from git_donkey import helpers, stack_record_faults, stack_record_ports, stack_writes
 from git_donkey.plonk_adapters import _GitWorktreeAdapter
 from git_donkey.plonk_records import (
     _SKIP_REASON_LABELS,
@@ -211,7 +211,7 @@ def _preserve_tip(
         _record_failure(
             "stack_record_entomb",
             state.mode,
-            error_kind=stack_writes.refusal_kind(exc),
+            error_kind=stack_record_faults.refusal_kind(exc),
         )
         helpers._eprint(
             f"{GIT_PLONK_PREFIX}: failed to preserve the tip of '{branch_name}': {exc}"
@@ -219,6 +219,18 @@ def _preserve_tip(
         return exc
     _record_step("stack_record_entomb", "success", state.mode)
     return None
+
+
+def _failure_detail(exc: BaseException) -> str:
+    """Return the most specific message Git reported for a failure."""
+    if isinstance(exc, GitCommandError):
+        stderr = exc.stderr
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
+        lines = (stderr or "").strip().splitlines()
+        if lines:
+            return lines[0]
+    return str(exc)
 
 
 def _clear_record(
@@ -258,15 +270,19 @@ def _clear_record(
     branch_name = removable.candidate.branch_name
     try:
         state.records.clear_orphan_record(branch_name)
-    except (stack_record_ports.StackRecordError, ValueError) as exc:
+    except (
+        GitCommandError,
+        stack_record_ports.StackRecordError,
+        ValueError,
+    ) as exc:
         _record_failure(
             "stack_record_sweep",
             state.mode,
-            error_kind=stack_writes.refusal_kind(exc),
+            error_kind=stack_record_faults.refusal_kind(exc),
         )
         helpers._eprint(
             f"{GIT_PLONK_PREFIX}: the record of '{branch_name}' could not be "
-            f"cleared after its deletion: {exc}"
+            f"cleared after its deletion: {_failure_detail(exc)}"
         )
         return False
     return True
@@ -312,22 +328,24 @@ def _delete_candidate_branch(
         state.handled_branches.add(branch_name)
         return _CandidateOutcome(branch_removed=True, entombed=True)
 
+    assessed = candidate.commit_id
     tip = state.records.branch_tip(branch_name)
-    if tip is None:
-        # The branch has already gone, so there is no tip to preserve and
-        # nothing here to delete; the run reports the deletion it could not do.
+    moved = assessed is not None and tip != assessed
+    if tip is None or moved:
+        # A branch already gone has no tip to preserve, and a branch that moved
+        # after preflight would preserve a commit this run did not assess. Both
+        # refuse the deletion and leave the branch and its live record untouched.
         _record_failure("branch_deletion", state.mode, error_kind="git_command_error")
         return _CandidateOutcome(branch_deletion_failed=True)
     refusal = _preserve_tip(removable, tip, state)
     if refusal is not None:
         return _CandidateOutcome(entomb_failed=True)
 
-    # The deletion is conditioned on the tip the tombstone just preserved, not
-    # on the commit the sweep recorded. The branch can move between the two
-    # reads, and conditioning on the recorded commit would let the branch move
-    # away and back so the deletion removes a commit the tombstone does not hold.
-    # A branch that gained commits after the sweep is still refused by the
-    # preflight, which compares its current state with the recorded identity.
+    # The deletion is conditioned on the tip the tombstone just preserved, and
+    # that tip is required to be the commit this candidate was assessed at. The
+    # preflight checked the worktree, but the branch can move after it; the
+    # boundary check above ensures the tombstone and the deleted commit are the
+    # assessed one rather than an unassessed move.
     if not adapter.delete_branch(branch_name, expected_commit=tip):
         _record_failure("branch_deletion", state.mode, error_kind="git_command_error")
         return _CandidateOutcome(branch_deletion_failed=True, entombed=True)
@@ -550,7 +568,7 @@ def _swept(
         return records.sweep(orphans)
     except (stack_record_ports.StackRecordError, GitCommandError, ValueError) as exc:
         _record_failure(
-            "stack_record_sweep", mode, error_kind=stack_writes.refusal_kind(exc)
+            "stack_record_sweep", mode, error_kind=stack_record_faults.refusal_kind(exc)
         )
         helpers._die(GIT_PLONK_PREFIX, f"the stack record sweep failed: {exc}", 1)
 
@@ -598,7 +616,7 @@ def _sweep_orphans(
         orphans = records.orphans()
     except (stack_record_ports.StackRecordError, GitCommandError, ValueError) as exc:
         _record_failure(
-            "stack_record_sweep", mode, error_kind=stack_writes.refusal_kind(exc)
+            "stack_record_sweep", mode, error_kind=stack_record_faults.refusal_kind(exc)
         )
         helpers._die(GIT_PLONK_PREFIX, f"listing the stack records failed: {exc}", 1)
     if not orphans:
@@ -648,7 +666,7 @@ def _prune_tombstones(
         pruned = tuple(records.expired(expire) if dry_run else records.prune(expire))
     except (stack_record_ports.StackRecordError, GitCommandError, ValueError) as exc:
         _record_failure(
-            "stack_record_prune", mode, error_kind=stack_writes.refusal_kind(exc)
+            "stack_record_prune", mode, error_kind=stack_record_faults.refusal_kind(exc)
         )
         helpers._die(GIT_PLONK_PREFIX, f"pruning tombstones failed: {exc}", 1)
     if not pruned:

@@ -24,6 +24,7 @@ import typing as typ
 
 from git import GitCommandError, Repo
 
+from git_donkey._constants import NO_LAZY_FETCH_ENV
 from git_donkey.wheresat_errors import WheresatGraphError, failure_line
 
 _SHALLOW_REFUSAL: typ.Final = (
@@ -33,7 +34,7 @@ _SHALLOW_REFUSAL: typ.Final = (
 """Why a history question is refused in a shallow repository."""
 
 
-def is_shallow(repo: Repo) -> bool:
+def is_shallow(repo: Repo, *, offline: bool = False) -> bool:
     """Return whether a graft cuts Git's traversal short.
 
     The question is asked afresh at every call rather than remembered from the
@@ -47,6 +48,8 @@ def is_shallow(repo: Repo) -> bool:
     ----------
     repo : Repo
         Repository whose graft is read.
+    offline : bool, optional
+        Whether Git must refuse a lazy fetch from a promisor remote.
 
     Returns
     -------
@@ -60,7 +63,10 @@ def is_shallow(repo: Repo) -> bool:
 
     """
     try:
-        answer = repo.git.rev_parse("--is-shallow-repository")
+        answer = repo.git.rev_parse(
+            "--is-shallow-repository",
+            env=NO_LAZY_FETCH_ENV if offline else None,
+        )
     except GitCommandError as exc:
         reported = failure_line(exc.stderr, exc.status)
         msg = f"cannot tell whether the history is shallow: {reported}"

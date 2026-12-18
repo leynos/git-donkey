@@ -304,9 +304,22 @@ class WheresatWrites:
             because the user named the base the branch was cut from.
 
         """
-        match self.context.records.read(branch):
-            case stack_records.StackRecord() as record:
-                return record
+        try:
+            record = self.context.records.read(branch)
+        except stack_record_ports.StackRecordError as exc:
+            _observe(
+                _RECORD_OPERATION,
+                "rejected",
+                error_kind="stack_record_malformed",
+            )
+            reason = (
+                f"the stack record for {branch!r} cannot be read, so it "
+                f"cannot be refreshed: {exc}"
+            )
+            raise WheresatUsageError(reason) from exc
+        match record:
+            case stack_records.StackRecord() as found:
+                return found
             case stack_records.RecordAbsent():
                 reason = (
                     f"the branch {branch!r} has no stack record to refresh; a "

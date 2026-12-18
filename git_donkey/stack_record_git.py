@@ -15,14 +15,12 @@ See ``docs/stack-records.md`` for the contract and
 
 from __future__ import annotations
 
+import collections.abc as cabc
 import enum
 import re
 import typing as typ
 
 from git_donkey import stack_records
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
 
 RECORD_VERSION: typ.Final = "v1"
 """Version prefix on every value, so a later revision can extend the grammar."""
@@ -32,6 +30,16 @@ BASE_NAMESPACE: typ.Final = "refs/stack-bases"
 
 TOMBSTONE_NAMESPACE: typ.Final = "refs/stack-tombstones"
 """Ref namespace that preserves the tip of a deleted branch."""
+
+TOMBSTONE_GENERATIONS_NAMESPACE: typ.Final = "refs/stack-tombstone-generations"
+"""Ref namespace that preserves earlier tombstone incarnations.
+
+A branch name can be reused after its previous incarnation was deleted, and a
+child of that earlier incarnation may still need its parent's tip. The primary
+tombstone ref is kept for the incumbent interpretation, while a disputed
+earlier tip is moved here under a ref keyed by the branch and the tip, so the
+evidence of both incarnations survives until its own retention window ends.
+"""
 
 
 class RecordKey(enum.StrEnum):
@@ -265,6 +273,46 @@ def tombstone_ref_path(branch: str) -> str:
     return _ref_path(TOMBSTONE_NAMESPACE, branch)
 
 
+def tombstone_generation_ref_path(branch: str, tip: str) -> str:
+    """Return the generation-qualified tombstone ref for ``branch`` at ``tip``.
+
+    The branch name is encoded into one path component and the full object ID
+    is the leaf below it, so one branch's earlier incarnation cannot collide
+    with another branch's. A tombstone generation is immutable: the same tip
+    always names the same ref, and a different tip always names a different
+    one.
+
+    Parameters
+    ----------
+    branch : str
+        Branch whose earlier tombstone is retained.
+    tip : str
+        Full object ID the earlier tombstone preserved.
+
+    Returns
+    -------
+    str
+        The generation-qualified tombstone ref path.
+
+    Raises
+    ------
+    ValueError
+        If the branch name would be unsafe in a ref path, or ``tip`` is not a
+        full object ID.
+
+    Examples
+    --------
+    >>> tombstone_generation_ref_path("feature/child", "a" * 40)
+    'refs/stack-tombstone-generations/feature%2Fchild/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+
+    """
+    encoded_branch = encode_ref_component(branch)
+    if not stack_records.is_object_id(tip):
+        msg = f"a tombstone generation needs a full object ID, got {tip!r}"
+        raise ValueError(msg)
+    return f"{TOMBSTONE_GENERATIONS_NAMESPACE}/{encoded_branch}/{tip}"
+
+
 def parse_parent(value: str) -> stack_records.StackParent | None:
     """Parse ``v1:branch:<name>`` or ``v1:pr:<owner>/<repo>#<n>``.
 
@@ -324,42 +372,64 @@ def render_parent(parent: stack_records.StackParent) -> str:
     raise ValueError(msg)
 
 
-def record_fields(config: cabc.Mapping[str, str]) -> stack_records.RecordFields:
+def record_fields(
+    config: cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]],
+) -> stack_records.RecordFields:
     """Decode a branch configuration section into typed record fields.
 
     The lookup is case-insensitive because Git lower-cases variable names on
     read. Keys the record does not name are ignored, so an unrelated setting in
-    the same section is not mistaken for a record.
+    the same section is not mistaken for a record. Repeated keys are preserved
+    in ``repeated_values`` so reconciliation can reject a field whose values
+    disagree instead of silently resolving it by keeping the last value.
 
     Parameters
     ----------
-    config : cabc.Mapping[str, str]
-        Keys and values read from the branch's configuration section.
+    config : cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]]
+        Keys and values read from the branch's configuration section. A
+        mapping supplies one value per key; a sequence may repeat a key.
 
     Returns
     -------
     stack_records.RecordFields
-        The record's fields, with the parent already decoded so the decision
-        layer never handles a stored configuration-key string.
+        The record's fields, with the parent already decoded and every repeated
+        value kept for the decision layer.
 
     """
-    folded = {key.lower(): value for key, value in config.items()}
+    items = config.items() if isinstance(config, cabc.Mapping) else config
+    folded: dict[str, tuple[str, ...]] = {}
+    for key, value in items:
+        folded[key.lower()] = (*folded.get(key.lower(), ()), value)
     present = any(key.value in folded for key in RecordKey)
-    raw_parent = folded.get(RecordKey.PARENT.value)
+    parent_value = _last_value(folded, RecordKey.PARENT)
     parent: stack_records.StackParent | None = None
     unreadable_parent: str | None = None
-    if raw_parent:
-        parent = parse_parent(raw_parent)
+    if parent_value:
+        parent = parse_parent(parent_value)
         if parent is None:
-            unreadable_parent = raw_parent
+            unreadable_parent = parent_value
+    repeated = tuple(
+        (key.value, folded[key.value])
+        for key in RecordKey
+        if len(folded.get(key.value, ())) > 1
+    )
     return stack_records.RecordFields(
         is_present=present,
         parent=parent,
         unreadable_parent=unreadable_parent,
-        base=folded.get(RecordKey.BASE.value),
-        recorded_from=folded.get(RecordKey.RECORDED_FROM.value),
-        evidence=folded.get(RecordKey.EVIDENCE.value),
+        base=_last_value(folded, RecordKey.BASE),
+        recorded_from=_last_value(folded, RecordKey.RECORDED_FROM),
+        evidence=_last_value(folded, RecordKey.EVIDENCE),
+        repeated_values=repeated,
     )
+
+
+def _last_value(
+    folded: cabc.Mapping[str, tuple[str, ...]], key: RecordKey
+) -> str | None:
+    """Return the last configured value for ``key``, when one is present."""
+    values = folded.get(key.value)
+    return values[-1] if values else None
 
 
 def record_values(record: stack_records.StackRecord) -> dict[RecordKey, str]:

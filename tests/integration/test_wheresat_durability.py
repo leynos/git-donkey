@@ -225,6 +225,31 @@ def test_a_reported_boundary_survives_garbage_collection(
         )
 
 
+def test_a_nested_branch_can_be_retained_beside_its_parent(tmp_path: Path) -> None:
+    """Encoding the branch keeps ``topic`` and ``topic/sub`` from colliding.
+
+    Git stores refs in directories, so retaining ``topic`` as one component
+    prevents a later ref from being created beneath its path. Each branch is
+    therefore encoded as a single path component before retention.
+    """
+    repo = git_repo_helpers.seed_repo(tmp_path / "repo")
+    boundary = repo.head.commit.hexsha
+    writer = GitWheresatRefWriter(repo)
+
+    parent_ref = writer.retain_boundary("topic", boundary)
+    nested_ref = writer.retain_boundary("topic/sub", boundary)
+
+    assert parent_ref == f"{BOUNDARY_NAMESPACE}/topic", (
+        "an unqualified branch keeps its simple ref path"
+    )
+    assert nested_ref == f"{BOUNDARY_NAMESPACE}/topic%2Fsub", (
+        "a nested branch is encoded into one ref component"
+    )
+    assert repo.git.rev_parse(nested_ref) == boundary, (
+        "the nested branch's boundary is retained"
+    )
+
+
 def test_a_boundary_nothing_retains_is_lost(tmp_path: Path) -> None:
     """The negative control: retention is load-bearing, not decoration.
 

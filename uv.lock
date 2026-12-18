@@ -522,7 +522,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "crosshair-tool", specifier = ">=0.0.118" },
+    { name = "crosshair-tool", specifier = ">=0.0.118,<0.1" },
     { name = "df12-python-lints", git = "https://github.com/leynos/df12-python-lints?rev=v0.2.0" },
     { name = "hypothesis", specifier = ">=6.168.3,<7" },
     { name = "interrogate", specifier = ">=1.7.0" },

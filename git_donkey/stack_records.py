@@ -332,6 +332,10 @@ class RecordFields:
         The stored child tip, as written.
     evidence : str | None
         The stored evidence kind, as written.
+    repeated_values : tuple[tuple[str, tuple[str, ...]], ...]
+        Every value seen for a record key that appeared more than once, keyed
+        by the canonical lower-case key name. Reconciliation rejects a field
+        whose repeated values disagree instead of silently keeping the last.
 
     """
 
@@ -341,6 +345,7 @@ class RecordFields:
     base: str | None = None
     recorded_from: str | None = None
     evidence: str | None = None
+    repeated_values: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 def _missing_fields(fields: RecordFields) -> list[str]:
@@ -429,6 +434,21 @@ def reconcile(
     has_artefacts = fields.is_present or anchor is not None
     if not branch_exists and has_artefacts:
         return RecordOrphaned(branch)
+    for key, values in fields.repeated_values:
+        if len(set(values)) > 1:
+            return RecordMalformed(
+                f"the record for {branch!r} has conflicting values for {key}: "
+                f"{', '.join(repr(value) for value in values)}"
+            )
+    return _reconcile_artefacts(branch, fields, anchor)
+
+
+def _reconcile_artefacts(
+    branch: str,
+    fields: RecordFields,
+    anchor: str | None,
+) -> RecordResult:
+    """Resolve a record from its decoded configuration and anchor."""
     if not fields.is_present:
         if anchor is None:
             return RecordAbsent()
@@ -437,11 +457,8 @@ def reconcile(
             "what a branch rename leaves behind"
         )
     record = _parse_record(branch, fields)
-    match record:
-        case RecordMalformed():
-            return record
-        case StackRecord():
-            pass
+    if isinstance(record, RecordMalformed):
+        return record
     # The parser accepts an uppercase ID and the writer keeps it, while Git
     # reports a ref's ID in lower case: two spellings of one object are equal.
     if anchor is not None and anchor.lower() != record.base.lower():

@@ -37,9 +37,11 @@ Three properties are maintained here rather than left to the callers.
   that is still there, is the state an interrupted deletion leaves, and the
   sweep leaves it alone: a live branch keeps the record that attests its own
   boundary, and a tombstone is evidence that a deletion started, not that it
-  finished. The reverse case is ``create``, which retires any tombstone still
-  naming the branch, so no pair of artefacts ever describes one branch as both
-  live and deleted (INV-10).
+  finished. The reverse case is ``create``, which retires any primary
+  tombstone still naming the branch, so no pair of artefacts ever describes
+  one branch as both live and deleted (INV-10). A tip the new incarnation does
+  not descend from is retained under its generation-qualified ref first, so
+  children of the earlier incarnation keep the parent head they need.
 
 See ``docs/stack-records.md`` for the contract these methods implement, and
 ``docs/adrs/adr-0005-shared-stack-records.md`` for why the record is shared.
@@ -54,6 +56,7 @@ from its own reflog.
 
 from __future__ import annotations
 
+import collections.abc as cabc
 import contextlib
 import dataclasses
 import typing as typ
@@ -61,7 +64,6 @@ import typing as typ
 from git import GitCommandError
 
 from git_donkey import (
-    observability,
     stack_record_git,
     stack_record_lock,
     stack_record_ports,
@@ -71,15 +73,13 @@ from git_donkey import (
 )
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
     from git import Repo
 
 _MISSING_CONFIG_KEY: typ.Final = 5
 
 
 @contextlib.contextmanager
-def _mutation_lock(repo: Repo) -> typ.Iterator[None]:
+def _mutation_lock(repo: Repo) -> cabc.Generator[None]:
     """Hold the record lock, reporting a lock it cannot open as the store's error.
 
     The lock module does not know the store's error vocabulary, so a refused
@@ -164,6 +164,16 @@ class StackRecordWriter(stack_record_ports.StackRecordReader, typ.Protocol):
         """Delete tombstones older than ``expire``; return those deleted."""
 
 
+def _grouped_values(
+    entries: cabc.Sequence[tuple[str, str]],
+) -> dict[str, tuple[str, ...]]:
+    """Group repeated configuration entries while preserving their order."""
+    grouped: dict[str, tuple[str, ...]] = {}
+    for key, value in entries:
+        grouped[key] = (*grouped.get(key, ()), value)
+    return grouped
+
+
 def _git_failure(exc: GitCommandError) -> str:
     """Return the most specific line Git reported for ``exc``."""
     lines = (exc.stderr or "").strip().splitlines()
@@ -172,42 +182,30 @@ def _git_failure(exc: GitCommandError) -> str:
     return f"git exited with status {exc.status}"
 
 
-def refusal_kind(exc: BaseException) -> observability.ErrorKind | None:
-    """Return the kind of failure a refused stack-record operation reports.
+def _is_ancestor(repo: Repo, ancestor: str, descendant: str) -> bool:
+    """Return whether Git can see ``ancestor`` in ``descendant``'s history.
 
-    Four failures can reach a caller from one operation, and an operator reads
-    them differently: a conflict says the branch already had a record or the
-    anchor moved under the write, a malformed record says the record could not
-    be read back or the branch name would be unsafe in a ref path, a Git error
-    says a command the store does not wrap failed, and any other store error
-    says only that the operation did not happen. The conflict is named through
-    its own class rather than the base error it derives from, because an
-    existing record and an anchor write that lost the race are the same
-    finding.
-
-    Parameters
-    ----------
-    exc : BaseException
-        The error the store raised, or that escaped it unwrapped.
+    Only a zero status answers yes. An unanswered question is treated as no,
+    because every caller uses the answer to decide whether an old tombstone may
+    be replaced or retired; not proving that its tip is reachable from the new
+    one therefore retains the evidence rather than discarding it.
 
     Returns
     -------
-    observability.ErrorKind | None
-        The kind to record, or ``None`` for a store error that says nothing
-        beyond the operation having failed. The vocabulary has no kind for
-        that, and one is not invented here: the step's outcome carries the
-        finding.
+    bool
+        ``True`` only when Git exited zero, proving ``ancestor`` is reachable
+        from ``descendant``; any other status means it could not be proven.
 
     """
-    match exc:
-        case stack_record_ports.StackRecordConflictError():
-            return "stack_record_conflict"
-        case ValueError():
-            return "stack_record_malformed"
-        case GitCommandError():
-            return "git_command_error"
-        case _:
-            return None
+    status, _, _ = repo.git.merge_base(
+        "--is-ancestor",
+        "--end-of-options",
+        ancestor,
+        descendant,
+        with_extended_output=True,
+        with_exceptions=False,
+    )
+    return status == 0
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -297,7 +295,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         # bypasses the store's own errors — takes back what this call wrote.
         try:
             self._write_configuration(record, values)
-            self._retire_tombstone(record.branch)
+            self._retire_tombstone(record.branch, record.base)
         except (stack_record_ports.StackRecordError, KeyboardInterrupt):
             self._undo_write(record, expected_old="", previous={})
             raise
@@ -454,7 +452,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         record: stack_records.StackRecord,
         *,
         expected_old: str,
-        previous: cabc.Mapping[str, str],
+        previous: cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]],
     ) -> None:
         """Put a branch's record back as a write that then failed found it.
 
@@ -484,9 +482,10 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         expected_old : str
             The anchor value the failed write required, which is the value the
             anchor held before it.
-        previous : cabc.Mapping[str, str]
+        previous : cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]]
             The record's configuration before the failed write, keyed without
-            the ``branch.<name>.`` prefix.
+            the ``branch.<name>.`` prefix. Repeated values are restored in
+            order.
 
         """
         ref = stack_record_git.base_ref_path(record.branch)
@@ -495,18 +494,28 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                 self.repo.git.update_ref(ref, expected_old, record.base)
             else:
                 self.repo.git.update_ref("-d", ref, record.base)
+        configured = (
+            dict(previous)
+            if isinstance(previous, cabc.Mapping)
+            else _grouped_values(previous)
+        )
         for key in stack_record_git.RecordKey:
             key_path = f"branch.{record.branch}.{key.value}"
             with contextlib.suppress(
                 GitCommandError, stack_record_ports.StackRecordError
             ):
                 self._unset_configuration(key_path)
-            if key.value in previous:
+            for value in configured.get(key.value, ()):
                 with contextlib.suppress(GitCommandError):
-                    self.repo.git.config("--local", key_path, previous[key.value])
+                    self.repo.git.config("--local", "--add", key_path, value)
 
     def preserve_tip(self, branch: str, tip: str) -> None:
         """Write the tombstone ref for ``branch``, with a reflog to age it by.
+
+        A tombstone already holding a tip that the new tip does not reach is
+        retained under its generation-qualified ref before the primary ref is
+        replaced, so children of the earlier incarnation keep the parent head
+        they were stacked on.
 
         Parameters
         ----------
@@ -520,9 +529,10 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         Raises
         ------
         stack_record_ports.StackRecordError
-            If Git refuses the write. The caller must not delete the branch
-            when this is raised: the tombstone is the only evidence of the tip
-            that would survive the deletion.
+            If Git refuses the write, or if an earlier tombstone cannot be
+            retained before the primary ref is replaced. The caller must not
+            delete the branch when this is raised: the tombstone is the only
+            evidence of the tip that would survive the deletion.
         ValueError
             If the branch name would be unsafe in a ref path.
 
@@ -544,6 +554,12 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         written after classification survives rather than being replaced by the
         older tip the sweep happened to read.
 
+        When the write is unconditional and the primary tombstone holds a tip
+        the new one does not reach, the old tip is first retained under its
+        generation-qualified ref. A branch name can be reused, and an old
+        child's boundary is still an ancestor of the old tip even when the new
+        incarnation branched from the trunk.
+
         Parameters
         ----------
         branch : str
@@ -559,12 +575,21 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         ------
         stack_record_ports.StackRecordError
             If Git refuses the write, including a write whose expected-old value
-            the tombstone no longer holds.
+            the tombstone no longer holds, or if an earlier tombstone cannot be
+            retained.
         ValueError
             If the branch name would be unsafe in a ref path.
 
         """
         ref = stack_record_git.tombstone_ref_path(branch)
+        if expected_old is None:
+            try:
+                previous = self._ref_value(ref)
+            except GitCommandError as exc:
+                msg = f"cannot read the tombstone for {branch!r}: {_git_failure(exc)}"
+                raise stack_record_ports.StackRecordError(msg) from exc
+            if previous is not None and not _is_ancestor(self.repo, previous, tip):
+                self._archive_tombstone(branch, previous)
         arguments = (
             ("--create-reflog", ref, tip)
             if expected_old is None
@@ -575,6 +600,41 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         except GitCommandError as exc:
             detail = _git_failure(exc)
             msg = f"cannot write the tombstone for {branch!r}: {detail}"
+            raise stack_record_ports.StackRecordError(msg) from exc
+
+    def _archive_tombstone(self, branch: str, tip: str) -> None:
+        """Retain an earlier tombstone tip under its generation-qualified ref.
+
+        The ref is create-only: each generation has its own leaf named by the
+        tip, so a concurrent writer that archived the same tip is already the
+        desired state, while a failure to write a new one must stop the caller
+        before it replaces the primary tombstone and loses the only evidence of
+        the earlier incarnation.
+
+        Raises
+        ------
+        stack_record_ports.StackRecordError
+            If the generation ref cannot be created.
+        ValueError
+            If the branch name would be unsafe in a ref path, or ``tip`` is not
+            a full object ID.
+
+        """
+        ref = stack_record_git.tombstone_generation_ref_path(branch, tip)
+        try:
+            if self._ref_value(ref) == tip:
+                return
+            self.repo.git.update_ref("--create-reflog", ref, tip, "")
+        except GitCommandError as exc:
+            try:
+                if self._ref_value(ref) == tip:
+                    return
+            except GitCommandError:
+                pass
+            msg = (
+                f"cannot preserve the earlier tombstone for {branch!r}: "
+                f"{_git_failure(exc)}"
+            )
             raise stack_record_ports.StackRecordError(msg) from exc
 
     def clear_record(self, branch: str) -> None:
@@ -639,20 +699,38 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             self.clear_record(branch)
             return True
 
-    def _retire_tombstone(self, branch: str) -> None:
-        """Delete the tombstone of a branch that now has a live record.
+    def _retire_tombstone(self, branch: str, base: str) -> None:
+        """Retire the primary tombstone of a branch that now has a live record.
 
         Deleting happens only after the record has been written, so a create
         that fails part way through leaves the tombstone in place rather than
-        destroying the only evidence of the previous incarnation. A deletion
-        Git refuses is raised as the write's own failure, which the create
-        answers by taking its record back: the tombstone is the statement the
-        branch cannot keep both of.
-        """
-        if self.tombstone(branch) is not None:
-            self._delete_ref(stack_record_git.tombstone_ref_path(branch))
+        destroying the only evidence of the previous incarnation. When the old
+        tip is not an ancestor of the new record's base, the create is a new
+        incarnation of the name rather than a continuation of the old one, so
+        the old tip is retained under its generation-qualified ref first and
+        only the primary ref is retired. A deletion Git refuses is raised as
+        the write's own failure, which the create answers by taking its record
+        back: the tombstone is the statement the branch cannot keep both of.
 
-    def _delete_ref(self, ref: str) -> None:
+        Raises
+        ------
+        stack_record_ports.StackRecordError
+            If Git cannot read, archive, or delete the tombstone.
+
+        """
+        ref = stack_record_git.tombstone_ref_path(branch)
+        try:
+            old_tip = self._ref_value(ref)
+        except GitCommandError as exc:
+            msg = f"cannot read the tombstone for {branch!r}: {_git_failure(exc)}"
+            raise stack_record_ports.StackRecordError(msg) from exc
+        if old_tip is None:
+            return
+        if not _is_ancestor(self.repo, old_tip, base):
+            self._archive_tombstone(branch, old_tip)
+        self._delete_ref(ref, expected_old=old_tip)
+
+    def _delete_ref(self, ref: str, *, expected_old: str | None = None) -> None:
         """Delete ``ref``, which is not an error when it does not exist.
 
         Raises
@@ -664,8 +742,9 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             record write and its failure is that write's failure.
 
         """
+        arguments = ("-d", ref) if expected_old is None else ("-d", ref, expected_old)
         try:
-            self.repo.git.update_ref("-d", ref)
+            self.repo.git.update_ref(*arguments)
         except GitCommandError as exc:
             msg = f"cannot delete {ref!r}: {_git_failure(exc)}"
             raise stack_record_ports.StackRecordError(msg) from exc

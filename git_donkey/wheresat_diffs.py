@@ -24,7 +24,9 @@ from __future__ import annotations
 import tempfile
 import typing as typ
 
-from git_donkey._constants import GIT_ANSWERED_YES
+from git.compat import defenc
+
+from git_donkey._constants import GIT_ANSWERED_YES, NO_LAZY_FETCH_ENV
 from git_donkey.wheresat_errors import WheresatGraphError, failure_line
 from git_donkey.wheresat_records import PathChange
 
@@ -43,7 +45,13 @@ _RAW_HEADER_FIELDS: typ.Final = 5
 """Fields in a raw-diff header: two modes, two blob IDs and a status."""
 
 
-def cumulative_patch_identifier(repo: Repo, base: str, tip: str) -> str | None:
+def cumulative_patch_identifier(
+    repo: Repo,
+    base: str,
+    tip: str,
+    *,
+    offline: bool = False,
+) -> str | None:
     """Return one stable patch identifier for the whole ``base..tip`` diff.
 
     The comparison that matters for a squash is cumulative: a squash commit
@@ -62,6 +70,8 @@ def cumulative_patch_identifier(repo: Repo, base: str, tip: str) -> str | None:
         Commit the range excludes.
     tip : str
         Commit the range ends at.
+    offline : bool, optional
+        Whether Git must refuse a lazy fetch from a promisor remote.
 
     Returns
     -------
@@ -76,13 +86,19 @@ def cumulative_patch_identifier(repo: Repo, base: str, tip: str) -> str | None:
         If Git cannot diff the range or cannot identify the patch.
 
     """
-    patch = _range_diff(repo, base, tip)
+    patch = _range_diff(repo, base, tip, offline=offline)
     if not patch.strip():
         return None
-    return _patch_identifier(repo, patch, base, tip)
+    return _patch_identifier(repo, patch, f"{base}..{tip}", offline=offline)
 
 
-def changed_paths(repo: Repo, base: str, tip: str) -> cabc.Mapping[str, PathChange]:
+def changed_paths(
+    repo: Repo,
+    base: str,
+    tip: str,
+    *,
+    offline: bool = False,
+) -> cabc.Mapping[str, PathChange]:
     """Return each changed path's state before and after ``base..tip``.
 
     The read is Git's raw diff, so a path's state is its mode and blob object ID
@@ -99,6 +115,8 @@ def changed_paths(repo: Repo, base: str, tip: str) -> cabc.Mapping[str, PathChan
         Commit the diff starts at.
     tip : str
         Commit the diff ends at.
+    offline : bool, optional
+        Whether Git must refuse a lazy fetch from a promisor remote.
 
     Returns
     -------
@@ -120,12 +138,14 @@ def changed_paths(repo: Repo, base: str, tip: str) -> cabc.Mapping[str, PathChan
         "--no-ext-diff",
         "--no-textconv",
         "--no-color",
+        "--ignore-submodules=none",
         "-z",
         "--end-of-options",
         base,
         tip,
         with_extended_output=True,
         with_exceptions=False,
+        env=NO_LAZY_FETCH_ENV if offline else None,
     )
     if status != GIT_ANSWERED_YES:
         reported = failure_line(stderr, status)
@@ -134,7 +154,7 @@ def changed_paths(repo: Repo, base: str, tip: str) -> cabc.Mapping[str, PathChan
     return _raw_changes(str(output), where=f"{base}..{tip}")
 
 
-def _range_diff(repo: Repo, base: str, tip: str) -> str:
+def _range_diff(repo: Repo, base: str, tip: str, *, offline: bool = False) -> str:
     """Return the patch that turns ``base``'s tree into ``tip``'s."""
     status, output, stderr = repo.git.diff(
         "--no-ext-diff",
@@ -145,12 +165,14 @@ def _range_diff(repo: Repo, base: str, tip: str) -> str:
         # comparison would read that as a range that changed nothing.
         "--no-textconv",
         "--no-color",
+        "--ignore-submodules=none",
         "--full-index",
         "--end-of-options",
         base,
         tip,
         with_extended_output=True,
         with_exceptions=False,
+        env=NO_LAZY_FETCH_ENV if offline else None,
     )
     if status != GIT_ANSWERED_YES:
         reported = failure_line(stderr, status)
@@ -159,7 +181,13 @@ def _range_diff(repo: Repo, base: str, tip: str) -> str:
     return str(output)
 
 
-def _patch_identifier(repo: Repo, patch: str, base: str, tip: str) -> str | None:
+def _patch_identifier(
+    repo: Repo,
+    patch: str,
+    where: str,
+    *,
+    offline: bool = False,
+) -> str | None:
     """Return the identifier ``git patch-id`` reports for ``patch``."""
     # The patch is staged in an unnamed temporary file because patch-id reads
     # it from standard input, and GitPython hands that input to the process as
@@ -170,23 +198,21 @@ def _patch_identifier(repo: Repo, patch: str, base: str, tip: str) -> str | None
     # and an ``OSError`` would escape that handler and abort the command.
     try:
         with tempfile.TemporaryFile() as staged:
-            staged.write(patch.encode())
+            staged.write(patch.encode(defenc, errors="surrogateescape"))
             staged.seek(0)
             status, output, stderr = repo.git.patch_id(
                 "--stable",
                 istream=staged,
                 with_extended_output=True,
                 with_exceptions=False,
+                env=NO_LAZY_FETCH_ENV if offline else None,
             )
     except OSError as exc:
-        msg = (
-            f"cannot identify the patch {base}..{tip} introduces: "
-            f"could not stage it: {exc}"
-        )
+        msg = f"cannot identify the patch {where} introduces: could not stage it: {exc}"
         raise WheresatGraphError(msg) from exc
     if status != GIT_ANSWERED_YES:
         reported = failure_line(stderr, status)
-        msg = f"cannot identify the patch {base}..{tip} introduces: {reported}"
+        msg = f"cannot identify the patch {where} introduces: {reported}"
         raise WheresatGraphError(msg)
     fields = str(output).split()
     return fields[0] if fields else None

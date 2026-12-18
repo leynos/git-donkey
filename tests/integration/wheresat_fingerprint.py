@@ -165,6 +165,28 @@ def fingerprint(*roots: Path, repo: Repo) -> Fingerprint:
     )
 
 
+def in_namespace(print_of: Fingerprint, namespace: str) -> list[str]:
+    """Return the refs of ``print_of`` that live under ``namespace``.
+
+    Parameters
+    ----------
+    print_of : Fingerprint
+        A repository reading to select refs from.
+    namespace : str
+        Ref-path prefix whose refs are returned.
+
+    Returns
+    -------
+    list[str]
+        The ``git for-each-ref`` lines for those refs, so two readings of one
+        namespace are compared as the commits they name and not only as names.
+
+    """
+    return sorted(
+        ref for ref in print_of.refs if ref.split(" ")[0].startswith(namespace)
+    )
+
+
 def _outside(refs: cabc.Iterable[str], namespace: str) -> tuple[str, ...]:
     """Return the refs that are not inside ``namespace``."""
     return tuple(ref for ref in refs if not ref.startswith(namespace))

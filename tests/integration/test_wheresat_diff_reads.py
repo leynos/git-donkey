@@ -131,6 +131,56 @@ def test_a_staging_failure_is_a_graph_fault(tmp_path: Path) -> None:
         graph.cumulative_patch_identifier(before, after)
 
 
+def test_changed_paths_and_patch_id_include_a_gitlink_despite_config(
+    tmp_path: Path,
+) -> None:
+    """A configured submodule ignore cannot hide a gitlink change.
+
+    Both diff reads must override ``diff.ignoreSubmodules=all``: otherwise a
+    submodule pointer change disappears from the raw path comparison and from
+    the cumulative patch, letting a prefix that changed only a gitlink look
+    unchanged.
+    """
+    repo, before, after = _gitlink_repo(tmp_path)
+    graph = wheresat_graph.GitWheresatGraph(repo)
+
+    changes = graph.changed_paths(before, after)
+
+    assert "vendor/lib" in changes, (
+        f"the gitlink change must be reported despite the config, got {changes}"
+    )
+    assert changes["vendor/lib"].before is not None, "the old gitlink has a state"
+    assert changes["vendor/lib"].after is not None, "the new gitlink has a state"
+    assert graph.cumulative_patch_identifier(before, after) is not None, (
+        "the cumulative patch must not look empty when only a gitlink changed"
+    )
+
+
+def test_a_non_utf8_text_diff_still_gets_a_patch_identifier(
+    tmp_path: Path,
+) -> None:
+    """Bytes GitPython decodes as surrogates can be staged for ``patch-id``.
+
+    GitPython decodes diff output with ``surrogateescape``; encoding it with
+    strict UTF-8 raises on a lone surrogate for a byte such as ``0xe9``. The
+    same codec and error handler must be used when staging the patch. An ASCII
+    control proves the path works without non-UTF-8 bytes as well.
+    """
+    repo, before, after = _non_utf8_repo(tmp_path)
+    graph = wheresat_graph.GitWheresatGraph(repo)
+
+    identifier = graph.cumulative_patch_identifier(before, after)
+    assert identifier is not None, (
+        "a text diff carrying byte 0xe9 must still be identifiable"
+    )
+
+    ascii_repo, ascii_before, ascii_after = _ascii_repo(tmp_path)
+    ascii_graph = wheresat_graph.GitWheresatGraph(ascii_repo)
+    assert (
+        ascii_graph.cumulative_patch_identifier(ascii_before, ascii_after) is not None
+    ), "the ASCII control must also be identifiable"
+
+
 def test_a_history_read_does_not_reuse_a_stale_shallowness_answer(
     tmp_path: Path,
 ) -> None:
@@ -188,6 +238,48 @@ def test_a_merge_in_the_range_is_named_by_the_read(tmp_path: Path) -> None:
         "the merge is the one commit above the base with more than one parent"
     )
     assert not graph.merge_commits_in_range(base, base), "an empty range names no merge"
+
+
+def _gitlink_repo(tmp_path: Path) -> tuple[Repo, str, str]:
+    """Build a repository whose only change is a gitlink target."""
+    repo_path = tmp_path / "repo"
+    repo = git_repo_helpers.seed_repo(repo_path)
+    first = repo.head.commit.hexsha
+    repo.git.update_index("--add", "--cacheinfo", f"160000,{first},vendor/lib")
+    repo.git.commit("--no-gpg-sign", "--no-verify", "-m", "Add gitlink")
+    before = repo.head.commit.hexsha
+    second = git_repo_helpers.advance(repo, message="Second commit")
+    repo.git.update_index("--cacheinfo", f"160000,{second},vendor/lib")
+    repo.git.commit("--no-gpg-sign", "--no-verify", "-m", "Move gitlink")
+    after = repo.head.commit.hexsha
+    repo.git.config("diff.ignoreSubmodules", "all")
+    return repo, before, after
+
+
+def _non_utf8_repo(tmp_path: Path) -> tuple[Repo, str, str]:
+    """Build a repository with a non-UTF-8 text change."""
+    repo_path = tmp_path / "repo"
+    repo = git_repo_helpers.seed_repo(repo_path)
+    path = repo_path / "legacy.txt"
+    path.write_bytes(b"caf\xe9\n")
+    repo.git.add(path.as_posix())
+    repo.git.commit("--no-gpg-sign", "--no-verify", "-m", "Non UTF-8 text")
+    before = repo.head.commit.hexsha
+    path.write_bytes(b"caf\xe9 changed\n")
+    repo.git.add(path.as_posix())
+    repo.git.commit("--no-gpg-sign", "--no-verify", "-m", "Change non UTF-8 text")
+    return repo, before, repo.head.commit.hexsha
+
+
+def _ascii_repo(tmp_path: Path) -> tuple[Repo, str, str]:
+    """Build the ASCII control repository and return it with both commits."""
+    repo_path = tmp_path / "ascii"
+    repo = git_repo_helpers.seed_repo(repo_path)
+    before = repo.head.commit.hexsha
+    after = git_repo_helpers.commit_file(
+        repo, repo_path / "plain.txt", "changed\n", "Plain ASCII change"
+    )
+    return repo, before, after
 
 
 def _graft(repo: Repo, rev: str) -> None:

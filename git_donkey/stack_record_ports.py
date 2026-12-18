@@ -53,6 +53,15 @@ class StackRecordReader(typ.Protocol):
     def tombstone(self, branch: str) -> str | None:
         """Return the tip preserved when ``branch`` was deleted, if any."""
 
+    def tombstones(self, branch: str) -> tuple[tuple[str, str], ...]:
+        """Return every preserved tip for ``branch``, with the ref naming it.
+
+        Each pair is ``(ref, commit)``. The primary tombstone is first when it
+        exists, followed by any earlier incarnations retained under
+        generation-qualified refs. A reader that cannot enumerate them raises
+        :class:`StackRecordError` rather than answering that none exist.
+        """
+
     def orphans(self) -> tuple[str, ...]:
         """Return branches with a record and no branch (INV-9 violations)."""
 

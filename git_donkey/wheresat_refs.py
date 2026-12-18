@@ -392,7 +392,7 @@ class GitWheresatRefWriter:
             If the branch name would be unsafe in a ref path.
 
         """
-        ref = f"{BOUNDARY_NAMESPACE}/{stack_record_git.validate_ref_component(branch)}"
+        ref = f"{BOUNDARY_NAMESPACE}/{stack_record_git.encode_ref_component(branch)}"
         status, _, stderr = self.repo.git.update_ref(
             "--create-reflog",
             ref,

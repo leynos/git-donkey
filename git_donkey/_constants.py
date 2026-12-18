@@ -13,6 +13,8 @@ Import the package name when building user-facing messages::
 
 from __future__ import annotations
 
+import typing as typ
+
 PACKAGE_NAME = "git_donkey"
 GIT_WHERESAT_PREFIX = "git-wheresat"
 
@@ -32,3 +34,9 @@ REF_NAME_FORMAT = "--format=%(refname)"
 # restating the namespace, because two spellings of one namespace are two
 # places for it to change.
 WHERESAT_OPERATION_NAMESPACE = "refs/wheresat/op"
+
+# What a Git read receives while a run is offline. Git would otherwise fetch a
+# missing object from a promisor remote for a partial clone, which is network
+# access the offline promise forbids; this environment variable makes Git refuse
+# the object instead.
+NO_LAZY_FETCH_ENV: typ.Final[dict[str, str]] = {"GIT_NO_LAZY_FETCH": "1"}

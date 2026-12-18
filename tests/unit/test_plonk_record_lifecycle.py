@@ -576,25 +576,23 @@ def test_a_failed_entombment_is_forgotten_when_a_later_candidate_deletes() -> No
     )
 
 
-def test_the_deletion_is_bound_to_the_tip_the_tombstone_preserves() -> None:
-    """The commit a deletion removes is the commit its tombstone preserves.
+def test_a_branch_moved_after_preflight_is_not_deleted_or_entombed() -> None:
+    """A branch that moved after preflight must survive at its assessed commit.
 
-    The sweep records commit E for the branch, and ``branch_tip`` can later read
-    P — a commit the branch moved to before the deletion. Conditioning the
-    deletion on E would let the branch move E to P and back to E before the
-    delete, so the deletion removes E while the tombstone preserves P, losing
-    E's tip. Binding the deletion to the preserved tip means the two name one
-    commit whatever the branch did in between; the preflight still refuses a
-    branch that gained commits after the sweep.
+    The sweep recorded commit A, and the preflight saw the worktree at A. The
+    branch can then move to B before the branch-deletion boundary reads its
+    tip. Preserving B and deleting the branch would remove an unassessed commit
+    and attach a tombstone to it, so the deletion is refused and neither write
+    happens.
     """
     recorded = "a" * 40
-    preserved = "b" * 40
+    unassessed = "b" * 40
     completed = dataclasses.replace(
         candidate(WORKTREE_BRANCH, 123),
         commit_id=recorded,
     )
     adapter = RecordingGitAdapter([marker_for(completed)])
-    records = RecordingStackStore(branch_tips={WORKTREE_BRANCH: preserved})
+    records = RecordingStackStore(branch_tips={WORKTREE_BRANCH: unassessed})
 
     result = run_cleanup(
         [completed],
@@ -602,10 +600,91 @@ def test_the_deletion_is_bound_to_the_tip_the_tombstone_preserves() -> None:
         plonk._PlonkMode.HARD,
     )
 
-    assert records.entombed == [(WORKTREE_BRANCH, preserved)], (
-        "the tombstone preserves the tip the branch held at deletion"
+    assert result.failed_branch_deletions == (WORKTREE_BRANCH,), (
+        "the moved branch is reported as a failed deletion"
     )
-    assert adapter.deletion_commits == [preserved], (
-        "and the deletion is conditioned on that same tip, not the recorded one"
+    assert not records.entombed, "no tombstone is written for the unassessed tip"
+    assert not adapter.deleted, "and the branch is not deleted"
+    assert not result.removed_branches, "no removal is claimed"
+
+
+def test_the_deletion_is_bound_to_the_assessed_tip_the_tombstone_preserves() -> None:
+    """The commit preserved and deleted is the assessed commit, not a later tip.
+
+    When the branch still names the assessed commit at the deletion boundary,
+    the tombstone and the conditional deletion both name that same commit.
+    Conditioning the deletion on the recorded commit alone is not enough,
+    because a branch could move away and back; binding it to the preserved tip
+    makes the two name one assessed commit.
+    """
+    recorded = "a" * 40
+    completed = dataclasses.replace(
+        candidate(WORKTREE_BRANCH, 123),
+        commit_id=recorded,
+    )
+    adapter = RecordingGitAdapter([marker_for(completed)])
+    records = RecordingStackStore(branch_tips={WORKTREE_BRANCH: recorded})
+
+    result = run_cleanup(
+        [completed],
+        cleanup_surfaces(adapter, records),
+        plonk._PlonkMode.HARD,
+    )
+
+    assert records.entombed == [(WORKTREE_BRANCH, recorded)], (
+        "the tombstone preserves the assessed tip"
+    )
+    assert adapter.deletion_commits == [recorded], (
+        "and the deletion is conditioned on that same assessed tip"
     )
     assert result.removed_branches == (WORKTREE_BRANCH,), "the branch was deleted"
+
+
+def test_a_git_failure_clearing_after_deletion_is_reported_and_continues(
+    capsys: pytest.CaptureFixture[str],
+    recording_recorder: RecordingRecorder,
+) -> None:
+    """An unhandled Git error from the post-deletion clear is a failure result."""
+    from git import GitCommandError
+
+    cleaned = candidate(WORKTREE_BRANCH, 123)
+    adapter = RecordingGitAdapter([marker_for(cleaned)])
+
+    class FailingClearStore(RecordingStackStore):
+        """Store whose guarded clear raises a raw Git error, not a store error."""
+
+        @typ.override
+        def clear_orphan_record(self, branch: str) -> bool:
+            """Raise the raw Git error a store clear can leak through."""
+            msg = "fatal: cannot read branch tip"
+            exc = GitCommandError(("git", "rev-parse"), 128)
+            exc.stderr = msg
+            raise exc
+
+    records = FailingClearStore()
+    records.branch_tips[WORKTREE_BRANCH] = RECORDED_TIP
+
+    result = run_cleanup(
+        [cleaned],
+        cleanup_surfaces(adapter, records),
+        plonk._PlonkMode.HARD,
+    )
+
+    assert result.entombed_branches == (WORKTREE_BRANCH,), (
+        "the deleted branch is entombed"
+    )
+    assert result.removed_branches == (WORKTREE_BRANCH,), (
+        "the deleted branch is reported removed"
+    )
+    assert result.is_incomplete(), "the failed clear makes the run incomplete"
+    require_stream(
+        capsys.readouterr().err,
+        stream(
+            f"git-plonk: the record of '{WORKTREE_BRANCH}' could not be cleared "
+            "after its deletion: fatal: cannot read branch tip"
+        ),
+        context="git plonk stderr",
+    )
+    assert recording_recorder.outcomes("stack_record_sweep") == ["failure"], (
+        "the failed clear is recorded as a failure"
+    )

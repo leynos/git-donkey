@@ -36,7 +36,6 @@ so the evidence is the repository's state and not the command's account of it.
 
 from __future__ import annotations
 
-import dataclasses
 import functools
 import itertools
 import typing as typ
@@ -45,12 +44,14 @@ from unittest import mock
 import pytest
 
 from git_donkey import (
-    observability,
     stack_record_git,
+    stack_record_ports,
     stack_records,
     stack_store,
     wheresat,
+    wheresat_records,
     wheresat_refs,
+    wheresat_writes,
 )
 from tests.integration.wheresat_helpers import (
     CHILD,
@@ -64,27 +65,29 @@ from tests.integration.wheresat_helpers import (
     forget_anchor,
     forget_record,
     reading,
+    require_stream_snapshot,
     run_wheresat_in,
     stacked_child,
 )
+from tests.integration.wheresat_record_helpers import RecordTrace, traced
 from tests.output_assertions import require_line, require_stream, stream
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     from pathlib import Path
 
     from git import Repo
+    from syrupy.assertion import SnapshotAssertion
 
     from tests.observability_helpers import RecordingRecorder
 
-pytestmark = pytest.mark.timeout(120)
+pytestmark = [
+    pytest.mark.timeout(120),
+    pytest.mark.usefixtures("_fixed_commit_dates"),
+]
 
 
 _ANCHOR: typ.Final = stack_record_git.base_ref_path(CHILD)
 """Ref the child's record is anchored by, and the ref a refresh replaces."""
-
-_RECORD_OPERATION: typ.Final[observability.Operation] = "stack_record_write"
-"""Operation a refreshed record is recorded under."""
 
 _RECORDED_FROM: typ.Final = stack_record_git.RecordKey.RECORDED_FROM.value
 _EVIDENCE: typ.Final = stack_record_git.RecordKey.EVIDENCE.value
@@ -195,76 +198,6 @@ def _restack_the_child(scenario: WheresatScenario) -> None:
         child.git.rebase("--onto", trunk, scenario.boundary, CHILD)
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class _Trace:
-    """The record write one run of the command recorded, and nothing else.
-
-    Attributes
-    ----------
-    outcomes : tuple[observability.Outcome, ...]
-        What became of the write, in the order the run reported it.
-    error_kinds : tuple[observability.ErrorKind, ...]
-        Which bounded failures the write met, in order.
-    timed : bool
-        Whether the run spent time inside the write, which it only does once the
-        write has started.
-
-    """
-
-    outcomes: tuple[observability.Outcome, ...]
-    error_kinds: tuple[observability.ErrorKind, ...]
-    timed: bool
-
-
-def _traced(
-    recorder: RecordingRecorder,
-    run: cabc.Callable[[], WheresatRun],
-) -> tuple[WheresatRun, _Trace]:
-    """Run ``run`` and return what it reported and the record write it recorded.
-
-    Each checkout these tests build was itself stacked with ``git donkey``,
-    which writes a birth record and records that write under the same operation,
-    so a run's trace is sliced out of the recorder rather than read whole. What
-    is left is what this run did, which is the whole of what the assertions are
-    about.
-
-    Parameters
-    ----------
-    recorder : RecordingRecorder
-        The recorder installed for the test.
-    run : cabc.Callable[[], WheresatRun]
-        The command line to run, as a callable returning what it reported.
-
-    Returns
-    -------
-    tuple[WheresatRun, _Trace]
-        What the command line reported, and the write's outcomes and error
-        kinds with whether it was timed.
-
-    """
-    first = len(recorder.observations)
-    recorded_spans = len(recorder.spans)
-    reported = run()
-    written = [
-        observation
-        for observation in recorder.observations[first:]
-        if observation.operation == _RECORD_OPERATION
-    ]
-    trace = _Trace(
-        outcomes=tuple(observation.outcome for observation in written),
-        error_kinds=tuple(
-            observation.error_kind
-            for observation in written
-            if observation.error_kind is not None
-        ),
-        timed=any(
-            span.operation == _RECORD_OPERATION
-            for span in recorder.spans[recorded_spans:]
-        ),
-    )
-    return reported, trace
-
-
 def test_an_absent_anchor_is_written_from_the_record_that_still_carries_it(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -313,6 +246,7 @@ def test_an_absent_anchor_is_written_from_the_record_that_still_carries_it(
 def test_an_existing_anchor_is_not_replaced_without_an_expectation(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """INV-7, present with no expectation: the create-only half of the write.
 
@@ -339,6 +273,7 @@ def test_an_existing_anchor_is_not_replaced_without_an_expectation(
         ),
         context="git wheresat stderr",
     )
+    require_stream_snapshot(run, snapshot)
     assert not before.differences(reading(scenario)), (
         "a refused write changes nothing at all"
     )
@@ -369,6 +304,71 @@ def test_the_refusal_reaches_the_machine_readable_envelope(
     assert payload["exitCode"] == Status.UNUSABLE, "with the usage status"
     assert "an expected old object ID is required" in str(payload["error"]), (
         f"and the reason it was refused, got {payload['error']!r}"
+    )
+    assert not before.differences(reading(scenario)), "and nothing was written"
+
+
+def test_a_record_read_failure_during_refresh_reaches_the_error_envelope(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A store read failure is a usage error, not an escaping exception.
+
+    The collection phase has already read the record and established the
+    boundary; the refresh reads it again to preserve the parent it names. That
+    second read can fail, and the run must report it through the same usage
+    error envelope as every other refusal.
+    """
+    scenario = stacked_child(tmp_path)
+    before = reading(scenario)
+    original_record = wheresat_writes.WheresatWrites.record
+    original_read = stack_store.GitStackRecordReader.read
+    during_refresh = False
+
+    def record(
+        self: wheresat_writes.WheresatWrites,
+        assessment: wheresat_records.Assessment,
+        *,
+        requested: bool,
+        expected: str | None,
+    ) -> tuple[str, ...]:
+        """Mark the refresh phase while delegating the original write path."""
+        nonlocal during_refresh
+        during_refresh = True
+        try:
+            return original_record(
+                self,
+                assessment,
+                requested=requested,
+                expected=expected,
+            )
+        finally:
+            during_refresh = False
+
+    def refuse_read(
+        self: stack_store.GitStackRecordReader, branch: str
+    ) -> stack_records.RecordResult:
+        """Fail the record read only when the refresh asks for it."""
+        if during_refresh:
+            msg = "the anchor disagrees"
+            raise stack_record_ports.StackRecordError(msg)
+        return original_read(self, branch)
+
+    monkeypatch.setattr(wheresat_writes.WheresatWrites, "record", record)
+    monkeypatch.setattr(stack_store.GitStackRecordReader, "read", refuse_read)
+
+    run = run_wheresat_in(
+        scenario,
+        wheresat.WheresatOptions(record=True, json=True),
+        capsys,
+    )
+
+    payload = run.envelope
+    assert payload["verdict"] == "error", "the read refusal is an error envelope"
+    assert payload["exitCode"] == Status.UNUSABLE, "with the usage status"
+    assert "the anchor disagrees" in str(payload["error"]), (
+        f"and the reason names the read failure, got {payload['error']!r}"
     )
     assert not before.differences(reading(scenario)), "and nothing was written"
 
@@ -409,6 +409,7 @@ def test_a_matching_expectation_refreshes_the_record_in_place(
 def test_a_stale_expectation_is_refused_and_changes_nothing(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """INV-7, present with a mismatched expectation: the write is refused.
 
@@ -433,6 +434,7 @@ def test_a_stale_expectation_is_refused_and_changes_nothing(
         ),
         context="git wheresat stderr",
     )
+    require_stream_snapshot(run, snapshot)
     assert not before.differences(reading(scenario)), (
         "a refused write changes nothing at all"
     )
@@ -441,6 +443,7 @@ def test_a_stale_expectation_is_refused_and_changes_nothing(
 def test_an_unresolved_run_records_nothing_and_says_so(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    snapshot: SnapshotAssertion,
 ) -> None:
     """INV-7, an unresolved result: ``--record`` writes nothing and warns.
 
@@ -467,6 +470,7 @@ def test_an_unresolved_run_records_nothing_and_says_so(
         f"  - {_NOTHING_TO_RECORD}",
         context="git wheresat stdout",
     )
+    require_stream_snapshot(run, snapshot)
     assert not before.differences(reading(scenario)), (
         "an unresolved run writes nothing, warning or not"
     )
@@ -476,6 +480,7 @@ def test_a_boundary_no_record_attests_is_not_written_back(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     recording_recorder: RecordingRecorder,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Only a claim is written back: a computed boundary stays a computation.
 
@@ -489,7 +494,7 @@ def test_a_boundary_no_record_attests_is_not_written_back(
     forget_record(scenario)
     before = reading(scenario)
 
-    run, trace = _traced(
+    run, trace = traced(
         recording_recorder, functools.partial(_record, scenario, capsys)
     )
 
@@ -502,7 +507,8 @@ def test_a_boundary_no_record_attests_is_not_written_back(
         f"  - {_UNATTESTED_TO_RECORD}",
         context="git wheresat stdout",
     )
-    assert trace == _Trace(outcomes=("rejected",), error_kinds=(), timed=False), (
+    require_stream_snapshot(run, snapshot)
+    assert trace == RecordTrace(outcomes=("rejected",), error_kinds=(), timed=False), (
         "the write is observed as rejected rather than skipped, and having "
         f"nothing to write is not a failure of writing: {trace}"
     )
@@ -571,6 +577,7 @@ def test_a_record_the_branch_has_moved_past_is_not_written_back(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     recording_recorder: RecordingRecorder,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """A record the branch has moved past is evidence, not a claim to restate.
 
@@ -594,7 +601,7 @@ def test_a_record_the_branch_has_moved_past_is_not_written_back(
         "and it is still the birth record, so nothing here refreshed it first"
     )
 
-    run, trace = _traced(
+    run, trace = traced(
         recording_recorder, functools.partial(_record, scenario, capsys)
     )
 
@@ -607,7 +614,8 @@ def test_a_record_the_branch_has_moved_past_is_not_written_back(
         f"  - {_UNATTESTED_TO_RECORD}",
         context="git wheresat stdout",
     )
-    assert trace == _Trace(outcomes=("rejected",), error_kinds=(), timed=False), (
+    require_stream_snapshot(run, snapshot)
+    assert trace == RecordTrace(outcomes=("rejected",), error_kinds=(), timed=False), (
         "the write is observed as rejected rather than skipped, and having "
         f"nothing to write is not a failure of writing: {trace}"
     )
@@ -672,7 +680,7 @@ def test_a_refresh_is_observed_as_one_timed_write(
     """
     scenario = stacked_child(tmp_path)
 
-    run, trace = _traced(
+    run, trace = traced(
         recording_recorder,
         functools.partial(_record, scenario, capsys, expected=scenario.boundary),
     )
@@ -680,7 +688,7 @@ def test_a_refresh_is_observed_as_one_timed_write(
     assert run.exit_code == Status.ESTABLISHED, (
         f"expected the refresh to succeed, not exit {run.exit_code}"
     )
-    written = _Trace(outcomes=("started", "success"), error_kinds=(), timed=True)
+    written = RecordTrace(outcomes=("started", "success"), error_kinds=(), timed=True)
     assert trace == written, f"expected exactly one completed write, got {trace}"
 
 
@@ -697,14 +705,14 @@ def test_a_refused_write_is_observed_as_a_conflict(
     """
     scenario = stacked_child(tmp_path)
 
-    run, trace = _traced(
+    run, trace = traced(
         recording_recorder, functools.partial(_record, scenario, capsys)
     )
 
     assert run.exit_code == Status.UNUSABLE, (
         f"expected the write to be refused, not exit {run.exit_code}"
     )
-    assert trace == _Trace(
+    assert trace == RecordTrace(
         outcomes=("rejected",),
         error_kinds=("stack_record_conflict",),
         timed=False,

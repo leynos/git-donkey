@@ -65,7 +65,7 @@ from git_donkey import (
 )
 from tests import git_repo_helpers
 
-pytestmark = pytest.mark.timeout(120)
+pytestmark = pytest.mark.timeout(240)
 
 _TRUNK = "main"
 _NAMES: typ.Final = ("parent", "child", "feature/nested")

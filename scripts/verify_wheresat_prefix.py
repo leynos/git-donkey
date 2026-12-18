@@ -48,6 +48,9 @@ import typing as typ
 
 from git_donkey import wheresat_gates, wheresat_records
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
 _LANDED: typ.Final = "landed-patch"
 """The landed patch identifier every model compares against."""
 
@@ -101,7 +104,7 @@ _OMIT: typ.Final = object()
 
 def _default_prefix_changes(
     prefixes: tuple[str | None, ...],
-) -> tuple[typ.Mapping[str, wheresat_records.PathChange], ...]:
+) -> tuple[cabc.Mapping[str, wheresat_records.PathChange], ...]:
     """Return a child-path change for each prefix that changed something."""
     return tuple(
         {} if not (identifier or "").strip() else {_CHILD_PATH: _CHILD_CHANGE}
@@ -112,7 +115,7 @@ def _default_prefix_changes(
 def _recorded_prefix_changes(
     prefixes: tuple[str | None, ...] | None,
     prefix_changes: object,
-) -> dict[str, tuple[typ.Mapping[str, wheresat_records.PathChange], ...]]:
+) -> dict[str, tuple[cabc.Mapping[str, wheresat_records.PathChange], ...]]:
     """Return the per-prefix path changes recorded for the modelled range."""
     if prefixes is None or prefix_changes is None:
         return {}
@@ -120,7 +123,7 @@ def _recorded_prefix_changes(
         return {_RANGE: _default_prefix_changes(prefixes)}
     return {
         _RANGE: typ.cast(
-            "tuple[typ.Mapping[str, wheresat_records.PathChange], ...]",
+            "tuple[cabc.Mapping[str, wheresat_records.PathChange], ...]",
             prefix_changes,
         )
     }
@@ -128,12 +131,12 @@ def _recorded_prefix_changes(
 
 def _landing_changes(
     landed_changes: object,
-) -> typ.Mapping[str, wheresat_records.PathChange] | None:
+) -> cabc.Mapping[str, wheresat_records.PathChange] | None:
     """Return the landing's path changes, or the modelled default."""
     if landed_changes is _OMIT:
         return {_PATH: _LANDED_CHANGE}
     return typ.cast(
-        "typ.Mapping[str, wheresat_records.PathChange] | None", landed_changes
+        "cabc.Mapping[str, wheresat_records.PathChange] | None", landed_changes
     )
 
 
@@ -184,6 +187,25 @@ def outcome_for(
     landed_changes: object = _OMIT,
 ) -> wheresat_gates.GateOutcome:
     """Return gate 7's prefix clause outcome for one recorded prefix list.
+
+    Parameters
+    ----------
+    prefixes : tuple[str | None, ...] | None
+        One cumulative patch identifier per prefix, or ``None`` when the range
+        was never scanned. An explicit ``None`` inside the tuple models a
+        scanned prefix with no identifier.
+    landed : str | None
+        The landing's cumulative patch identifier, or ``None`` when the run
+        resolved no landing.
+    prefix_changes : object, optional
+        Per-prefix path changes. The default ``_OMIT`` uses a disjoint
+        child-path change for every non-empty prefix; explicit ``None`` models
+        path evidence that was not read, which is indeterminate rather than a
+        default. A tuple must align with ``prefixes``.
+    landed_changes : object, optional
+        The landing's path changes. The default ``_OMIT`` uses the modelled
+        landing change; explicit ``None`` models path evidence that was not
+        read and is indeterminate.
 
     Returns
     -------
@@ -358,7 +380,17 @@ def a_prefix_overlap_that_is_not_the_same_change_is_indeterminate(
     before_index: int,
     after_index: int,
 ) -> None:
-    """Leave an overlap that neither re-applies nor builds on the landing open."""
+    """Leave an overlap that neither re-applies nor builds on the landing open.
+
+    Parameters
+    ----------
+    before_index : int
+        Index of the path's state before the prefix's change.
+    after_index : int
+        Index of its state after the prefix's change. It must differ from
+        ``before_index`` and must not make the modelled landing's exact change
+        or start from its after-state.
+    """
     assert 0 <= before_index < len(_STATES), "before is a modelled state"
     assert 0 <= after_index < len(_STATES), "after is a modelled state"
     assert before_index != after_index, "a reported path change changes the state"
@@ -382,7 +414,14 @@ def a_prefix_overlap_that_is_not_the_same_change_is_indeterminate(
 
 
 def a_disjoint_prefix_passes(fill: str) -> None:
-    """Pass a prefix touching only paths the landing did not change."""
+    """Pass a prefix touching only paths the landing did not change.
+
+    Parameters
+    ----------
+    fill : str
+        Identifier the prefix carries. It is one of the modelled identifiers
+        and must not normalise to ``_LANDED``.
+    """
     assert fill in (_OTHER, ""), "the prefix identifier is modelled"  # ruff: ignore[literal-membership]
     assert fill.strip() != _LANDED, "the prefix identifier differs"
     actual = outcome_for((fill,), _LANDED)
@@ -392,7 +431,14 @@ def a_disjoint_prefix_passes(fill: str) -> None:
 
 
 def missing_path_evidence_is_indeterminate(missing: int) -> None:
-    """Report any missing path evidence as indeterminate, never passing."""
+    """Report any missing path evidence as indeterminate, never passing.
+
+    Parameters
+    ----------
+    missing : int
+        ``0`` when the landing's path changes were not read, or ``1`` when the
+        prefix's path changes were not read.
+    """
     assert missing in (0, 1), "the missing read is one of the two path reads"  # ruff: ignore[literal-membership]
     if missing == 0:
         actual = outcome_for((_OTHER,), _LANDED, landed_changes=None)

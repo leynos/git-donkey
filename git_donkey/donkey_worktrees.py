@@ -24,6 +24,7 @@ from git import BadName, GitCommandError, Repo
 from git_donkey import (
     helpers,
     observability,
+    stack_record_faults,
     stack_record_ports,
     stack_records,
     stack_writes,
@@ -225,7 +226,7 @@ def _birth_record(
                 Observation(
                     operation="stack_record_write",
                     outcome="failure",
-                    error_kind=stack_writes.refusal_kind(exc),
+                    error_kind=stack_record_faults.refusal_kind(exc),
                 )
             )
             raise

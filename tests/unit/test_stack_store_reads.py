@@ -231,7 +231,20 @@ def test_a_tombstone_that_vanished_before_it_was_read_is_kept(
         "_tombstoned_branches",
         lambda _self: iter((CHILD,)),
     )
-    repo.git.update_ref("-d", stack_record_git.tombstone_ref_path(CHILD))
+    original_timestamp = stack_store.GitStackRecordReader._tombstone_timestamp
+
+    def vanish_before_read(
+        self: stack_store.GitStackRecordReader, ref: str
+    ) -> int | None:
+        """Delete the tombstone after its tip is read and before its age is."""
+        repo.git.update_ref("-d", ref)
+        return original_timestamp(self, ref)
+
+    monkeypatch.setattr(
+        stack_store.GitStackRecordReader,
+        "_tombstone_timestamp",
+        vanish_before_read,
+    )
 
     assert not store.expired(EXPIRE), (
         "a tombstone whose age could not be read is not reported as past it"
@@ -393,6 +406,41 @@ def test_a_live_branch_shadowed_by_a_tag_is_still_reported_as_gone(
         "so the record it left behind is swept rather than read as live"
     )
     assert store.tombstone(CHILD) == base, "and its tip is preserved"
+
+
+def test_a_record_with_conflicting_repeated_values_reads_as_malformed(
+    tmp_path: Path,
+) -> None:
+    """A repeated configuration key that disagrees cannot be resolved by order."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+    repo.git.config("--local", "--add", f"branch.{CHILD}.stackBase", base)
+    repo.git.config("--local", "--add", f"branch.{CHILD}.stackBase", "1" * 40)
+
+    result = store.read(CHILD)
+
+    assert isinstance(result, stack_records.RecordMalformed), (
+        "the record with disagreeing repeats is malformed"
+    )
+
+
+def test_a_record_with_identical_repeated_values_is_still_a_record(
+    tmp_path: Path,
+) -> None:
+    """Repeating an identical value is not a conflict."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+    repo.git.config("--local", "--add", f"branch.{CHILD}.stackBase", base)
+
+    assert isinstance(store.read(CHILD), stack_records.StackRecord), (
+        "identical repeated values are the same value"
+    )
 
 
 def test_expiry_defaults_to_the_documented_window(tmp_path: Path) -> None:

@@ -25,7 +25,9 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-from git_donkey import stack_record_ports, wheresat_shared_record
+from git_donkey import stack_record_ports, stack_records, wheresat_shared_record
+from git_donkey.stack_records import identity_text
+from git_donkey.wheresat_errors import WheresatGitHubError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -177,3 +179,31 @@ def faulted(
         error_kind=error_kind,
         outcome="unavailable",
     )
+
+
+def read_pull_request(
+    port: WheresatGitHub,
+    identity: stack_records.PullRequestIdentity,
+) -> ParentPullRequest | ParentIdentification:
+    """Return what the forge reports for one pull request, or why it would not.
+
+    Parameters
+    ----------
+    port : WheresatGitHub
+        Forge the question is put to.
+    identity : stack_records.PullRequestIdentity
+        Pull request to read.
+
+    Returns
+    -------
+    ParentPullRequest | ParentIdentification
+        The pull request's payload, or the refusal to report.
+
+    """
+    try:
+        return port.pull_request(identity)
+    except WheresatGitHubError as exc:
+        return faulted(
+            f"the pull request {identity_text(identity)} could not be read: {exc}",
+            "github_api_error",
+        )

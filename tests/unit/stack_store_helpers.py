@@ -170,15 +170,24 @@ def namespace_violations(repo: Repo) -> set[str]:
     return branch_names_in(repo, stack_record_git.BASE_NAMESPACE) - branches(repo)
 
 
+def tombstone_ref_log(repo: Repo, ref: str) -> Path:
+    """Return the path of the tombstone ref's reflog."""
+    return Path(repo.git_dir) / "logs" / ref
+
+
 def tombstone_log(repo: Repo, branch: str) -> Path:
     """Return the path of ``branch``'s tombstone reflog."""
-    ref = stack_record_git.tombstone_ref_path(branch)
-    return Path(repo.git_dir) / "logs" / ref
+    return tombstone_ref_log(repo, stack_record_git.tombstone_ref_path(branch))
+
+
+def backdate_tombstone_ref(repo: Repo, ref: str, *, days: int) -> None:
+    """Rewrite a tombstone ref's reflog so it reads as ``days`` old."""
+    tip = str(repo.git.rev_parse(ref))
+    when = int(time.time()) - days * 24 * 60 * 60
+    line = f"{tip} {tip} Test User <test@example.com> {when} +0000\tupdate-ref: seed\n"
+    tombstone_ref_log(repo, ref).write_text(line, encoding="utf-8")
 
 
 def backdate_tombstone(repo: Repo, branch: str, *, days: int) -> None:
     """Rewrite a tombstone's reflog so the tombstone reads as ``days`` old."""
-    tip = str(repo.git.rev_parse(stack_record_git.tombstone_ref_path(branch)))
-    when = int(time.time()) - days * 24 * 60 * 60
-    line = f"{tip} {tip} Test User <test@example.com> {when} +0000\tupdate-ref: seed\n"
-    tombstone_log(repo, branch).write_text(line, encoding="utf-8")
+    backdate_tombstone_ref(repo, stack_record_git.tombstone_ref_path(branch), days=days)

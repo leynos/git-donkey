@@ -41,6 +41,7 @@ import dataclasses
 import typing as typ
 
 import pytest
+from git import Repo
 
 from git_donkey import wheresat
 from git_donkey.wheresat_graph import GitWheresatGraph
@@ -55,8 +56,6 @@ from tests.integration.wheresat_helpers import (
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
-
-    from git import Repo
 
 pytestmark = pytest.mark.timeout(120)
 
@@ -549,3 +548,109 @@ def test_an_established_run_reports_the_same_boundary_with_and_without_the_flag(
     assert deep.envelope == local.envelope, (
         "with the boundary settled, the two runs' accounts are the same account"
     )
+
+
+def _blobless_clone(tmp_path: Path) -> tuple[Path, Path, str]:
+    """Build a blobless clone with one proxy that records any lazy fetch.
+
+    The clone holds the child branch's commit and every tree, but not the
+    blobs of the older history: checking out ``main`` fetches only the blobs
+    its own tree needs. The clone's upload-pack is a wrapper that writes a
+    marker before delegating, so a lazy fetch is observable even though the
+    source repository is local and the fetch would otherwise succeed.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Directory the source, the clone, the wrapper, and the marker share.
+
+    Returns
+    -------
+    tuple[Path, Path, str]
+        The clone, the marker path a fetch would create, and the blob missing
+        from the clone.
+
+    """
+    source_path = tmp_path / "source"
+    source = git_repo_helpers.seed_repo(source_path)
+    source.git.config("uploadpack.allowFilter", "true")
+    base = git_repo_helpers.commit_file(
+        source, source_path / "file.txt", "one", "First version"
+    )
+    git_repo_helpers.commit_file(
+        source, source_path / "file.txt", "two", "Second version"
+    )
+    source.git.branch("child", base)
+    source.git.checkout("child")
+    git_repo_helpers.commit_file(
+        source, source_path / "child.txt", "child work", "Child work"
+    )
+    source.git.checkout("main")
+    missing_blob = source.git.rev_parse(f"{base}:file.txt")
+
+    clone_path = tmp_path / "clone"
+    clone = Repo.clone_from(
+        f"file://{source_path}",
+        clone_path,
+        multi_options=["--no-local", "--filter=blob:none"],
+    )
+    clone.git.branch("child", "origin/child")
+    marker = tmp_path / "fetch-marker"
+    upload_pack = tmp_path / "upload-pack"
+    upload_pack.write_text(
+        f'#!/bin/sh\necho invoked >> "{marker}"\nexec git-upload-pack "$@"\n',
+        encoding="utf-8",
+    )
+    upload_pack.chmod(0o755)
+    clone.git.config("remote.origin.uploadpack", str(upload_pack))
+    return clone_path, marker, missing_blob
+
+
+def test_an_offline_deep_scan_never_fetches_a_missing_blob(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An offline deep comparison refuses missing objects instead of fetching them.
+
+    A partial clone stores no blobs for history outside its checkout. Without
+    the lazy-fetch refusal, the change pass's ``git diff`` would fetch a missing
+    blob from the promisor remote, turning ``--offline`` into network access.
+    The wrapper upload-pack records any fetch; the run must finish with a
+    caveat that disables lazy fetching and leave that marker uncreated.
+    """
+    clone_path, marker, missing_blob = _blobless_clone(tmp_path)
+    clone = Repo(clone_path)
+    try:
+        missing = str(clone.git.rev_list("--objects", "--missing=print", "--all"))
+    finally:
+        clone.close()
+    assert f"?{missing_blob}" in missing.splitlines(), (
+        "the clone must lack the older blob, or no fetch is there to prevent"
+    )
+
+    options = wheresat.WheresatOptions(
+        branch=CHILD,
+        onto=TRUNK,
+        offline=True,
+        deep=True,
+        json=True,
+    )
+    with in_directory(clone_path):
+        run = run_wheresat(options, capsys)
+
+    assert run.exit_code == Status.REFUSED, (
+        f"expected the unresolved run to exit 1, got {run.exit_code}: {run.stderr}"
+    )
+    caveats = [
+        warning
+        for warning in typ.cast("list[str]", run.envelope["warnings"])
+        if "deep scan" in warning
+    ]
+    assert any("could not take the change pass" in caveat for caveat in caveats), (
+        "expected the missing object to leave the change pass incomplete, got "
+        f"{caveats}"
+    )
+    assert any("lazy fetching disabled" in caveat for caveat in caveats), (
+        f"expected the refusal to name lazy fetching, got {caveats}"
+    )
+    assert not marker.exists(), "an offline run must not invoke the promisor remote"

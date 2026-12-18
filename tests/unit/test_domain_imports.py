@@ -63,6 +63,7 @@ _PURE_MODULES: typ.Final = (
     "wheresat_ladder",
     "wheresat_heads",
     "wheresat_parents",
+    "wheresat_parent_claims",
     "wheresat_collect",
     "wheresat_deep",
     "wheresat_patches",
@@ -85,8 +86,9 @@ def _is_type_checking(test: ast.expr) -> bool:
 class _RuntimeImports(ast.NodeVisitor):
     """Collect import names outside ``TYPE_CHECKING`` blocks."""
 
-    def __init__(self) -> None:
-        """Start with no imports collected."""
+    def __init__(self, module: str) -> None:
+        """Start with no imports collected, resolving relative imports in ``module``."""
+        self.module = module
         self.names: set[str] = set()
 
     def visit_If(self, node: ast.If) -> None:
@@ -103,17 +105,51 @@ class _RuntimeImports(ast.NodeVisitor):
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         """Record a from-import as both module and member paths."""
-        if node.module is None or node.level:
+        if node.level:
+            module = self._resolve_relative(node)
+            if module is None:
+                return
+        elif node.module is not None:
+            module = node.module
+        else:
             return
-        self.names.add(node.module)
-        self.names.update(f"{node.module}.{alias.name}" for alias in node.names)
+        if module:
+            self.names.add(module)
+            self.names.update(f"{module}.{alias.name}" for alias in node.names)
+        else:
+            self.names.update(alias.name for alias in node.names)
+
+    def _resolve_relative(self, node: ast.ImportFrom) -> str | None:
+        """Resolve a relative from-import against this module's package."""
+        package = self.module.split(".")[:-1]
+        parents = node.level - 1
+        if parents > len(package):
+            return None
+        if parents:
+            package = package[:-parents]
+        if node.module is not None:
+            package = [*package, node.module]
+        return ".".join(package)
+
+
+def _runtime_imports_from(source: str, module: str) -> set[str]:
+    """Return the runtime imports in ``source`` for the named module."""
+    visitor = _RuntimeImports(module)
+    visitor.visit(ast.parse(source))
+    return visitor.names
+
+
+def _module_name(path: Path) -> str:
+    """Return the dotted module name for a file under the package."""
+    parts = path.relative_to(_PACKAGE).with_suffix("").parts
+    if parts and parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(("git_donkey", *parts))
 
 
 def _runtime_imports(path: Path) -> set[str]:
     """Return the modules a source file imports at runtime."""
-    visitor = _RuntimeImports()
-    visitor.visit(ast.parse(path.read_text(encoding="utf-8")))
-    return visitor.names
+    return _runtime_imports_from(path.read_text(encoding="utf-8"), _module_name(path))
 
 
 def _forbidden(modules: set[str]) -> list[str]:
@@ -135,6 +171,30 @@ def test_a_pure_domain_module_imports_no_adapter_at_runtime(module: str) -> None
     assert not crossing, (
         f"{module} imports adapter-layer module(s) {crossing}: move the call to "
         "the orchestrator or return a value the adapter records"
+    )
+
+
+def test_a_relative_adapter_import_is_resolved_against_the_package() -> None:
+    """A relative import cannot hide an adapter module from the guard."""
+    imports = _runtime_imports_from(
+        "from .stack_writes import Writer\n", "git_donkey.wheresat_gates"
+    )
+
+    assert "git_donkey.stack_writes" in _forbidden(imports), (
+        f"the relative import must resolve to its package, got {imports}"
+    )
+
+
+def test_a_relative_import_inside_type_checking_is_ignored() -> None:
+    """A type-only relative import is erased before runtime, so it is allowed."""
+    source = (
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    from .stack_writes import Writer\n"
+    )
+
+    assert not _forbidden(_runtime_imports_from(source, "git_donkey.wheresat_gates")), (
+        "type-checking imports must not be treated as runtime dependencies"
     )
 
 

@@ -257,7 +257,11 @@ def _session(
     wheresat_request.validate_op_id(options)
     wheresat_request.validate_record_options(options)
     repository = repo if repo is not None else _open_repo()
-    questions = graph if graph is not None else GitWheresatGraph(repository)
+    questions = (
+        graph
+        if graph is not None
+        else GitWheresatGraph(repository, offline=options.offline)
+    )
     request, target_ref = wheresat_request.resolve(options, repository, questions)
     records = stack_store.GitStackRecordReader(repository)
     identified = wheresat_parents.identify_parent(

@@ -148,7 +148,10 @@ is exactly what a surviving child needs, and the deletion is forced with
   a derived fork-point candidate, so recovery succeeds exactly when that one
   tip is the commit the child forked from. A parent that moved after the child
   was cut leaves a later tip, and the fork point it yields is not the birth
-  boundary.
+  boundary. When a reused branch name's new tip does not descend from the old
+  tombstone's tip, the old tip is retained under a generation-qualified ref so
+  children of the earlier incarnation still recover their parent head, and the
+  generation expires under the tombstone retention window from its own reflog.
 - The record namespace still rests on the subset invariant for reachability,
   though its ref paths are now collision-free: each branch name is encoded to
   one path component (`%` as `%25`, then `/` as `%2F`), so no record ref is a

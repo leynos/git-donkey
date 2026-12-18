@@ -1,0 +1,148 @@
+# serializer version: 1
+# name: test_a_boundary_no_record_attests_is_not_written_back
+  tuple(
+    '''
+      git wheresat: boundary for child
+        child tip   <OID>
+        target      <OID>
+        boundary    <OID>
+      
+      Warnings
+        - nothing was recorded: the boundary rests on derived evidence, and only an attested claim is written back
+      
+      Evidence
+        derived   fork-point               <OID>  fork point of refs/remotes/origin/main
+        derived   merge-base               <OID>  merge base of the target and the child
+      
+      Included (2 commits)
+        <OID>
+        <OID>
+      
+      Excluded (1 commit)
+        <OID>
+      
+      Durability
+        a ref that outlives this run already reaches the boundary
+      
+      Replay
+        # back up the child tip first, then replay onto the target
+        git update-ref --create-reflog refs/wheresat-backup/child <OID>
+        git rebase --onto <OID> <OID> child
+        # undo: git reset --hard refs/wheresat-backup/child
+      
+        Verify before running: the child tip must still be <OID>
+  
+    ''',
+    '',
+  )
+# ---
+# name: test_a_record_the_branch_has_moved_past_is_not_written_back
+  tuple(
+    '''
+      git wheresat: boundary for child
+        child tip   <OID>
+        target      <OID>
+        boundary    <OID>
+      
+      Warnings
+        - nothing was recorded: the boundary rests on derived evidence, and only an attested claim is written back
+      
+      Evidence
+        derived   fork-point               <OID>  fork point of refs/heads/parent
+        derived   fork-point               <OID>  fork point of refs/remotes/origin/main
+        derived   merge-base               <OID>  merge base of the parent head and the child
+        derived   merge-base               <OID>  merge base of the target and the child
+      
+      Included (1 commit)
+        <OID>
+      
+      Excluded (1 commit)
+        <OID>
+      
+      Durability
+        a ref that outlives this run already reaches the boundary
+      
+      Replay
+        # back up the child tip first, then replay onto the target
+        git update-ref --create-reflog refs/wheresat-backup/child <OID>
+        git rebase --onto <OID> <OID> child
+        # undo: git reset --hard refs/wheresat-backup/child
+      
+        Verify before running: the child tip must still be <OID>
+  
+    ''',
+    '',
+  )
+# ---
+# name: test_a_stale_expectation_is_refused_and_changes_nothing
+  tuple(
+    '',
+    '''
+      git-wheresat: --expected-old does not match: the branch 'child' holds <OID>, not <OID>
+  
+    ''',
+  )
+# ---
+# name: test_an_existing_anchor_is_not_replaced_without_an_expectation
+  tuple(
+    '',
+    '''
+      git-wheresat: an expected old object ID is required: the branch 'child' already has a stack record whose anchor ref is <OID>; pass --expected-old with that commit to replace it
+  
+    ''',
+  )
+# ---
+# name: test_an_unresolved_run_records_nothing_and_says_so
+  tuple(
+    '''
+      git wheresat: no boundary could be established for parent
+      
+      Warnings
+        - nothing was recorded: the run established no boundary to record
+      
+      Evidence
+        derived   fork-point               <OID>  fork point of refs/heads/parent
+        derived   merge-base               <OID>  merge base of the target and the child
+      
+      Gates
+        not applicable  parent-identity-matches
+                        the run did not set out to consult a parent pull request
+        not applicable  parent-merged
+                        the run did not set out to consult a parent pull request
+        not applicable  landed-reachable-from-target
+                        the run did not set out to consult a parent pull request
+        passed          boundary-is-ancestor-of-child
+                        <OID> is an ancestor of <OID>
+        failed          replay-range-non-empty
+                        the replay range <OID>..<OID> is empty, so the child has no work to replay
+        not applicable  parent-history-intact
+                        no parent head was recovered or sought
+        not applicable  replay-range-excludes-landed-work
+                        no parent integration is in play
+        not applicable  record-not-superseded
+                        the candidate is not a stack record
+        not applicable  parent-identity-matches
+                        the run did not set out to consult a parent pull request
+        not applicable  parent-merged
+                        the run did not set out to consult a parent pull request
+        not applicable  landed-reachable-from-target
+                        the run did not set out to consult a parent pull request
+        passed          boundary-is-ancestor-of-child
+                        <OID> is an ancestor of <OID>
+        failed          replay-range-non-empty
+                        the replay range <OID>..<OID> is empty, so the child has no work to replay
+        not applicable  parent-history-intact
+                        no parent head was recovered or sought
+        not applicable  replay-range-excludes-landed-work
+                        no parent integration is in play
+        not applicable  record-not-superseded
+                        the candidate is not a stack record
+      
+      Reasons
+        - <OID> is refused by replay-range-non-empty failed: the replay range <OID>..<OID> is empty, so the child has no work to replay
+        - <OID> is refused by replay-range-non-empty failed: the replay range <OID>..<OID> is empty, so the child has no work to replay
+  
+    ''',
+    '',
+  )
+# ---

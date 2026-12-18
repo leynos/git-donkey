@@ -130,10 +130,11 @@ reporting, summary rendering, and CLI parsing:
 - `git_donkey.plonk_cleanup` performs the removals for completed candidates and
   tallies what was removed, skipped, or failed. Hard mode also owns the record
   lifecycle around a deletion: the branch's tip is preserved as a tombstone
-  while the branch still names it, the branch is deleted, and the live record
-  is cleared once the branch has gone. The repository-wide half of that
-  lifecycle — resolving the retention window, sweeping records orphaned by a
-  plain `git branch -d`, and pruning stale tombstones — runs first, before any
+  while the branch still names it (an incompatible earlier tip is retained
+  under a generation ref first), the branch is deleted, and the live record is
+  cleared once the branch has gone. The repository-wide half of that lifecycle
+  — resolving the retention window, sweeping records orphaned by a plain
+  `git branch -d`, and pruning stale tombstones — runs first, before any
   worktree is touched, so a window that cannot be read stops the run while the
   candidates are still whole.
 - `git_donkey.plonk_workflow` owns the invocation options, structured logs, and
@@ -395,14 +396,22 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   and handed on with the identification, because two phases read that record —
   this ladder, for a parent it may name, and the collection phase, for the
   boundary — and neither may read a different claim than the other.
+- `git_donkey.wheresat_parent_claims` carries the body-claim rung of that
+  ladder: it puts the parsed shared-record claim to the forge and reports an
+  unreadable or ambiguous claim as a fault instead of walking on. It is pure
+  apart from the forge port typed under `TYPE_CHECKING`.
 - `git_donkey.wheresat_heads` answers the question that follows that ladder:
-  which commit the parent's tip was, and which ref says so. Its three rungs are
-  the head the run already fetched, the tombstone `git plonk` wrote for the
-  parent branch, and that branch's remote-tracking ref — each a weaker
-  statement than the one before it. A rung that finds nothing falls through to
-  the next, and a rung that hits a fault stops the ladder and returns the
+  which commit the parent's tip was, and which ref says so. A head the run
+  already fetched wins; otherwise a local parent branch supplies candidates in
+  precedence order — live branch, remote-tracking ref, then the primary
+  tombstone and retained generations — and the first candidate whose history
+  contains the child's recorded boundary is chosen so a reused name's
+  incarnations stay distinct. A single candidate is returned without an
+  ancestry question, and if none is compatible the first candidate is kept so
+  the parent-history gate still refutes a rewritten parent. Every source is
+  read before selection, and a read fault stops the ladder and returns the
   reason, because "no tombstone" and "the tombstone would not open" are
-  different answers (INV-5). The tombstone proposes no boundary of its own:
+  different answers (INV-5). The parent head proposes no boundary of its own:
   where the head was is a different question from where the child was cut.
 - `git_donkey.wheresat_collect` asks the evidence rungs in the procedure's
   order: the stack record, the shared record the child's own pull request body
@@ -465,30 +474,34 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   never put. Gate 7 is evaluated through `wheresat_landed`.
 - `git_donkey.stack_records`, `git_donkey.stack_record_git`,
   `git_donkey.stack_record_ports`, `git_donkey.stack_store`,
-  `git_donkey.stack_writes`, `git_donkey.stack_record_lock` and
-  `git_donkey.stack_record_sweep` split the shared stack record into domain,
-  vocabulary and storage adapters. `stack_records` holds the typed record
-  values and pure decisions, including the typed `RecordFields` that
-  `reconcile()` reads. `stack_record_git` is the Git storage vocabulary: ref
-  namespaces and paths, the component encoding, the configuration-key enum, and
-  the stored parent spelling; it is the one module that names a ref path or a
-  configuration key. `stack_record_ports` is the pure reader protocol and the
-  bounded `StackRecordError` and `StackRecordConflictError` classes, so domain
-  modules can type a reader and catch a failed read without importing GitPython.
-  `stack_store` is the read boundary: it lists anchors and tombstones and
-  parses the configuration section, and it writes nothing. `stack_writes` is
-  the write boundary: create, refresh, preserve, clear, and the tombstone
-  retirement a create performs. `stack_record_lock` owns the advisory lock
+  `git_donkey.stack_writes`, `git_donkey.stack_record_lock`,
+  `git_donkey.stack_record_faults` and `git_donkey.stack_record_sweep` split
+  the shared stack record into domain, vocabulary and storage adapters.
+  `stack_records` holds the typed record values and pure decisions, including
+  the typed `RecordFields` that `reconcile()` reads. `stack_record_git` is the
+  Git storage vocabulary: ref namespaces and paths, the component encoding, the
+  configuration-key enum, and the stored parent spelling; it is the one module
+  that names a ref path or a configuration key. `stack_record_ports` is the
+  pure reader protocol and the bounded `StackRecordError` and
+  `StackRecordConflictError` classes, so domain modules can type a reader and
+  catch a failed read without importing GitPython. `stack_store` is the read
+  boundary: it lists anchors, primary tombstones, and retained tombstone
+  generations, and parses the configuration section; it writes nothing.
+  `stack_writes` is the write boundary: create, refresh, preserve (archiving an
+  incompatible earlier tip as a generation first), clear, and the tombstone
+  retirement a create performs (retaining an incompatible tip as a generation
+  before deleting the primary ref). `stack_record_lock` owns the advisory lock
   those writes hold, placed in the repository's common directory so every
   linked worktree of one repository contends for the same lock.
-  `stack_record_sweep` is the two repository-wide operations, sweeping orphaned
-  records and pruning expired tombstones, each revalidating at its mutation
-  boundary because the list it classified is a claim about a moment another
-  command can overtake. An orphan sweep preserves a tip only when the record's
-  recorded tip still exists: after a plain `git branch -D` the branch
-  configuration and recorded tip are already gone, so sweeping the orphaned
-  anchor clears it without creating a tombstone. Not every orphan sweep
-  preserves a tip.
+  `stack_record_faults` maps refused record operations to the observability
+  failure vocabulary callers record. `stack_record_sweep` is the two
+  repository-wide operations, sweeping orphaned records and pruning expired
+  tombstones, each revalidating at its mutation boundary because the list it
+  classified is a claim about a moment another command can overtake. An orphan
+  sweep preserves a tip only when the record's recorded tip still exists: after
+  a plain `git branch -D` the branch configuration and recorded tip are already
+  gone, so sweeping the orphaned anchor clears it without creating a tombstone.
+  Not every orphan sweep preserves a tip.
 - `git_donkey.wheresat_policy` reads gate results into a verdict, and is pure:
   no Git, filesystem, network, or process. `may_establish()` owns the
   corroboration rule, and the module owns precedence — candidates at the

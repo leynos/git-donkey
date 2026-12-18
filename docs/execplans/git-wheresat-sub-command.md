@@ -6,7 +6,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: COMPLETE
+Status: IN PROGRESS
 
 ## Purpose / big picture
 
@@ -6715,6 +6715,23 @@ Stop and escalate rather than improvising when any of these is reached.
   remote-qualified `origin/main` is stored as the tracking ref it normalized
   to. Date/Author: 2026-12-14, merge integration, EP-M10.
 
+- Decision: distinguish a reused parent branch's incarnations in recovery and
+  preserve the earlier tombstone when the new tip does not descend from it.
+  Rationale: recreating `topic` from the trunk skips the record writer and
+  leaves the old tombstone beside the new live branch and its remote-tracking
+  ref; the old child's boundary is reachable only through the old tip, while
+  the new child's boundary is reachable only through the new incarnation.
+  Recovery therefore gathers the live local branch, the remote-tracking ref,
+  and all tombstones in that precedence order, chooses the first whose history
+  contains the child record's recorded boundary when several exist, and returns
+  a single candidate without an ancestry question; a fault in any read stops
+  the ladder (INV-5). An incompatible primary tombstone is retained first at
+  `refs/stack-tombstone-generations/<encoded-branch>/<tip>` by `preserve_tip`
+  and by `create`'s tombstone retirement, and pruning ages each retained
+  generation from its own reflog under the same retention window. The older
+  gate-6 ladder decision (fetched head, tombstone, remote-tracking ref) is
+  superseded by this order. Date/Author: 2026-12-18, review remediation.
+
 ## Outcomes & retrospective
 
 `git wheresat` ships as the boundary-finding half of the family, and the shared
@@ -7447,11 +7464,14 @@ control is a plonk that deletes the branch without removing the record; INV-9
 must reject it.
 
 **INV-10 — the record lifecycle is a total, single-owner state machine.**
-Obligation: for any branch, exactly one of these holds at any time — no record,
-a live record, or a tombstone. No operation produces a live record and a
-tombstone for the same branch, and no operation leaves a partially written
-record (a ref with no configuration, or configuration with a disagreeing ref)
-without reporting it as malformed. Method: a Hypothesis state-machine test
+Obligation: for any branch, exactly one primary state holds at any time — no
+record, a live record, or a primary tombstone. No operation produces a live
+record and a primary tombstone for the same branch, and no operation leaves a
+partially written record (a ref with no configuration, or configuration with a
+disagreeing ref) without reporting it as malformed. A generation-qualified
+tombstone is archived evidence rather than a live state: it may coexist with a
+live record or a newer primary tombstone, so an older child of a reused branch
+name keeps its parent head. Method: a Hypothesis state-machine test
 (`RuleBasedStateMachine`) over the operations create, refresh, rename,
 delete-via-plonk, delete-via-git, sweep, and prune, checked against a real
 temporary repository. Rationale: this is the one place in the plan where
@@ -10105,3 +10125,53 @@ made after that are committed separately. And a finding verified against the
 code is not the same as a test proved red: the interrupted-refresh test passed
 against an anchor-only undo until its partial write was changed from `PARENT` —
 the value both refresh records share — to `RecordKey.BASE`.
+
+### Review remediation, round four (2026-12-18)
+
+The latest review findings were addressed on the working tree, including
+EK3Aa's reused-parent recovery case. The ladder now distinguishes the old
+incarnation from a recreated live parent by the child record's boundary, reads
+live local, remote-tracking, and tombstone candidates in precedence order, and
+retains an incompatible tombstone under
+`refs/stack-tombstone-generations/<encoded-branch>/<tip>` before `create` or
+`preserve_tip` replaces or retires the primary ref. Pruning covers retained
+generations, and `git_donkey/wheresat_heads.py` stops on any read or ancestry
+fault. Unit tests cover both incarnations and the archived generation; the new
+`tests/integration/test_wheresat_reused_parent.py` builds sibling old and new
+children in one real repository and checks their recovered heads, the command's
+`parent-history-intact` pass, and the second-deletion archive. Documentation
+and the `stack-records`, `plonk-cleanup-policy`,
+`squash-restack-boundary-recovery`, `users-guide`, `repository-layout`, and
+ADR-0005 texts were updated for the generation namespace and selection rule.
+
+- **Offline deep scans refuse lazy fetches (EK4SQ).** `GIT_NO_LAZY_FETCH=1` is
+  now passed to every Git read made under `--offline`, through
+  `NO_LAZY_FETCH_ENV` and the graph, diff, merge, shallow-history, and worktree
+  helpers. A blobless clone whose deep scan would have fetched a missing blob
+  now leaves its upload-pack wrapper uninvoked and reports the disabled lazy
+  fetch as the change-pass caveat; an online control fetch clears it. The
+  regression test is `test_an_offline_deep_scan_never_fetches_a_missing_blob`.
+- **Report streams are pinned whole (EK4TP).** The BDD, record-BDD, read-only,
+  and record suites compare both streams of their runs against syrupy snapshots
+  with a matcher that replaces abbreviated and full object IDs by `<OID>`; the
+  suites pin commit dates so canonical candidate order is stable. The refusal
+  report now asserts the per-candidate gate-row count exactly rather than at
+  least one. BDD integration tests carry a 120-second timeout and the
+  state-machine lifecycle test 240 seconds so shared-host load does not
+  interrupt Hypothesis mid-sequence.
+- **Review-driven module splits.** The commit lint enforces 800-line modules.
+  `GitStackRecordWriter`'s refusal classifier moved to
+  `git_donkey/stack_record_faults.py`, the body-claim rung and the shared forge
+  read moved to `git_donkey/wheresat_parent_claims.py` and
+  `git_donkey.wheresat_ladder.read_pull_request`, and the test suites' snapshot
+  comparison, fixed commit dates, namespace selection, and record trace helpers
+  moved into shared test helpers. `wheresat_parent_claims` joins the
+  pure-module architecture check, and `docs/repository-layout.md` names both
+  new modules.
+
+Gate evidence on the working tree before commit: `make build`, `check-fmt`,
+`markdownlint`, `spelling`, `nixie`, `test-workflow-contracts`, `lint` (ruff,
+interrogate 100.0%, pyscn, both pylint passes 10.00/10, ambrleaks, skylos),
+`typecheck`, `test` (1943 passed, 46 snapshots), and `crosshair` (9 targets
+confirmed over all paths) all exit 0. The review reconciliation and PR merge
+remain; the plan status stays `IN PROGRESS` until that closes.

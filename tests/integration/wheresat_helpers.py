@@ -28,9 +28,11 @@ import contextlib
 import dataclasses
 import enum
 import json
+import re
 import typing as typ
 
 from git import Repo
+from syrupy.matchers import path_type
 
 from git_donkey import stack_record_git, stack_records, wheresat, wheresat_github
 from git_donkey.wheresat_errors import WheresatGitHubError
@@ -47,6 +49,7 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     import pytest
+    from syrupy.assertion import SnapshotAssertion
 
     from git_donkey.wheresat_graph import WheresatGraph
     from git_donkey.wheresat_records import ParentPullRequest
@@ -56,6 +59,35 @@ CHILD: typ.Final = "child"
 
 PARENT: typ.Final = "parent"
 """Branch the child was cut from, one commit ahead of the trunk."""
+
+
+_OID_PATTERN: typ.Final = re.compile(r"\b[0-9a-f]{7,40}\b")
+"""Commit object IDs in the forms reports and Git diagnostics print them."""
+
+
+def _redact_stream(data: str, _: object) -> str:
+    """Replace commit object IDs with a stable placeholder for snapshots.
+
+    Parameters
+    ----------
+    data : str
+        The stream text captured by the snapshot.
+    _ : object
+        The syrupy path match, unused by this replacer.
+
+    Returns
+    -------
+    str
+        ``data`` with every abbreviated or full commit object ID replaced by
+        ``<OID>``, so a snapshot pins the report's shape without pinning the
+        temporary repository's commits.
+
+    """
+    return _OID_PATTERN.sub("<OID>", data)
+
+
+# Redact object IDs at record time so snapshots stay stable across repositories.
+STREAM_MATCHER = path_type(types=(str,), replacer=_redact_stream)
 
 
 class Status(enum.IntEnum):
@@ -135,7 +167,7 @@ class WheresatScenario:
     parent: str = PARENT
 
     @contextlib.contextmanager
-    def repo(self) -> cabc.Iterator[Repo]:
+    def repo(self) -> cabc.Generator[Repo]:
         """Yield the scenario's primary working checkout, closed at block end.
 
         The repository is opened for the reads made inside the block and closed
@@ -178,7 +210,7 @@ class WheresatScenario:
         return self.worktree_root / (branch_name or self.child)
 
     @contextlib.contextmanager
-    def worktree_repo(self, branch_name: str | None = None) -> cabc.Iterator[Repo]:
+    def worktree_repo(self, branch_name: str | None = None) -> cabc.Generator[Repo]:
         """Yield the worktree ``git donkey`` created for ``branch_name``.
 
         The worktree is opened in its own right, because a linked worktree is a
@@ -370,7 +402,7 @@ def forget_record(scenario: WheresatScenario, branch: str = CHILD) -> None:
 
 
 @contextlib.contextmanager
-def in_directory(path: Path) -> cabc.Iterator[None]:
+def in_directory(path: Path) -> cabc.Generator[None]:
     """Run the block with the process current directory set to ``path``.
 
     The command reads its repository from the current directory, exactly as the
@@ -417,6 +449,11 @@ class WheresatRun:
     def envelope(self) -> dict[str, object]:
         """Standard output parsed as the command's JSON envelope."""
         return json.loads(self.stdout)
+
+
+def require_stream_snapshot(run: WheresatRun, snapshot: SnapshotAssertion) -> None:
+    """Compare both streams of ``run`` with ``snapshot``; syrupy raises on mismatch."""
+    _ = (run.stdout, run.stderr) == snapshot(matcher=STREAM_MATCHER)
 
 
 _UNANSWERED: typ.Final = "this suite's forge answers nothing about a pull request"

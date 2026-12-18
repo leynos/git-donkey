@@ -34,7 +34,6 @@ import typing as typ
 from git import GitCommandError
 
 from git_donkey import (
-    stack_record_git,
     stack_record_lock,
     stack_record_ports,
 )
@@ -46,8 +45,8 @@ if typ.TYPE_CHECKING:
 
     from git_donkey import stack_writes
 
-_MISSING_OBJECT: typ.Final = 128
-"""What Git exits with when the object a command was handed does not exist."""
+_ABSENT_STATUS: typ.Final = 1
+"""What ``rev-parse --verify --quiet`` exits with when it confirms absence."""
 _REF_MOVED: typ.Final = "is at "
 """Git's own wording for a ref that no longer holds a write's expected value.
 
@@ -139,14 +138,10 @@ def prune(
         classified = writer._expired_generations(expire)
         deleted = [
             branch
-            for branch, tip in classified.items()
-            if _delete_ref_if_present(
-                writer,
-                stack_record_git.tombstone_ref_path(branch),
-                expected_old=tip,
-            )
+            for branch, ref, tip in classified
+            if _delete_ref_if_present(writer, ref, expected_old=tip)
         ]
-        return tuple(sorted(deleted))
+        return tuple(sorted(set(deleted)))
 
 
 def _sweep_one(
@@ -269,14 +264,22 @@ def _commit_tip(
         than one it may clear.
 
     """
-    try:
-        writer.repo.git.cat_file("-e", f"{tip}^{{commit}}")
-    except GitCommandError as exc:
-        if exc.status == _MISSING_OBJECT:
-            return False
-        msg = f"cannot read the recorded tip of {branch!r}: {_git_failure(exc)}"
-        raise stack_record_ports.StackRecordError(msg) from exc
-    return True
+    status, _, stderr = writer.repo.git.rev_parse(
+        "--verify",
+        "--quiet",
+        "--end-of-options",
+        f"{tip}^{{commit}}",
+        with_extended_output=True,
+        with_exceptions=False,
+    )
+    if status == 0:
+        return True
+    if status == _ABSENT_STATUS and not str(stderr).strip():
+        return False
+    lines = [line for line in str(stderr).splitlines() if line.strip()]
+    detail = lines[0] if lines else f"git exited with status {status}"
+    msg = f"cannot read the recorded tip of {branch!r}: {detail}"
+    raise stack_record_ports.StackRecordError(msg)
 
 
 def _delete_ref_if_present(
@@ -329,7 +332,7 @@ def _delete_ref_if_present(
 
 
 @contextlib.contextmanager
-def _mutation_lock(repo: Repo) -> typ.Iterator[None]:
+def _mutation_lock(repo: Repo) -> cabc.Generator[None]:
     """Hold ``repo``'s record lock, translating its failure.
 
     Parameters

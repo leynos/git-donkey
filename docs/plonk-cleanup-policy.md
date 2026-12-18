@@ -278,6 +278,15 @@ reverse order loses the tip outright: the branch's reflog and its whole
 steps therefore leaves a tombstone beside a live record, with the branch itself
 still there.
 
+If the primary tombstone holds a tip the new tip does not descend from, the
+earlier tip is retained first at
+`refs/stack-tombstone-generations/<encoded-branch>/<tip>` and the primary ref
+is then replaced. A reused branch name can have a surviving child of the
+earlier incarnation whose boundary descends only through that old tip, so
+replacing the primary directly would discard the evidence that child still
+needs. A create that finds a tombstone performs the same retention before it
+retires the primary ref when the new record's base does not reach the old tip.
+
 That state is benign rather than something to repair. The branch keeps the
 record that attests its own boundary, and the tombstone beside it is evidence
 that a deletion started, not that it finished. It is reached deliberately as
@@ -323,10 +332,12 @@ expression defaulting to `90.days.ago`, the same horizon as Git's own
 `gc.reflogExpire`. It is resolved and validated before the run touches
 anything, because Git reads a date expression it cannot parse as _now_, and a
 window of no length would prune every tombstone in the repository: an unusable
-value exits 2 with the offending value named. The age of a tombstone is the
-time in its own reflog, which is why every tombstone write creates one, and a
-tombstone whose age cannot be read is kept, so an unreadable timestamp never
-shortens a parent's life.
+value exits 2 with the offending value named. The age of a primary tombstone or
+a retained generation is the time in its own reflog, which is why every
+tombstone write creates one, and a tombstone whose age cannot be read is kept,
+so an unreadable timestamp never shortens a parent's life. Pruning deletes each
+expired ref by its exact ref and classified tip, so a fresher rewrite of the
+same name survives.
 
 ## Reporting
 

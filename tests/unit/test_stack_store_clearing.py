@@ -41,6 +41,7 @@ from tests.unit.stack_store_helpers import (
     advance,
     anchor,
     backdate_tombstone,
+    backdate_tombstone_ref,
     branch_names_in,
     commit_on,
     delete_branch,
@@ -352,7 +353,7 @@ def test_prune_keeps_a_tombstone_rewritten_after_the_age_check(
 
     def classify_then_rewrite(
         reader: stack_store.GitStackRecordReader, expire: str
-    ) -> dict[str, str]:
+    ) -> tuple[tuple[str, str, str], ...]:
         """Classify the tombstone, then replace it with a fresher tip."""
         generations = classify(reader, expire)
         store.preserve_tip(CHILD, other)
@@ -527,6 +528,54 @@ def test_sweep_clears_an_orphan_whose_recorded_tip_was_collected(
     assert namespace_violations(repo) == set(), "so INV-9 holds again"
 
 
+def test_sweep_keeps_the_record_when_the_recorded_tip_is_corrupt(
+    tmp_path: Path,
+) -> None:
+    """A corrupt object is not a confirmed absence and must not be cleared.
+
+    Git exits 128 for an unreadable loose object, the same status it uses for
+    other failures, so the sweep checks specifically for the quiet ``rev-parse``
+    absence answer instead of treating every 128 as missing.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+    corrupt = "a" * 40
+    object_path = Path(repo.git_dir) / "objects" / corrupt[:2] / corrupt[2:]
+    object_path.parent.mkdir(parents=True, exist_ok=True)
+    object_path.write_bytes(b"not a valid zlib stream")
+    repo.git.config("--local", f"branch.{CHILD}.stackBaseRecordedFrom", corrupt)
+    delete_ref_surgically(repo, CHILD)
+
+    with pytest.raises(stack_record_ports.StackRecordError, match="cannot read"):
+        store.sweep(store.orphans())
+
+    assert anchor(repo, CHILD) == base, "the record and anchor are left in place"
+    assert store.tombstone(CHILD) is None, "no tombstone is invented"
+
+
+def test_sweep_keeps_the_record_when_the_recorded_tip_is_not_a_commit(
+    tmp_path: Path,
+) -> None:
+    """A readable object that is not a commit is a fault, not an absence."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+    tree = repo.head.commit.tree.hexsha
+    repo.git.config("--local", f"branch.{CHILD}.stackBaseRecordedFrom", tree)
+    delete_ref_surgically(repo, CHILD)
+
+    with pytest.raises(stack_record_ports.StackRecordError, match="cannot read"):
+        store.sweep(store.orphans())
+
+    assert anchor(repo, CHILD) == base, "the record is not cleared"
+    assert store.tombstone(CHILD) is None, "and no tombstone is written"
+
+
 def test_prune_refuses_an_empty_expiry(tmp_path: Path) -> None:
     """An empty expression is a usage error, not a licence to delete everything."""
     repo = make_repo(tmp_path)
@@ -582,3 +631,73 @@ def test_one_listing_answers_every_orphan_an_operation_is_asked_about(
         "the sweep lists it once too, because every orphan is read before the "
         "first record is cleared"
     )
+
+
+def test_sweep_preserves_the_new_tip_beside_a_retained_generation(
+    tmp_path: Path,
+) -> None:
+    """A generation from an earlier incarnation does not block the new tip."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    old_tip = commit_on(repo, CHILD)
+    new_tip = advance(repo)
+    repo.git.update_ref(f"refs/heads/{CHILD}", new_tip)
+    store = make_writer(repo)
+    store.preserve_tip(CHILD, old_tip)
+    store.create(make_record(CHILD, new_tip, tip=new_tip))
+    delete_ref_surgically(repo, CHILD)
+
+    assert store.sweep(store.orphans()) == (CHILD,), "the orphan is swept"
+
+    generation = stack_record_git.tombstone_generation_ref_path(CHILD, old_tip)
+    assert store.tombstone(CHILD) == new_tip, "the new tip becomes the primary"
+    assert store.tombstones(CHILD) == (
+        (stack_record_git.tombstone_ref_path(CHILD), new_tip),
+        (generation, old_tip),
+    ), "the retained generation survives beside the new primary"
+
+
+def test_prune_deletes_an_expired_generation_beside_a_fresh_primary(
+    tmp_path: Path,
+) -> None:
+    """A generation expires on its own age without taking the primary with it."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    old_tip = commit_on(repo, CHILD)
+    new_tip = advance(repo)
+    store = make_writer(repo)
+    store.preserve_tip(CHILD, old_tip)
+    store.preserve_tip(CHILD, new_tip)
+    generation = stack_record_git.tombstone_generation_ref_path(CHILD, old_tip)
+    backdate_tombstone_ref(repo, generation, days=100)
+
+    assert store.expired(EXPIRE) == (CHILD,), "the old generation is past the window"
+    assert store.prune(EXPIRE) == (CHILD,), "and pruning removes it"
+
+    assert store.tombstone(CHILD) == new_tip, "the fresh primary is kept"
+    assert store.tombstones(CHILD) == (
+        (stack_record_git.tombstone_ref_path(CHILD), new_tip),
+    ), "the expired generation is gone"
+
+
+def test_prune_reports_a_branch_once_when_both_tombstones_expire(
+    tmp_path: Path,
+) -> None:
+    """Two expired refs for one name are one branch in the report."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    old_tip = commit_on(repo, CHILD)
+    new_tip = advance(repo)
+    store = make_writer(repo)
+    store.preserve_tip(CHILD, old_tip)
+    store.preserve_tip(CHILD, new_tip)
+    generation = stack_record_git.tombstone_generation_ref_path(CHILD, old_tip)
+    backdate_tombstone(repo, CHILD, days=100)
+    backdate_tombstone_ref(repo, generation, days=100)
+
+    assert store.expired(EXPIRE) == (CHILD,), "one branch is reported"
+    assert store.prune(EXPIRE) == (CHILD,), "and one branch is returned"
+    assert not store.tombstones(CHILD), "both expired tombstones are deleted"

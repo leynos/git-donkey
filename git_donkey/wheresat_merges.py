@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import typing as typ
 
-from git_donkey._constants import GIT_ANSWERED_YES
+from git_donkey._constants import GIT_ANSWERED_YES, NO_LAZY_FETCH_ENV
 from git_donkey.wheresat_errors import (
     ShallowHistoryError,
     WheresatGraphError,
@@ -30,7 +30,13 @@ if typ.TYPE_CHECKING:
     from git import Repo
 
 
-def merge_commits_in_range(repo: Repo, base: str, tip: str) -> tuple[str, ...]:
+def merge_commits_in_range(
+    repo: Repo,
+    base: str,
+    tip: str,
+    *,
+    offline: bool = False,
+) -> tuple[str, ...]:
     """Return the merge commits in ``base..tip``, oldest first.
 
     A merge has more than one parent, and ``git rebase`` drops merges under its
@@ -46,6 +52,8 @@ def merge_commits_in_range(repo: Repo, base: str, tip: str) -> tuple[str, ...]:
         Commit the range excludes.
     tip : str
         Commit the range ends at.
+    offline : bool, optional
+        Whether Git must refuse a lazy fetch from a promisor remote.
 
     Returns
     -------
@@ -69,12 +77,13 @@ def merge_commits_in_range(repo: Repo, base: str, tip: str) -> tuple[str, ...]:
         f"{base}..{tip}",
         with_extended_output=True,
         with_exceptions=False,
+        env=NO_LAZY_FETCH_ENV if offline else None,
     )
     if status != GIT_ANSWERED_YES:
         reported = failure_line(stderr, status)
         msg = f"cannot list the merges {base}..{tip}: {reported}"
         raise WheresatGraphError(msg)
-    if is_shallow(repo):
+    if is_shallow(repo, offline=offline):
         msg = f"cannot trust the merges {base}..{tip}: {shallow_refusal()}"
         raise ShallowHistoryError(msg)
     return tuple(str(output).split())

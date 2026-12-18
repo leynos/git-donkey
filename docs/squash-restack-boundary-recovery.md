@@ -128,9 +128,10 @@ Precedence is by tier rather than by position in the list above. A candidate at
 a stronger tier makes every candidate at a weaker tier stop being an answer, so
 a lone derived candidate is not overruled by four inferred ones below it; two
 candidates left at the same tier are an **ambiguity**, which the run refuses
-rather than resolving by an arbitrary source order. A tombstone is not a source
-at all: it supplies `PARENT_HEAD` to the gates and to the merge-base and
-fork-point sources, rather than proposing a boundary of its own.
+rather than resolving by an arbitrary source order. A live parent branch,
+tombstone, or remote-tracking ref is not a source at all: it supplies
+`PARENT_HEAD` to the gates and to the merge-base and fork-point sources, rather
+than proposing a boundary of its own.
 
 ## Gates
 
@@ -169,8 +170,13 @@ boundary under evaluation.
    content — so a default run refuses a rewritten parent through
    `boundary-is-ancestor-of-child` and `replay-range-excludes-landed-work`
    instead. `PARENT_HEAD` is sought in order: the fetched pull request head,
-   the tombstone `git plonk` wrote for the parent, then the parent's
-   remote-tracking ref.
+   then, for a local-branch parent, the live local branch, the parent's
+   remote-tracking ref, and every preserved tombstone (the primary ref first,
+   then retained generations). When more than one local candidate exists, the
+   first whose history contains the child record's recorded boundary is chosen,
+   so a reused parent name resolves to the incarnation the child inherits; if
+   none is compatible the first candidate is kept so this gate refutes a
+   rewritten parent. A single candidate is used without an ancestry question.
 7. **`replay-range-excludes-landed-work`** — four checks, of which the gate
    reports the worst answer. No commit in `C..child_tip` is reachable from
    `PARENT_HEAD`; the cumulative patch identifier of the range differs from the
@@ -222,13 +228,14 @@ a parent pull request, so gates 1, 2, and 3 have nothing to answer and are
 reported as not applicable. Gates 6 and 7 are the exception, and the split is
 deliberate: gates 1 to 3 ask about the parent's _pull request_, while 6 and 7
 ask about the parent's _history_, which a run can know without the forge. A
-`PARENT_HEAD` recovered from a stack record, from a tombstone `git plonk` left,
-or from the parent's remote-tracking ref is a subject gate 6 can judge, so it
-is applicable as soon as the recovery ladder names one, however the run was
-asked; gate 7 additionally needs the commit the parent landed. Gates that do
-not apply are still reported, because a gate that disappeared from the report
-would read as a gate that passed. Applicability is decided from the run's
-inputs alone, so a fault cannot shrink the gate set.
+`PARENT_HEAD` recovered from a stack record, from the live parent branch, from
+a tombstone `git plonk` left, from a retained generation tombstone, or from the
+parent's remote-tracking ref is a subject gate 6 can judge, so it is applicable
+as soon as the recovery ladder names one, however the run was asked; gate 7
+additionally needs the commit the parent landed. Gates that do not apply are
+still reported, because a gate that disappeared from the report would read as a
+gate that passed. Applicability is decided from the run's inputs alone, so a
+fault cannot shrink the gate set.
 
 An applicable gate that Git could not answer is `INDETERMINATE`, which is not a
 refusal but a reason to stop: the run reports `Indeterminate` and exits `3`,
@@ -311,11 +318,13 @@ Neither `Unresolved` row records anything, however the boundary is settled:
 one, and a run that did not establish its boundary writes nothing even when a
 record exists.
 
-`--offline` performs no network access at all: the stack record plus local
-ancestry must suffice, and otherwise the command exits `3` naming the gates it
-could not evaluate. A missing or unusable credential is an environment error,
-never `1`, and the command never initiates an OAuth device flow or blocks
-waiting for a browser.
+`--offline` performs no network access at all, including refusing Git's lazy
+fetch from a promisor remote in a partial clone, so an object the local
+repository lacks is reported unavailable rather than fetched. The stack record
+plus local ancestry must suffice, and otherwise the command exits `3` naming
+the gates it could not evaluate. A missing or unusable credential is an
+environment error, never `1`, and the command never initiates an OAuth device
+flow or blocks waiting for a browser.
 
 ## Limits
 

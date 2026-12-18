@@ -8,27 +8,32 @@ of the target, whether the candidate is an ancestor of the parent, whether the
 child's commits are reachable from the parent head — so a run that finds no
 head has gates it cannot apply and a boundary it cannot judge.
 
-Three rungs, strongest first. A head the run already has wins: it was fetched
-from the pull request the run identified, and seeking a tombstone below it
-would be asking a weaker question after a stronger one was answered. Then the
-tombstone ``git plonk`` wrote for the parent branch, which is the artefact that
-survives the branch being deleted — the degradation this command exists for.
-Then that branch's remote-tracking ref, which a parent that was never plonked
-and a child whose record names no parent pull request usually still have,
-because the branch was pushed somewhere before the child was stacked on it.
+A head the run already fetched wins: it came from the parent pull request the
+run identified, so no local rung is consulted. Otherwise the parent branch's
+live local ref, its remote-tracking ref, and every tombstone preserved for it
+are gathered as candidates. They are ordered strongest first — live branch,
+remote-tracking ref, then primary tombstone and retained generations — and when
+more than one exists, the first candidate whose history contains the child's
+recorded boundary is chosen. A reused branch name can have an old tombstone and
+a new live ref whose tips descend from different incarnations; the child's base
+is the fact that tells them apart. A rewritten parent whose candidates all fail
+that ancestry question falls back to the first candidate so the parent-history
+gate can still refute it.
 
-A record that names a ``refs/remotes/`` ref itself skips the tombstone rung and
-reads that ref as the head: the value names a remote-tracking ref rather than a
-local branch, so the tombstone keyed by a same-named local branch describes
-another branch's death, and the ref the record did name is the parent's tip.
+A record that names a ``refs/remotes/`` ref itself skips the local and tombstone
+rungs and reads that ref as the head: the value names a remote-tracking ref
+rather than a local branch, so a tombstone keyed by a same-named local branch
+describes another branch's death, and the ref the record did name is the
+parent's tip.
 
-A rung that finds nothing falls through to the next one. A rung that hits a
-fault stops the ladder and returns the reason, because "no tombstone" and "the
-tombstone would not open" are different answers (INV-5). And no head with no
-reason is the honest answer for a run whose child names no parent branch, whose
-parent pull request named no head, and whose parent branch left neither a
-tombstone nor a remote-tracking ref: absence is an answer, and only a question
-that could not be put is a fault.
+A rung that finds nothing falls through to the next one, but every local source
+is read before a candidate is chosen. A rung that hits a fault stops the ladder
+and returns the reason, because "no tombstone" and "the tombstone would not
+open" are different answers (INV-5). And no head with no reason is the honest
+answer for a run whose child names no parent branch, whose parent pull request
+named no head, and whose parent branch left no live ref, remote-tracking ref,
+or tombstone: absence is an answer, and only a question that could not be put
+is a fault.
 
 Nothing here decides whether the head it found is acceptable, and nothing here
 reads or writes anything but Git and the stack record.
@@ -39,8 +44,9 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-from git_donkey import stack_record_git, stack_record_ports, stack_records
+from git_donkey import stack_record_ports, stack_records
 from git_donkey.wheresat_errors import WheresatGraphError
+from git_donkey.wheresat_records import Ancestry
 
 if typ.TYPE_CHECKING:
     from git_donkey.wheresat_graph import WheresatGraph
@@ -80,13 +86,17 @@ class _ParentIdentity:
         ref path a record stored for a remote-tracking ref.
     is_remote_tracking : bool
         Whether ``spelling`` is a remote-tracking ref path rather than a local
-        branch's name, which is what decides whether the tombstone rung is
-        skipped.
+        branch's name, which is what decides whether the local and tombstone
+        rungs are skipped.
+    base : str
+        The child's recorded boundary, which an incarnation of the parent must
+        descend from to be the parent head the child was stacked on.
 
     """
 
     spelling: str
     is_remote_tracking: bool
+    base: str
 
 
 def parent_head(
@@ -95,17 +105,18 @@ def parent_head(
     record: stack_records.RecordResult,
     fetched: ParentHead | None = None,
 ) -> tuple[ParentHead | None, str | None]:
-    """Return the parent's tip, sought in the order the procedure fixes.
+    """Return the parent's tip, choosing the incarnation the child inherits.
 
     Parameters
     ----------
     graph : WheresatGraph
         Read-only history questions.
     records : stack_record_ports.StackRecordReader
-        Read-only access to the tombstones ``git plonk`` left behind.
+        Read-only access to the branch, tombstones, and remote-tracking refs.
     record : stack_records.RecordResult
         The child's record, which names the parent branch the lower rungs are
-        sought through.
+        sought through and carries the boundary that tells a reused parent's
+        incarnations apart.
     fetched : ParentHead | None, optional
         The head the run already has, which is the first rung when there is
         one.
@@ -128,16 +139,117 @@ def parent_head(
         # branch of that name is implied, and the tombstone keyed by one
         # describes a different branch's death.
         return _remote_tracked_head(graph, identity.spelling)
-    head, reason = _tombstoned_head(records, identity.spelling)
-    if head is not None or reason is not None:
-        return head, reason
-    return _remote_tracked_head(graph, identity.spelling)
+    candidates, reason = _local_candidates(graph, records, identity.spelling)
+    if reason is not None:
+        return None, reason
+    return _select_incarnation(graph, identity, candidates)
 
 
-def _tombstoned_head(
-    records: stack_record_ports.StackRecordReader, branch: str
+def _local_candidates(
+    graph: WheresatGraph,
+    records: stack_record_ports.StackRecordReader,
+    branch: str,
+) -> tuple[tuple[ParentHead, ...], str | None]:
+    """Return every local candidate for ``branch``'s parent head, in order.
+
+    The live branch comes first because it names the current incarnation, then
+    the remote-tracking ref, then each preserved tombstone with the primary
+    first. Every read runs even when an earlier candidate exists, because a
+    fault in a lower source means the evidence set is incomplete and must stop
+    the ladder (INV-5).
+
+    Parameters
+    ----------
+    graph : WheresatGraph
+        Read-only history questions.
+    records : stack_record_ports.StackRecordReader
+        Read-only access to the branch and tombstones.
+    branch : str
+        Parent branch the child's record names.
+
+    Returns
+    -------
+    tuple[tuple[ParentHead, ...], str | None]
+        The candidates in precedence order and the fault that stopped the
+        ladder, when one did.
+
+    """
+    candidates: list[ParentHead] = []
+    try:
+        tip = records.branch_tip(branch)
+    except (
+        stack_record_ports.StackRecordError,
+        WheresatGraphError,
+        ValueError,
+    ) as exc:
+        return (), f"the live branch for {branch} could not be read: {exc}"
+    if tip is not None:
+        candidates.append(ParentHead(tip, f"refs/heads/{branch}"))
+    remote, reason = _remote_tracked_head(graph, branch)
+    if reason is not None:
+        return (), reason
+    if remote is not None:
+        candidates.append(remote)
+    tombstones, reason = _tombstoned_heads(records, branch)
+    if reason is not None:
+        return (), reason
+    candidates.extend(tombstones)
+    return tuple(candidates), None
+
+
+def _select_incarnation(
+    graph: WheresatGraph,
+    identity: _ParentIdentity,
+    candidates: tuple[ParentHead, ...],
 ) -> tuple[ParentHead | None, str | None]:
-    """Return the parent's tip as the tombstone ``git plonk`` left behind names it.
+    """Choose the candidate whose history contains the child's boundary.
+
+    A single candidate is returned without asking Git an ancestry question, so
+    a lone rewritten or absent parent keeps its existing answer and gate
+    outcome. When several exist, the first candidate that descends from the
+    child's recorded base answers; if none does, the first candidate is kept so
+    the parent-history gate still sees the rewritten parent and refuses the
+    candidate instead of the ladder reporting no head.
+
+    Parameters
+    ----------
+    graph : WheresatGraph
+        Read-only history questions.
+    identity : _ParentIdentity
+        The parent branch and the child boundary that tells incarnations
+        apart.
+    candidates : tuple[ParentHead, ...]
+        Candidates in precedence order.
+
+    Returns
+    -------
+    tuple[ParentHead | None, str | None]
+        The chosen head, or no head and the reason comparing candidates
+        failed.
+
+    """
+    if not candidates:
+        return None, None
+    if len(candidates) == 1:
+        return candidates[0], None
+    for candidate in candidates:
+        try:
+            observed = graph.is_ancestor(identity.base, candidate.commit)
+        except WheresatGraphError as exc:
+            reason = (
+                f"the parent head for {identity.spelling} could not be compared "
+                f"with the child boundary: {exc}"
+            )
+            return None, reason
+        if observed is Ancestry.ANCESTOR:
+            return candidate, None
+    return candidates[0], None
+
+
+def _tombstoned_heads(
+    records: stack_record_ports.StackRecordReader, branch: str
+) -> tuple[tuple[ParentHead, ...], str | None]:
+    """Return every preserved tip for ``branch`` in precedence order.
 
     Parameters
     ----------
@@ -148,20 +260,17 @@ def _tombstoned_head(
 
     Returns
     -------
-    tuple[ParentHead | None, str | None]
-        The head the tombstone names and the ref it was read from, or no head
-        and the reason the tombstone could not be read. No head and no reason
-        says the parent branch has no tombstone, which is an absence and not a
-        fault: the ladder has a rung below this one to try.
+    tuple[tuple[ParentHead, ...], str | None]
+        The primary tombstone first, then any retained generations, or no
+        candidates and the reason the tombstones could not be read. No
+        candidates and no reason says the parent branch has no tombstone.
 
     """
     try:
-        commit = records.tombstone(branch)
+        entries = records.tombstones(branch)
     except (stack_record_ports.StackRecordError, WheresatGraphError, ValueError) as exc:
-        return None, f"the tombstone for {branch} could not be read: {exc}"
-    if commit is None:
-        return None, None
-    return ParentHead(commit, stack_record_git.tombstone_ref_path(branch)), None
+        return (), f"the tombstone for {branch} could not be read: {exc}"
+    return tuple(ParentHead(commit, ref) for ref, commit in entries), None
 
 
 def _remote_tracked_head(
@@ -227,11 +336,14 @@ def _parent_identity(record: stack_records.RecordResult) -> _ParentIdentity | No
     """
     match record:
         case stack_records.StackRecord(
-            parent=stack_records.StackParent(branch=str() as branch)
+            parent=stack_records.StackParent(branch=str() as branch),
+            base=str() as base,
         ):
             pass
         case _:
             return None
     if branch.startswith(_REMOTE_TRACKING_PREFIX):
-        return _ParentIdentity(branch, is_remote_tracking=True)
-    return _ParentIdentity(branch.removeprefix("refs/heads/"), is_remote_tracking=False)
+        return _ParentIdentity(branch, is_remote_tracking=True, base=base)
+    return _ParentIdentity(
+        branch.removeprefix("refs/heads/"), is_remote_tracking=False, base=base
+    )

@@ -548,3 +548,10 @@ def git_plonk_reports_entry(
             unverified,
         ),
     )
+
+
+@pytest.fixture
+def _fixed_commit_dates(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin Git commit dates so object IDs and canonical report order are stable."""
+    monkeypatch.setenv("GIT_AUTHOR_DATE", "1788220800 +0000")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "1788220800 +0000")

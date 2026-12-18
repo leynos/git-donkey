@@ -22,7 +22,7 @@ from pathlib import Path
 
 from git import InvalidGitRepositoryError, NoSuchPathError, Repo
 
-from git_donkey._constants import GIT_ANSWERED_YES
+from git_donkey._constants import GIT_ANSWERED_YES, NO_LAZY_FETCH_ENV
 from git_donkey.wheresat_errors import WheresatGraphError, failure_line
 from git_donkey.wheresat_records import GitOperation, WorktreeState
 
@@ -128,7 +128,12 @@ class _GitExecute(typ.Protocol):
         """Run ``command`` whole, returning its status and both streams."""
 
 
-def worktree_state(repo: Repo, branch: str) -> WorktreeState:
+def worktree_state(
+    repo: Repo,
+    branch: str,
+    *,
+    offline: bool = False,
+) -> WorktreeState:
     """Return what the worktree holding ``branch`` is in the middle of.
 
     The answer is what the command warns about and never what it decides
@@ -147,6 +152,8 @@ def worktree_state(repo: Repo, branch: str) -> WorktreeState:
         Branch to look for. A branch no worktree has checked out reports an
         idle state rather than a fault, because there is then no working
         tree for a replay to be run in.
+    offline : bool, optional
+        Whether Git must refuse a lazy fetch from a promisor remote.
 
     Returns
     -------
@@ -161,7 +168,7 @@ def worktree_state(repo: Repo, branch: str) -> WorktreeState:
         or read its state.
 
     """
-    path = _listing(repo, branch)
+    path = _listing(repo, branch, offline=offline)
     if path is None:
         return WorktreeState(operation=None, dirty=False)
     # The worktree is opened in its own right and read inside the block, so the
@@ -169,12 +176,12 @@ def worktree_state(repo: Repo, branch: str) -> WorktreeState:
     # Nothing outside reads the repository, which is why it is not returned.
     with _opened(path) as worktree:
         return WorktreeState(
-            operation=_operation(worktree),
-            dirty=_dirty(worktree),
+            operation=_operation(worktree, offline=offline),
+            dirty=_dirty(worktree, offline=offline),
         )
 
 
-def _listing(repo: Repo, branch: str) -> str | None:
+def _listing(repo: Repo, branch: str, *, offline: bool = False) -> str | None:
     """Return the path of the worktree that has ``branch`` checked out.
 
     Parameters
@@ -201,6 +208,7 @@ def _listing(repo: Repo, branch: str) -> str | None:
         _WORKTREE_LISTING,
         with_extended_output=True,
         with_exceptions=False,
+        env=NO_LAZY_FETCH_ENV if offline else None,
     )
     if status != GIT_ANSWERED_YES:
         reported = failure_line(stderr, status)
@@ -345,7 +353,7 @@ def _opened(path: str) -> Repo:
         raise WheresatGraphError(msg) from exc
 
 
-def _absolute_git_dir(worktree: Repo) -> Path:
+def _absolute_git_dir(worktree: Repo, *, offline: bool = False) -> Path:
     """Return the directory Git keeps ``worktree``'s own state in.
 
     Returns
@@ -364,6 +372,7 @@ def _absolute_git_dir(worktree: Repo) -> Path:
         "--absolute-git-dir",
         with_extended_output=True,
         with_exceptions=False,
+        env=NO_LAZY_FETCH_ENV if offline else None,
     )
     if status != GIT_ANSWERED_YES:
         reported = failure_line(stderr, status)
@@ -372,7 +381,7 @@ def _absolute_git_dir(worktree: Repo) -> Path:
     return Path(str(output).strip())
 
 
-def _operation(worktree: Repo) -> GitOperation | None:
+def _operation(worktree: Repo, *, offline: bool = False) -> GitOperation | None:
     """Return the operation ``worktree`` is stopped in the middle of, if any.
 
     Returns
@@ -382,14 +391,14 @@ def _operation(worktree: Repo) -> GitOperation | None:
         ``None`` when it holds none and the worktree is idle.
 
     """
-    directory = _absolute_git_dir(worktree)
+    directory = _absolute_git_dir(worktree, offline=offline)
     for operation, markers in _OPERATIONS:
         if any(directory.joinpath(marker).exists() for marker in markers):
             return operation
     return None
 
 
-def _dirty(worktree: Repo) -> bool:
+def _dirty(worktree: Repo, *, offline: bool = False) -> bool:
     """Return whether ``worktree`` holds changes a replay would refuse to run over.
 
     Reading the status is a question, and it is asked with Git's optional locks
@@ -418,6 +427,7 @@ def _dirty(worktree: Repo) -> bool:
         ],
         with_extended_output=True,
         with_exceptions=False,
+        env=NO_LAZY_FETCH_ENV if offline else None,
     )
     if status != GIT_ANSWERED_YES:
         reported = failure_line(stderr, status)

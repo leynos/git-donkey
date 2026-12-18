@@ -679,6 +679,16 @@ commit where the child was cut: a parent rewritten after the child was created
 stood somewhere else by the time it was deleted, so the tombstone names the
 later tip and must not be relied on to recover the birth boundary.
 
+A reused branch name does not overwrite the parent head an older child still
+needs. When a new tip does not descend from the tip already preserved, the
+earlier tip is retained at
+`refs/stack-tombstone-generations/<encoded-branch>/<tip>` before the primary
+tombstone is replaced or retired. When `git wheresat` recovers a parent head
+for a local branch, it considers the live branch, its remote-tracking ref, and
+the primary and retained tombstones in that order, and chooses the first whose
+history contains the child's recorded boundary. An old child and a new child of
+the same reused parent name therefore recover their own incarnations.
+
 Two honest limits come with that. A tombstone preserves the tip, not the
 branch's reflog, so it cannot restore the reflog history the deletion took: the
 tip it keeps supplies a fork point only when that tip is the commit the child
@@ -771,9 +781,11 @@ Options:
   the forge and fetches the parent's head, which is what the
   `parent-history-intact` check judges the candidate against. A head fetched
   this way also proposes an attested boundary candidate of its own, because a
-  pull request's head is an exact observation; a head recovered instead from a
-  tombstone or a remote-tracking ref is used only as the parent head to judge
-  against, and proposes nothing.
+  pull request's head is an exact observation; a head recovered instead from
+  the live parent branch, a tombstone (primary or retained generation), or the
+  parent's remote-tracking ref is used only as the parent head to judge
+  against, and proposes nothing. When more than one local candidate exists, the
+  one whose history contains the child's recorded boundary is chosen.
 - `--remote` names the principal remote to read.
 - `--limit` bounds the commit-to-pull-request association search: how many of
   the child's newest commits the run asks GitHub about, counted back from the
@@ -839,13 +851,15 @@ an attested account of where the parent went, which local evidence cannot give.
 
 `--no-fetch` performs no Git transport, so the parent's head is not fetched and
 no cache ref is written, while queries to the forge are still permitted.
-`--offline` performs no network access of any kind, so no forge query runs and
-no parent is identified: the run answers from the stack record and local
-ancestry, and a parent-identification question it declined to put is reported
-as skipped rather than as a question it could not answer. `--deep` derives the
-tree-identity and cumulative-patch-identity candidates by comparing the child
-against the target's content; those are inferred evidence, so the option can
-add candidates to the report and can never change the verdict.
+`--offline` performs no network access of any kind, including refusing Git's
+lazy fetch of a missing object from a partial clone's promisor remote, so an
+object the local repository lacks is reported unavailable rather than fetched.
+No forge query runs and no parent is identified: the run answers from the stack
+record and local ancestry, and a parent-identification question it declined to
+put is reported as skipped rather than as a question it could not answer.
+`--deep` derives the tree-identity and cumulative-patch-identity candidates by
+comparing the child against the target's content; those are inferred evidence,
+so the option can add candidates to the report and can never change the verdict.
 
 Evidence is weighted in tiers: attested (the stack record `git donkey` wrote at
 the branch's birth, a refreshed record, a fetched parent pull request head),
@@ -861,12 +875,12 @@ state cannot be read is warned about too, because a run that warned about
 nothing would be read as a run with nothing to warn about.
 
 The two honest limits documented under [`git plonk`](#git-plonk) still bound
-what a tombstone can carry here. A tombstone preserves a deleted branch's tip
-and not its reflog, so fork-point recovery for its children is still lost. And
-a branch deleted through plain Git leaves an anchor that names a base and no
-tip, so a run whose only record of the parent is that anchor has no parent head
-to judge and reports the checks that read one as not applicable rather than
-answering them.
+what a tombstone can carry here. A tombstone — primary or retained generation —
+preserves a deleted branch's tip and not its reflog, so fork-point recovery for
+its children is still lost. And a branch deleted through plain Git leaves an
+anchor that names a base and no tip, so a run whose only record of the parent
+is that anchor has no parent head to judge and reports the checks that read one
+as not applicable rather than answering them.
 
 ## git donkey-template
 

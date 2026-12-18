@@ -55,7 +55,7 @@ import typing as typ
 
 from git import GitCommandError, Repo
 
-from git_donkey import stack_record_git, stack_records
+from git_donkey import stack_record_git, stack_record_ports, stack_records
 from git_donkey._constants import REF_NAME_FORMAT
 
 if typ.TYPE_CHECKING:
@@ -74,6 +74,14 @@ _RELOG_ENTRY_TIME: typ.Final = re.compile(r"@\{(?P<timestamp>\d+)\}$")
 _RECORD_KEY_NAMES: typ.Final = frozenset(
     key.value for key in stack_record_git.RecordKey
 )
+
+
+def _git_failure(exc: GitCommandError) -> str:
+    """Return the most specific line Git reported for ``exc``."""
+    lines = (exc.stderr or "").strip().splitlines()
+    if lines:
+        return lines[0]
+    return f"git exited with status {exc.status}"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -166,6 +174,61 @@ class GitStackRecordReader:
 
         """
         return self._ref_value(stack_record_git.tombstone_ref_path(branch))
+
+    def tombstones(self, branch: str) -> tuple[tuple[str, str], ...]:
+        """Return every preserved tip for ``branch``, with the ref naming it.
+
+        The primary tombstone is first when it exists, followed by earlier
+        incarnations retained under generation-qualified refs in the order
+        their refs list. A Git failure while enumerating them is reported as
+        the store's error rather than as an absence, because a question that
+        could not be put is not the answer that no tombstone exists (INV-5).
+
+        Parameters
+        ----------
+        branch : str
+            Branch whose preserved tips are wanted.
+
+        Returns
+        -------
+        tuple[tuple[str, str], ...]
+            Each tombstone as ``(ref, commit)``.
+
+        Raises
+        ------
+        stack_record_ports.StackRecordError
+            If Git cannot list or read the tombstones.
+        ValueError
+            If the branch name would be unsafe in a ref path.
+
+        """
+        primary_ref = stack_record_git.tombstone_ref_path(branch)
+        try:
+            primary = self._ref_value(primary_ref)
+            generations = self._generation_tombstones(branch)
+        except GitCommandError as exc:
+            msg = f"cannot read the tombstones for {branch!r}: {_git_failure(exc)}"
+            raise stack_record_ports.StackRecordError(msg) from exc
+        entries = []
+        if primary is not None:
+            entries.append((primary_ref, primary))
+        entries.extend(generations)
+        return tuple(entries)
+
+    def _generation_tombstones(self, branch: str) -> tuple[tuple[str, str], ...]:
+        """Return the generation-qualified tombstones for ``branch``."""
+        prefix = (
+            f"{stack_record_git.TOMBSTONE_GENERATIONS_NAMESPACE}/"
+            f"{stack_record_git.encode_ref_component(branch)}/"
+        )
+        output = self.repo.git.for_each_ref(_REF_AND_COMMIT_FORMAT, prefix)
+        entries = []
+        for line in str(output).split("\n"):
+            name, _, commit = line.partition(" ")
+            if not name.startswith(prefix) or "/" in name[len(prefix) :]:
+                continue
+            entries.append((name, commit.strip()))
+        return tuple(sorted(entries))
 
     def orphans(self) -> tuple[str, ...]:
         """Return branches with a record and no branch, in sorted order.
@@ -267,36 +330,54 @@ class GitStackRecordReader:
             If ``expire`` is empty or Git reports no cutoff for it.
 
         """
-        return tuple(sorted(self._expired_generations(expire)))
+        return tuple(
+            sorted({branch for branch, _, _ in self._expired_generations(expire)})
+        )
 
-    def _expired_generations(self, expire: str) -> dict[str, str]:
-        """Return each expired tombstone's branch and the tip it held then.
+    def _expired_generations(self, expire: str) -> tuple[tuple[str, str, str], ...]:
+        """Return each expired tombstone as its branch, ref, and tip.
 
         The tip is the generation that was classified. A tombstone rewritten
-        after it was read holds a different tip, so returning the tip as well
-        lets a prune delete only the tombstone it aged rather than whatever
-        tombstone now has that name.
+        after it was read holds a different tip, so returning the ref and tip
+        as well lets a prune delete only the tombstone it aged rather than
+        whatever tombstone now has that name.
 
         Returns
         -------
-        dict[str, str]
-            Each expired tombstone's branch name mapped to the tip its ref held
-            when it was read.
+        tuple[tuple[str, str, str], ...]
+            Each expired tombstone's branch name, ref path, and the tip its
+            ref held when it was read.
         """
         cutoff = self._expiry_cutoff(expire)
-        stale: dict[str, str] = {}
-        for branch, tip in self._tombstone_generations():
-            timestamp = self._tombstone_timestamp(branch)
+        stale: list[tuple[str, str, str]] = []
+        for branch, ref, tip in self._tombstone_generations():
+            timestamp = self._tombstone_timestamp(ref)
             if timestamp is not None and timestamp < cutoff:
-                stale[branch] = tip
-        return stale
+                stale.append((branch, ref, tip))
+        return tuple(stale)
 
-    def _tombstone_generations(self) -> cabc.Iterator[tuple[str, str]]:
-        """Yield each tombstone's branch name and the exact tip its ref holds."""
+    def _tombstone_generations(self) -> cabc.Iterator[tuple[str, str, str]]:
+        """Yield every tombstone's branch, exact ref, and tip."""
         for branch in self._tombstoned_branches():
-            tip = self._ref_value(stack_record_git.tombstone_ref_path(branch))
+            ref = stack_record_git.tombstone_ref_path(branch)
+            tip = self._ref_value(ref)
             if tip is not None:
-                yield branch, tip
+                yield branch, ref, tip
+        for branch, ref, tip in self._all_generation_tombstones():
+            yield branch, ref, tip
+
+    def _all_generation_tombstones(self) -> cabc.Iterator[tuple[str, str, str]]:
+        """Yield every generation-qualified tombstone's branch, ref, and tip."""
+        prefix = f"{stack_record_git.TOMBSTONE_GENERATIONS_NAMESPACE}/"
+        output = self.repo.git.for_each_ref(_REF_AND_COMMIT_FORMAT, prefix)
+        for line in str(output).split("\n"):
+            name, _, commit = line.partition(" ")
+            if not name.startswith(prefix):
+                continue
+            encoded, separator, _tip_component = name[len(prefix) :].partition("/")
+            if not separator:
+                continue
+            yield stack_record_git.decode_ref_component(encoded), name, commit.strip()
 
     def expiry(self) -> str:
         """Return the configured retention window for tombstones.
@@ -343,7 +424,7 @@ class GitStackRecordReader:
         return expire
 
     @contextlib.contextmanager
-    def _one_configuration_listing(self) -> cabc.Iterator[None]:
+    def _one_configuration_listing(self) -> cabc.Generator[None]:
         """Hold one local-configuration listing for the duration of one read.
 
         The listing is the repository's whole configuration, so an operation
@@ -406,14 +487,25 @@ class GitStackRecordReader:
         """
         object.__setattr__(self, "_configuration", None)
 
-    def _branch_config(self, branch: str) -> dict[str, str]:
-        """Return ``branch``'s own configuration section, without its prefix."""
+    def _branch_config(self, branch: str) -> tuple[tuple[str, str], ...]:
+        """Return every configured entry for ``branch``, without its prefix.
+
+        A Git configuration key can be repeated. The listing keeps every
+        occurrence so the record decoder can report disagreeing values instead
+        of silently keeping only the last one.
+
+        Returns
+        -------
+        tuple[tuple[str, str], ...]
+            Every configured key with its value, with the branch prefix removed.
+
+        """
         prefix = f"branch.{branch}."
-        return {
-            key[len(prefix) :]: value
+        return tuple(
+            (key[len(prefix) :], value)
             for key, value in self._config_entries()
             if key.startswith(prefix)
-        }
+        )
 
     def _recorded_branches(self) -> cabc.Iterator[str]:
         """Yield branches whose configuration holds a record key.
@@ -560,13 +652,14 @@ class GitStackRecordReader:
             raise ValueError(msg)
         return int(value)
 
-    def _tombstone_timestamp(self, branch: str) -> int | None:
-        """Return when ``branch``'s tombstone was written, if it can be read.
+    def _tombstone_timestamp(self, ref: str) -> int | None:
+        """Return when the tombstone named by ``ref`` was written, if readable.
 
         Parameters
         ----------
-        branch : str
-            Branch whose tombstone's age is read.
+        ref : str
+            Full tombstone ref path whose age is read, whether primary or
+            generation-qualified.
 
         Returns
         -------
@@ -580,7 +673,6 @@ class GitStackRecordReader:
             it exits with when it cannot resolve the ref it was handed.
 
         """
-        ref = stack_record_git.tombstone_ref_path(branch)
         try:
             output = self.repo.git.reflog(
                 "show", "--date=unix", "--format=%gd", "-1", ref
