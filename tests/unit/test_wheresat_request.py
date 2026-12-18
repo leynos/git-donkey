@@ -53,7 +53,7 @@ _REFUSAL: typ.Final = "cannot tell whether 'main' names a ref: bad object"
 class _Graph:
     """A graph that resolves everything and names a ref only when told to fail.
 
-    ``WheresatGraph`` is a protocol of fourteen reads, and this double answers
+    ``WheresatGraph`` is a protocol of fifteen reads, and this double answers
     the two the target is resolved through. The cast at each call site is what
     makes that a deliberate answer rather than a stub grown until it stopped
     complaining: every other read is a question this module's subject never

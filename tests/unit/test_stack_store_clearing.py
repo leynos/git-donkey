@@ -21,6 +21,7 @@ guards around a tombstone write in ``test_stack_store_tombstones.py``.
 
 from __future__ import annotations
 
+import threading
 import time
 import typing as typ
 
@@ -350,9 +351,20 @@ def test_prune_keeps_a_tombstone_rewritten_after_the_age_check(
     def classify_then_rewrite(
         reader: stack_store.GitStackRecordReader, expire: str
     ) -> tuple[tuple[str, str, str], ...]:
-        """Classify the tombstone, then replace it with a fresher tip."""
+        """Classify the tombstone, then replace it with a fresher tip.
+
+        The write is made through the inner helper because the public
+        ``preserve_tip`` now waits for the record lock the prune holds; the
+        hook stages the ref move the prune's compare-and-swap must tolerate.
+
+        Returns
+        -------
+        tuple[tuple[str, str, str], ...]
+            The classification recorded before the tombstone moved.
+
+        """
         generations = classify(reader, expire)
-        store.preserve_tip(CHILD, other)
+        store._preserve_tip(CHILD, other, expected_old=None)
         return generations
 
     monkeypatch.setattr(
@@ -369,3 +381,72 @@ def test_prune_keeps_a_tombstone_rewritten_after_the_age_check(
         "the tombstone written after classification, and the tip it alone "
         "preserves, survive the prune"
     )
+
+
+def test_a_prune_keeps_a_repeated_tip_rewritten_during_the_prune(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A concurrent A -> B -> A rewrite must not let a prune delete fresh A.
+
+    The repeated tip names the same commit the prune classified, so a
+    compare-and-swap on the tip alone cannot tell the old tombstone from the
+    fresh one. Holding the record lock across the prune and every preserve_tip
+    serialises them: the writer waits, the prune deletes the expired tombstone,
+    and the waiting writer then leaves a fresh A that survives.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    other = advance(repo)
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.preserve_tip(CHILD, base)
+    store.clear_record(CHILD)
+    backdate_tombstone(repo, CHILD, days=100)
+    rewritten = threading.Event()
+    errors: list[BaseException] = []
+    threads: list[threading.Thread] = []
+    completed_during_classification: list[bool] = []
+
+    def rewrite_repeated_tip() -> None:
+        """Replace A with B and then A again, recording any failure and finish."""
+        try:
+            store.preserve_tip(CHILD, other)
+            store.preserve_tip(CHILD, base)
+        except BaseException as exc:  # ruff: ignore[blind-except] - surfaced by assertions
+            errors.append(exc)
+        finally:
+            rewritten.set()
+
+    classify = stack_store.GitStackRecordReader._expired_generations
+
+    def classify_then_rewrite(
+        reader: stack_store.GitStackRecordReader, expire: str
+    ) -> tuple[tuple[str, str, str], ...]:
+        """Classify the aged tombstone, then race a repeated tip against it."""
+        generations = classify(reader, expire)
+        thread = threading.Thread(target=rewrite_repeated_tip)
+        threads.append(thread)
+        thread.start()
+        completed_during_classification.append(rewritten.wait(timeout=0.5))
+        return generations
+
+    monkeypatch.setattr(
+        stack_store.GitStackRecordReader,
+        "_expired_generations",
+        classify_then_rewrite,
+    )
+
+    assert store.prune(EXPIRE) == (CHILD,), "the expired tombstone is pruned"
+    for thread in threads:
+        thread.join(timeout=10)
+    assert completed_during_classification == [False], (
+        "preserve_tip must wait for the record lock the prune holds, rather "
+        "than rewriting the tombstone before the prune deletes it"
+    )
+    assert rewritten.is_set(), "the waiting writer finishes after the prune"
+    assert not errors, f"the waiting writer succeeded, got: {errors}"
+    assert store.tombstone(CHILD) == base, (
+        "the repeated tip written after the prune is fresh and survives"
+    )
+    assert not store.expired(EXPIRE), "and its new reflog is inside the window"

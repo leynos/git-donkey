@@ -453,8 +453,8 @@ class WheresatRun:
 
 
 def require_stream_snapshot(run: WheresatRun, snapshot: SnapshotAssertion) -> None:
-    """Compare both streams of ``run`` with ``snapshot``; syrupy raises on mismatch."""
-    _ = (run.stdout, run.stderr) == snapshot(matcher=STREAM_MATCHER)
+    """Compare both streams of ``run`` with ``snapshot`` and fail on a mismatch."""
+    snapshot(matcher=STREAM_MATCHER).assert_match((run.stdout, run.stderr))
 
 
 _UNANSWERED: typ.Final = "this suite's forge answers nothing about a pull request"

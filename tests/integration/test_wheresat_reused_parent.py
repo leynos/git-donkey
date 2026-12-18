@@ -23,6 +23,7 @@ from git import Repo
 
 from git_donkey import (
     stack_record_git,
+    stack_records,
     stack_store,
     stack_writes,
     wheresat,
@@ -40,6 +41,7 @@ from tests.integration.wheresat_helpers import (
     WheresatScenario,
     in_directory,
     report_tokens,
+    run_wheresat,
     run_wheresat_in,
     worktree_root,
 )
@@ -240,3 +242,63 @@ def test_a_second_deletion_retains_the_old_incarnation_as_a_generation(
     assert new_head == wheresat_heads.ParentHead(
         reused.advanced, f"refs/remotes/origin/{_TOPIC}"
     ), "the new child is answered by the remote-tracking ref"
+
+
+def test_divergent_incarnations_sharing_the_child_boundary_are_indeterminate(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Two compatible parent tips that diverged leave the incarnation undecided.
+
+    Both the old tombstone and the recreated live branch descend from the
+    child's recorded boundary, so ancestry alone cannot say which incarnation
+    the child inherited. Reporting either one would let the gates reason from a
+    parent head the evidence does not identify; the ladder reports the
+    ambiguity as a fault and the run is indeterminate.
+    """
+    root = tmp_path / "divergent"
+    repo = git_repo_helpers.seed_repo(root)
+    base = repo.head.commit.hexsha
+    repo.git.checkout("-b", _TOPIC)
+    old_tip = git_repo_helpers.commit_file(
+        repo, root / "old-topic.txt", "old topic\n", "Old topic"
+    )
+    writer = stack_writes.GitStackRecordWriter(repo)
+    writer.preserve_tip(_TOPIC, old_tip)
+    repo.git.checkout("main")
+    repo.git.branch("-D", _TOPIC)
+    repo.git.checkout("-b", _TOPIC, base)
+    git_repo_helpers.commit_file(
+        repo, root / "new-topic.txt", "new topic\n", "New topic"
+    )
+    repo.git.checkout("-b", _OLD_CHILD, base)
+    child_tip = git_repo_helpers.commit_file(
+        repo, root / "child.txt", "child work\n", "Child work"
+    )
+    writer.create(
+        stack_records.StackRecord(
+            branch=_OLD_CHILD,
+            parent=stack_records.StackParent(branch=_TOPIC, pull_request=None),
+            base=base,
+            recorded_from=child_tip,
+            evidence=stack_records.EVIDENCE_BIRTH,
+        )
+    )
+
+    head, reason = _recovered(root, _OLD_CHILD)
+
+    assert head is None, "the divergent incarnation must not be guessed"
+    assert reason is not None, "the undecidable parent head carries a fault"
+    assert "ambiguous" in reason, f"the fault must name the ambiguity, got {reason!r}"
+    assert "divergent" in reason, f"the fault must name the divergence, got {reason!r}"
+
+    options = wheresat.WheresatOptions(
+        branch=_OLD_CHILD, onto=base, offline=True, json=True
+    )
+    capsys.readouterr()
+    with in_directory(root):
+        run = run_wheresat(options, capsys)
+    assert run.exit_code == Status.INDETERMINATE, (
+        f"an undecidable parent incarnation is a fault, got {run.exit_code}: "
+        f"{run.stderr}"
+    )

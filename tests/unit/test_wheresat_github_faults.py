@@ -250,19 +250,12 @@ def _client(
     session: _StubSession | _RoutedSession,
     clock: cabc.Callable[[], float] = time.monotonic,
 ) -> ApiWheresatGitHub:
-    """Return an adapter whose transport is the stub passed in.
-
-    The cast is the one place this module says what its stub stands in for:
-    the adapter asks a session for exactly one thing, ``get``, and every other
-    attribute of ``requests.Session`` is surface this boundary never touches.
-    The clock is the one an association search measures its budget with, so a
-    case can run the budget out without waiting a minute.
-
-    Returns
-    -------
-    ApiWheresatGitHub
-        The adapter under test.
-    """
+    """Return an adapter whose transport is the stub passed in."""
+    # The cast is the one place this module says what its stub stands in for:
+    # the adapter asks a session for exactly one thing, ``get``, and every
+    # other attribute of ``requests.Session`` is surface this boundary never
+    # touches. The clock measures an association search's budget, so a case
+    # can run it out without waiting a minute.
     return ApiWheresatGitHub(typ.cast("requests.Session", session), clock)
 
 

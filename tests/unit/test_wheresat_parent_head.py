@@ -72,26 +72,13 @@ _HEAD_NOT_FETCHED: typ.Final = "not fetched"
 def _parent(
     **overrides: typ.Unpack[ParentPullRequestOverrides],
 ) -> ParentPullRequest:
-    """Return the parent pull request as the forge would report it.
-
-    The head is not yet fetched, which is the state the payload is in when the
-    fetch begins: ``head_fetched_from`` is what the function under test fills
-    in, so a case that left it set would assert nothing about the fetch. The
-    sentinel is applied before the overrides rather than after them, so a case
-    that named ``head_fetched_from`` would have it and would be asserting about
-    something other than the fetch — which is why none does.
-
-    Parameters
-    ----------
-    **overrides : ParentPullRequestOverrides, optional
-        Fields to replace, for the cases that change the head or its refs.
-
-    Returns
-    -------
-    ParentPullRequest
-        The payload, with no repository recorded as the head's origin.
-
-    """
+    """Return the parent pull request as the forge would report it."""
+    # The head is not yet fetched, which is the state the payload is in when
+    # the fetch begins: ``head_fetched_from`` is what the function under test
+    # fills in, so a case that left it set would assert nothing about the
+    # fetch. The sentinel is applied before the overrides rather than after
+    # them, so a case that named ``head_fetched_from`` would have it and would
+    # assert about something other than the fetch — which is why none does.
     payload: ParentPullRequestOverrides = {"head_fetched_from": None}
     payload.update(overrides)
     return parent_pull_request(**payload)
@@ -110,28 +97,13 @@ def _published(origin: Repo, ref: str) -> str:
 
 
 def _checkout(root: pathlib.Path, *, url: str = _HEAD_URL) -> Repo:
-    """Return a checkout whose remote is named by ``url`` and fetches from ``root``.
-
-    The remote carries the URL the repository has on GitHub, because that URL
-    is what the command reads to decide which remote holds the head. The
-    rewrite is what makes the fetch itself run against the repository built
-    beside this checkout, and it is deliberately invisible to the command: the
-    configuration reader ignores ``insteadOf``, so everything below happens as
-    it would against GitHub, without a socket.
-
-    Parameters
-    ----------
-    root : pathlib.Path
-        Directory holding the repository the rewrite points the fetch at.
-    url : str, optional
-        URL the remote is configured with.
-
-    Returns
-    -------
-    Repo
-        The checkout, which has no commit of its own and one remote.
-
-    """
+    """Return a checkout whose remote is named by ``url`` and fetches from ``root``."""
+    # The remote carries the URL the repository has on GitHub, because that
+    # URL is what the command reads to decide which remote holds the head. The
+    # rewrite makes the fetch itself run against the repository built beside
+    # this checkout, and is deliberately invisible to the command: the
+    # configuration reader ignores ``insteadOf``, so everything below happens
+    # as it would against GitHub, without a socket.
     repo = Repo.init(root / "work")
     git_repo_helpers.configure_repo(repo)
     repo.git.remote("add", "origin", url)

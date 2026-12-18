@@ -47,6 +47,7 @@ _FORBIDDEN_ROOTS: typ.Final = frozenset({
     "git_donkey.wheresat_shallowness",
     "git_donkey.wheresat_merges",
     "git_donkey.wheresat_diffs",
+    "git_donkey.wheresat_objects",
 })
 
 _PURE_MODULES: typ.Final = (

@@ -286,16 +286,20 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                     "an existing record is refreshed with its expected old value"
                 )
                 raise stack_record_ports.StackRecordConflictError(msg)
-        self._write_anchor(record, expected_old="")
         # The anchor, the four values and the tombstone's retirement are one
         # commit boundary. A partial set of keys reads back as a malformed
         # record, the anchor is what makes the branch look recorded at all, and
         # a live record beside a tombstone describes one branch as both live and
         # deleted, so any failure among the three — including the Ctrl-C that
         # bypasses the store's own errors — takes back what this call wrote.
+        # A conflict from the create-only anchor CAS left nothing of ours to
+        # undo, so it is re-raised without touching a concurrent writer's ref.
         try:
+            self._write_anchor(record, expected_old="")
             self._write_configuration(record, values)
             self._retire_tombstone(record.branch, record.base)
+        except stack_record_ports.StackRecordConflictError:
+            raise
         except (stack_record_ports.StackRecordError, KeyboardInterrupt):
             self._undo_write(record, expected_old="", previous={})
             raise
@@ -347,9 +351,14 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
     ) -> None:
         """Update ``record`` with the record lock already held."""
         previous = self._branch_config(record.branch)
-        self._write_anchor(record, expected_old=expected_old)
+        # The anchor and the values are one commit boundary. A failed anchor
+        # CAS changed nothing and must not undo a concurrent writer's record, so
+        # that refusal is re-raised before the rollback handler.
         try:
+            self._write_anchor(record, expected_old=expected_old)
             self._write_configuration(record, values)
+        except stack_record_ports.StackRecordConflictError:
+            raise
         except (stack_record_ports.StackRecordError, KeyboardInterrupt):
             # The record the caller found is put back rather than deleted, so a
             # refresh that fails part way through changes nothing at all. A
@@ -536,8 +545,15 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         ValueError
             If the branch name would be unsafe in a ref path.
 
+        Notes
+        -----
+            The record lock is held across the read, archive, and write, so a
+            ``preserve_tip`` cannot replace a tombstone between a prune's age
+            classification and its compare-and-swap deletion.
+
         """
-        self._preserve_tip(branch, tip, expected_old=None)
+        with _mutation_lock(self.repo):
+            self._preserve_tip(branch, tip, expected_old=None)
 
     def _preserve_tip(
         self,

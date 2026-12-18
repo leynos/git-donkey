@@ -210,6 +210,45 @@ def test_a_refresh_waits_for_the_record_lock(tmp_path: Path) -> None:
     )
 
 
+def test_a_preserve_tip_waits_for_the_record_lock(tmp_path: Path) -> None:
+    """A concurrent preserve_tip is serialised with a prune's tombstone work.
+
+    A prune classifies tombstones by age and then deletes them; if a writer
+    could replace a tombstone in between, the prune's compare-and-swap could
+    delete a fresh tombstone that happens to name the same commit. The public
+    preserve_tip therefore takes the record lock, and a second preserve_tip
+    waits until the lock is released.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    other = advance(repo)
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    finished = threading.Event()
+    errors: list[BaseException] = []
+
+    def other_preserve() -> None:
+        """Preserve a tip from a second thread, recording the finish."""
+        try:
+            store.preserve_tip(CHILD, other)
+        except BaseException as exc:  # ruff: ignore[blind-except] - surfaced by assertions
+            errors.append(exc)
+        finally:
+            finished.set()
+
+    with stack_record_lock.record_lock(repo):
+        thread = threading.Thread(target=other_preserve)
+        thread.start()
+        assert not finished.wait(timeout=0.5), (
+            "a preserve_tip blocks while the record lock is held"
+        )
+
+    thread.join(timeout=10)
+    assert finished.is_set(), "and completes once the lock is released"
+    assert not errors, f"the waiting preserve_tip succeeded, got: {errors}"
+    assert store.tombstone(CHILD) == other, "the tombstone names the preserved tip"
+
+
 def test_clearing_after_a_deletion_leaves_a_recreated_branch_alone(
     tmp_path: Path,
 ) -> None:

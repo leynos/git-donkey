@@ -10151,11 +10151,12 @@ ADR-0005 texts were updated for the generation namespace and selection rule.
 
 - **Offline deep scans refuse lazy fetches (EK4SQ).** `GIT_NO_LAZY_FETCH=1` is
   now passed to every Git read made under `--offline`, through
-  `NO_LAZY_FETCH_ENV` and the graph, diff, merge, shallow-history, and worktree
-  helpers. A blobless clone whose deep scan would have fetched a missing blob
-  now leaves its upload-pack wrapper uninvoked and reports the disabled lazy
-  fetch as the change-pass caveat; an online control fetch clears it. The
-  regression test is `test_an_offline_deep_scan_never_fetches_a_missing_blob`.
+  `OFFLINE_GIT_ENV` (then `NO_LAZY_FETCH_ENV`; widened in round five) and the
+  graph, diff, merge, shallow-history, and worktree helpers. A blobless clone
+  whose deep scan would have fetched a missing blob now leaves its upload-pack
+  wrapper uninvoked and reports the refused fetch as the change-pass caveat; an
+  online control fetch clears it. The regression test is
+  `test_an_offline_deep_scan_never_fetches_a_missing_blob`.
 - **Report streams are pinned whole (EK4TP).** The BDD, record-BDD, read-only,
   and record suites compare both streams of their runs against syrupy snapshots
   with a matcher that replaces abbreviated and full object IDs by `<OID>`; the
@@ -10188,3 +10189,82 @@ interrogate 100.0%, pyscn, both pylint passes 10.00/10, ambrleaks, skylos),
 `typecheck`, `test` (1943 passed, 46 snapshots), and `crosshair` (9 targets
 confirmed over all paths) all exit 0. The review reconciliation and PR merge
 remain; the plan status stays `IN PROGRESS` until that closes.
+
+### Review remediation, round five (2026-12-18)
+
+The unresolved review threads from the review at `cac0011` were checked against
+the current tree. The following repairs were made test-first; the stack-record,
+parent-head, deep-scan, and graph-guard tests were run together with the
+changed unit and integration modules (`193 passed`).
+
+- **Rollback includes the anchor write.** `create` and `refresh` now wrap
+  `_write_anchor` inside the same rollback boundary as the configuration write
+  (and tombstone retirement for `create`), catching `KeyboardInterrupt` as well
+  as `StackRecordError` while re-raising `StackRecordConflictError` untouched.
+  The interrupt coverage is one dataclass-parametrized test spanning create and
+  refresh across anchor and configuration interruptions. `preserve_tip` now
+  takes the shared record lock, closing the prune-versus-tombstone race; a
+  regression covers a repeated A -> B -> A rewrite during prune classification.
+- **A missing parent tree is not a root.** `WheresatGraph` gained
+  `commit_parents`, which reads the commit object's own `parent` headers, and
+  `wheresat_deep._introduced` uses it instead of treating a failed parent-tree
+  lookup as proof of a root. A unit regression and a real-repository regression
+  deleting a loose parent tree show the change pass now reports an incomplete
+  comparison.
+- **Divergent compatible incarnations are ambiguous.** `wheresat_heads`
+  compares compatible parent tips by ancestry and reports a fault when two
+  divergent tips share the child's recorded boundary, instead of selecting the
+  first candidate. Unit coverage and a real-repository integration case check
+  both the recovered parent head and the command's indeterminate status.
+- **Shallowness is checked on both sides of every traversal.** `is_ancestor`
+  downgrades a negative answer to `UNKNOWN` when either the before or after
+  state is shallow, and `merge_bases`, `fork_point`, `history`,
+  `commits_in_range`, and `merge_commits_in_range` refuse when either state is
+  shallow. `tests/integration/test_wheresat_shallow_races.py` mutates
+  `.git/shallow` immediately after a traversal in both directions and keeps a
+  full-repository control.
+- **Offline Git reads fail closed at the transport.** `NO_LAZY_FETCH_ENV` was
+  widened and renamed `OFFLINE_GIT_ENV`, adding `GIT_ALLOW_PROTOCOL=none` to
+  `GIT_NO_LAZY_FETCH=1` for every offline graph, diff, merge, shallow-history,
+  and worktree read. The blobless-clone scan test now includes an online
+  control that fetches the missing blob, and a direct test proves the transport
+  guard blocks the fetch while `GIT_NO_LAZY_FETCH=0` does not disable it. Both
+  offline tests also pass against a locally built Git 2.45.0 binary, selected
+  with `GIT_PYTHON_GIT_EXECUTABLE`; the scan caveat assertions accept either
+  Git's lazy-fetch refusal wording or the transport guard's refusal, and the
+  system Git 2.52.0 still passes both. CI continues to use the runner's system
+  Git rather than a 2.45.0 matrix.
+- **Snapshot comparison asserts.** `require_stream_snapshot` now calls
+  `assert_match` on a matcher-bound snapshot, so syrupy's mismatch result
+  actually fails the test; the BDD, record, and read-only snapshot suites pass
+  with the assertion active. A one-off mutant appending an extra line to
+  `run.stdout` made the record snapshot test fail with the expected diff, and
+  the helper was restored afterwards.
+- **Foundational wording and helper docstrings.** The migration guide now says
+  recording requires a base that names a branch, and notes that revision
+  expressions, tags, and object IDs create branches unrecorded. Private helper
+  docstrings flagged by the review were reduced to single-line summaries with
+  their rationale kept as comments.
+- **Module extraction for code health.** The raw object reads (`tree_of` and
+  `commit_parents`) moved to `git_donkey/wheresat_objects.py`, and the
+  parent-head tip selection was decomposed into small helpers, keeping every
+  touched module at CodeScene 10.00. The layout guide and the pure-module
+  architecture guard name the new adapter module.
+- **Gate 7 blocker (issue #216).** The per-prefix Gate 7 semantics are already
+  present in the tree: `wheresat_landed._prefix_clause` compares every bounded
+  prefix's patch and per-path state changes, refuses unsafe prefixes including
+  mixed child work, marks unprovable overlap indeterminate, and passes disjoint
+  child work. The real-Git mixed and safe regressions, the CrossHair model
+  check, and the recovery-policy and users-guide text are in place; the issue
+  awaits closure after final validation.
+
+Focused validation included the changed modules and the two offline regressions
+under both the system Git 2.52.0 and the locally built Git 2.45.0. Full
+sequential commit gates on the final code tree passed: `make build`,
+`make check-fmt`, `make spelling`, `make markdownlint`, `make nixie`,
+`make test-workflow-contracts`, `make lint` (ruff, interrogate 100.0%, pyscn,
+pylint 10.00/10 in both configurations, ambrleaks, skylos), `make typecheck`,
+`make test` (1969 passed, 46 snapshots), and `make crosshair` (9 targets
+confirmed over all paths), all exit 0; every touched scoreable Python file
+reports CodeScene 10.00. The replies on the remaining review threads, hosted
+review reconciliation, and PR merge follow after this commit.

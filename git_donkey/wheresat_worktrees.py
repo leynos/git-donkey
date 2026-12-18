@@ -22,7 +22,7 @@ from pathlib import Path
 
 from git import InvalidGitRepositoryError, NoSuchPathError, Repo
 
-from git_donkey._constants import GIT_ANSWERED_YES, NO_LAZY_FETCH_ENV
+from git_donkey._constants import GIT_ANSWERED_YES, OFFLINE_GIT_ENV
 from git_donkey.wheresat_errors import WheresatGraphError, failure_line
 from git_donkey.wheresat_records import GitOperation, WorktreeState
 
@@ -208,7 +208,7 @@ def _listing(repo: Repo, branch: str, *, offline: bool = False) -> str | None:
         _WORKTREE_LISTING,
         with_extended_output=True,
         with_exceptions=False,
-        env=NO_LAZY_FETCH_ENV if offline else None,
+        env=OFFLINE_GIT_ENV if offline else None,
     )
     if status != GIT_ANSWERED_YES:
         reported = failure_line(stderr, status)
@@ -372,7 +372,7 @@ def _absolute_git_dir(worktree: Repo, *, offline: bool = False) -> Path:
         "--absolute-git-dir",
         with_extended_output=True,
         with_exceptions=False,
-        env=NO_LAZY_FETCH_ENV if offline else None,
+        env=OFFLINE_GIT_ENV if offline else None,
     )
     if status != GIT_ANSWERED_YES:
         reported = failure_line(stderr, status)
@@ -427,7 +427,7 @@ def _dirty(worktree: Repo, *, offline: bool = False) -> bool:
         ],
         with_extended_output=True,
         with_exceptions=False,
-        env=NO_LAZY_FETCH_ENV if offline else None,
+        env=OFFLINE_GIT_ENV if offline else None,
     )
     if status != GIT_ANSWERED_YES:
         reported = failure_line(stderr, status)

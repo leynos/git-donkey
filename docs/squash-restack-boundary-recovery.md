@@ -318,13 +318,13 @@ Neither `Unresolved` row records anything, however the boundary is settled:
 one, and a run that did not establish its boundary writes nothing even when a
 record exists.
 
-`--offline` performs no network access at all, including refusing Git's lazy
-fetch from a promisor remote in a partial clone, so an object the local
-repository lacks is reported unavailable rather than fetched. The stack record
-plus local ancestry must suffice, and otherwise the command exits `3` naming
-the gates it could not evaluate. A missing or unusable credential is an
-environment error, never `1`, and the command never initiates an OAuth device
-flow or blocks waiting for a browser.
+`--offline` performs no network access at all: it disables every Git transport
+and refuses Git's lazy fetch from a promisor remote in a partial clone, so an
+object the local repository lacks is reported unavailable rather than fetched.
+The stack record plus local ancestry must suffice, and otherwise the command
+exits `3` naming the gates it could not evaluate. A missing or unusable
+credential is an environment error, never `1`, and the command never initiates
+an OAuth device flow or blocks waiting for a browser.
 
 ## Limits
 

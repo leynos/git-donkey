@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import dataclasses
 import typing as typ
+from pathlib import Path
 
 import pytest
 from git import Repo
@@ -53,9 +54,6 @@ from tests.integration.wheresat_helpers import (
     in_directory,
     run_wheresat,
 )
-
-if typ.TYPE_CHECKING:
-    from pathlib import Path
 
 pytestmark = pytest.mark.timeout(120)
 
@@ -613,10 +611,10 @@ def test_an_offline_deep_scan_never_fetches_a_missing_blob(
     """An offline deep comparison refuses missing objects instead of fetching them.
 
     A partial clone stores no blobs for history outside its checkout. Without
-    the lazy-fetch refusal, the change pass's ``git diff`` would fetch a missing
-    blob from the promisor remote, turning ``--offline`` into network access.
-    The wrapper upload-pack records any fetch; the run must finish with a
-    caveat that disables lazy fetching and leave that marker uncreated.
+    an offline guard, the change pass's ``git diff`` would fetch a missing blob
+    from the promisor remote, turning ``--offline`` into network access. The
+    wrapper upload-pack records any fetch; the run must finish with a caveat
+    that the fetch was refused and leave that marker uncreated.
     """
     clone_path, marker, missing_blob = _blobless_clone(tmp_path)
     clone = Repo(clone_path)
@@ -650,7 +648,108 @@ def test_an_offline_deep_scan_never_fetches_a_missing_blob(
         "expected the missing object to leave the change pass incomplete, got "
         f"{caveats}"
     )
-    assert any("lazy fetching disabled" in caveat for caveat in caveats), (
-        f"expected the refusal to name lazy fetching, got {caveats}"
-    )
+    assert any(
+        "lazy fetching disabled" in caveat
+        or "not allowed" in caveat
+        or "could not fetch" in caveat
+        for caveat in caveats
+    ), f"expected the refusal to name the blocked fetch, got {caveats}"
     assert not marker.exists(), "an offline run must not invoke the promisor remote"
+
+    online = wheresat.WheresatOptions(
+        branch=CHILD,
+        onto=TRUNK,
+        offline=False,
+        deep=True,
+        json=True,
+    )
+    with in_directory(clone_path):
+        run_wheresat(online, capsys)
+    assert marker.exists(), (
+        "the online control must fetch the missing blob, proving the fixture "
+        "would otherwise exercise the promisor remote"
+    )
+
+
+def test_the_offline_transport_guard_blocks_a_fetch_on_its_own(
+    tmp_path: Path,
+) -> None:
+    """The transport guard fails closed even when lazy-fetch refusal is off."""
+    clone_path, marker, _missing_blob = _blobless_clone(tmp_path)
+    clone = Repo(clone_path)
+    try:
+        status, _, stderr = clone.git.diff(
+            "--no-ext-diff",
+            "--no-color",
+            "--full-index",
+            "HEAD^",
+            "HEAD",
+            with_extended_output=True,
+            with_exceptions=False,
+            env={"GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "0"},
+        )
+        assert status != 0, "the transport guard must make the diff fail locally"
+        assert "not allowed" in str(stderr) or "could not fetch" in str(stderr), (
+            f"the failure must name the blocked fetch, got {stderr!r}"
+        )
+        assert not marker.exists(), "the transport guard must block the promisor fetch"
+
+        online_status, _, _ = clone.git.diff(
+            "--no-ext-diff",
+            "--no-color",
+            "--full-index",
+            "HEAD^",
+            "HEAD",
+            with_extended_output=True,
+            with_exceptions=False,
+            env={"GIT_NO_LAZY_FETCH": "0"},
+        )
+        assert online_status == 0, (
+            "the same diff succeeds when the transport is allowed"
+        )
+        assert marker.exists(), "the online control must invoke the promisor remote"
+    finally:
+        clone.close()
+
+
+def test_an_unreadable_parent_tree_is_not_mistaken_for_a_root(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A missing parent tree leaves the change pass incomplete, not silent.
+
+    The change pass reads each windowed commit's own diff. A commit whose
+    parent tree cannot be read used to be treated as a root and dropped from
+    the index without a caveat, so a window covering the whole history reported
+    a comparison it never made. Only a commit whose parent metadata records no
+    parent is a root; an unreadable parent tree must surface as a caveat.
+    """
+    root = tmp_path / "unreadable"
+    repo = git_repo_helpers.seed_repo(root)
+    base = repo.head.commit.hexsha
+    repo.git.checkout("-b", CHILD)
+    child_tip = _commit_work(root / _WORK, repo, "child work", "Child work")
+    repo.git.checkout(TRUNK)
+    trunk_tip = _commit_work(root / _OTHER, repo, "trunk work", "Trunk work")
+    tree = str(repo.git.rev_parse(f"{base}^{{tree}}"))
+    loose = Path(repo.git_dir) / "objects" / tree[:2] / tree[2:]
+    assert loose.exists(), "the fixture must hold the parent tree as a loose object"
+    loose.unlink()
+
+    scenario = DeepScenario(
+        root=root,
+        repo=repo,
+        base=base,
+        child_tip=child_tip,
+        trunk_tip=trunk_tip,
+        landed=trunk_tip,
+        kind=EvidenceKind.PATCH_IDENTITY,
+        onto=trunk_tip,
+        window=1,
+    )
+    run = _run(scenario, capsys, deep=True)
+
+    caveats = _caveats(run)
+    assert any("could not take the change pass" in caveat for caveat in caveats), (
+        f"an unreadable parent tree must leave the change pass incomplete: {caveats}"
+    )

@@ -453,32 +453,30 @@ def _introduced(graph: WheresatGraph, commit: str) -> str | None:
     try:
         return graph.cumulative_patch_identifier(f"{commit}^", commit)
     except WheresatGraphError:
-        if not _is_root(graph, commit):
+        if _has_parent(graph, commit):
             raise
         return None
 
 
-def _is_root(graph: WheresatGraph, commit: str) -> bool:
-    """Return whether ``commit`` is the repository's root, with no parent.
+def _has_parent(graph: WheresatGraph, commit: str) -> bool:
+    """Return whether ``commit``'s parent metadata records at least one parent.
 
-    The port has no question about a commit's parents, and one need not be
-    added: a root's first parent does not resolve to a tree any more than its
-    diff does, and this module already asks the port for a commit's tree. A
-    parent that resolves to a tree is one the diff failure was about something
-    else — a missing blob, a broken object — which is a comparison that was not
-    made rather than a commit with nothing to introduce.
+    A root commit has no ``parent`` header and introduces nothing. Any other
+    commit has one even when its parent tree cannot be read, so a failed
+    parent-tree lookup stays a failure rather than being read as a root.
 
     Returns
     -------
     bool
-        Whether ``commit`` has no parent tree, and so introduces nothing.
+        Whether ``commit`` records a parent.
+
+    Raises
+    ------
+    WheresatGraphError
+        If the commit's parent metadata cannot be read.
 
     """
-    try:
-        graph.tree_of(f"{commit}^")
-    except WheresatGraphError:
-        return True
-    return False
+    return bool(graph.commit_parents(commit))
 
 
 def _caveats(listing: cabc.Sequence[str], window: int) -> tuple[str, ...]:

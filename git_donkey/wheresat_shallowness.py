@@ -24,7 +24,7 @@ import typing as typ
 
 from git import GitCommandError, Repo
 
-from git_donkey._constants import NO_LAZY_FETCH_ENV
+from git_donkey._constants import OFFLINE_GIT_ENV
 from git_donkey.wheresat_errors import WheresatGraphError, failure_line
 
 _SHALLOW_REFUSAL: typ.Final = (
@@ -65,7 +65,7 @@ def is_shallow(repo: Repo, *, offline: bool = False) -> bool:
     try:
         answer = repo.git.rev_parse(
             "--is-shallow-repository",
-            env=NO_LAZY_FETCH_ENV if offline else None,
+            env=OFFLINE_GIT_ENV if offline else None,
         )
     except GitCommandError as exc:
         reported = failure_line(exc.stderr, exc.status)

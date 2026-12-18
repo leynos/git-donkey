@@ -462,6 +462,10 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   output into the values the gates compare: the cumulative patch identifier for
   a range and the per-path before-and-after state from a raw diff, which is
   what lets gate 7 compare a mixed commit with the landing.
+- `git_donkey.wheresat_objects` (called by `wheresat_graph`) reads the two raw
+  object questions the port delegates: a revision's tree object ID, and the
+  parent object IDs recorded in a commit's own header, which tells a root from
+  a commit whose parent tree could not be read.
 - `git_donkey.wheresat_landed` (called by `wheresat_gates`) owns gate 7 and its
   four clauses, combined by the worse answer: the range's reach of the parent's
   history, its cumulative patch identifier against the landing's, the landed

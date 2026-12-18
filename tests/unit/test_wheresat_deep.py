@@ -105,6 +105,8 @@ class _Graph:
         commit the case left out has no patch to identify.
     refusals : collections.abc.Mapping[_Question, Exception]
         Failure to raise per question, keyed by the member naming it.
+    unreadable_parent_trees : frozenset[str]
+        Commits whose parent's tree the double cannot read.
     limits : list[int | None]
         The ``limit`` of every history read, in the order the reads were made.
     ranges : list[tuple[str, str]]
@@ -127,6 +129,7 @@ class _Graph:
     introduced_refusals: cabc.Mapping[str, Exception] = dataclasses.field(
         default_factory=dict
     )
+    unreadable_parent_trees: frozenset[str] = frozenset()
     limits: list[int | None] = dataclasses.field(default_factory=list)
     ranges: list[tuple[str, str]] = dataclasses.field(default_factory=list)
     merges: list[tuple[str, str]] = dataclasses.field(default_factory=list)
@@ -208,12 +211,22 @@ class _Graph:
         """
         self._refuse(_Question.TREE)
         if rev.endswith("^"):
+            if rev[:-1] in self.unreadable_parent_trees:
+                msg = f"cannot read the tree of {rev}"
+                raise WheresatGraphError(msg)
             return self._parent_tree(rev[:-1])
         try:
             return self.trees[rev]
         except KeyError as exc:
             msg = f"cannot read the tree of {rev}"
             raise WheresatGraphError(msg) from exc
+
+    def commit_parents(self, commit: str) -> tuple[str, ...]:
+        """Return the parent metadata the double records for ``commit``."""
+        if commit in self.commits:
+            index = self.commits.index(commit)
+            return (self.commits[index - 1],) if index else ()
+        return ()
 
     def _parent_tree(self, commit: str) -> str:
         """Return the tree of ``commit``'s first parent, or refuse when it has none."""
@@ -560,6 +573,31 @@ def test_a_windowed_commits_unreadable_change_is_a_caveat_not_a_silence() -> Non
     assert any("change pass" in warning for warning in found.warnings), (
         "the scan reports that the change pass was not taken"
     )
+
+
+def test_an_unreadable_parent_tree_is_not_mistaken_for_a_root() -> None:
+    """A diff failure beside an unreadable parent tree stays a caveat.
+
+    A root commit has no parent and introduces no change, but a non-root commit
+    whose parent tree cannot be read is a comparison that was never made. The
+    commit's parent metadata says the parent exists, so the diff failure must
+    reach the change-pass handler rather than be swallowed as a root.
+    """
+    graph = _Graph(
+        commits=(_WINDOW_OLDEST, _WINDOW_NEWEST),
+        children=(_CHILD_TIP,),
+        unreadable_parent_trees=frozenset({_WINDOW_NEWEST}),
+        introduced_refusals={
+            _WINDOW_NEWEST: WheresatGraphError("cannot read the parent tree")
+        },
+    )
+
+    found = _scan(graph)
+
+    assert not found.patch, "the change pass could not compare the commit"
+    assert any(
+        "could not take the change pass" in warning for warning in found.warnings
+    ), "the unreadable parent tree leaves the comparison incomplete, not silent"
 
 
 def test_a_refused_change_pass_keeps_the_twins_the_tree_pass_found() -> None:

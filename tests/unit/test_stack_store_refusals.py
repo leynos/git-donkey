@@ -16,6 +16,7 @@ other two calls that clear what a deleted branch left behind — in
 
 from __future__ import annotations
 
+import dataclasses
 import typing as typ
 from pathlib import Path
 
@@ -42,6 +43,8 @@ from tests.unit.stack_store_helpers import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from git import Repo
 
 
@@ -374,43 +377,83 @@ def _interrupt_after_one_value(
     raise KeyboardInterrupt
 
 
-def test_a_create_interrupted_part_way_removes_what_it_wrote(
+def _interrupt_after_anchor(
+    original: cabc.Callable[..., None],
+) -> cabc.Callable[..., None]:
+    """Return a handler that publishes the anchor, then raises Ctrl-C."""
+
+    def publish_then_interrupt(
+        store: stack_writes.GitStackRecordWriter,
+        record: stack_records.StackRecord,
+        expected_old: str,
+    ) -> None:
+        """Publish through the original write, then interrupt before it returns."""
+        original(store, record, expected_old)
+        raise KeyboardInterrupt
+
+    return publish_then_interrupt
+
+
+def _interrupt_at_configuration(
+    _original: cabc.Callable[..., None],
+) -> cabc.Callable[..., None]:
+    """Return the handler that interrupts during the configuration write."""
+    return _interrupt_after_one_value
+
+
+def _install_write_interrupt(
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    handler_factory: cabc.Callable[
+        [cabc.Callable[..., None]], cabc.Callable[..., None]
+    ],
+) -> None:
+    """Replace ``method`` with the handler built from its original callable."""
+    original = typ.cast(
+        "cabc.Callable[..., None]",
+        getattr(stack_writes.GitStackRecordWriter, method),
+    )
+    monkeypatch.setattr(
+        stack_writes.GitStackRecordWriter, method, handler_factory(original)
+    )
+
+
+def _assert_create_interrupted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    method: str,
+    handler_factory: cabc.Callable[
+        [cabc.Callable[..., None]], cabc.Callable[..., None]
+    ],
 ) -> None:
-    """Ctrl-C after the anchor and one value must not leave half a record.
-
-    A ``KeyboardInterrupt`` bypasses the ``StackRecordError`` handlers, so
-    without a rollback of its own it would leave the anchor and a partial set of
-    values behind: a record a later create refuses and a later read reports as
-    malformed. The write is taken back as for any other failure, and the
-    interrupt is re-raised so the process still stops.
-    """
+    """Interrupt a create while calling ``method`` and assert nothing remains."""
     repo = make_repo(tmp_path)
     base = repo.head.commit.hexsha
     repo.git.branch(CHILD, base)
-    monkeypatch.setattr(
-        stack_writes.GitStackRecordWriter,
-        "_write_configuration",
-        _interrupt_after_one_value,
-    )
+    _install_write_interrupt(monkeypatch, method, handler_factory)
 
     with pytest.raises(KeyboardInterrupt):
         make_writer(repo).create(make_record(CHILD, base))
 
     assert anchor(repo, CHILD) is None, "the anchor this call created is gone"
-    assert not config_section(repo, CHILD), "and so is the value it wrote"
+    assert not config_section(repo, CHILD), "and no configuration was written"
     assert isinstance(
         stack_store.GitStackRecordReader(repo).read(CHILD),
         stack_records.RecordAbsent,
     ), "so the branch reads back as having no record at all"
 
 
-def test_a_refresh_interrupted_part_way_restores_the_record_it_found(
+def _assert_refresh_interrupted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    method: str,
+    handler_factory: cabc.Callable[
+        [cabc.Callable[..., None]], cabc.Callable[..., None]
+    ],
 ) -> None:
-    """Ctrl-C during a refresh puts back the values and the anchor it replaced."""
+    """Interrupt a refresh while calling ``method`` and assert it is undone."""
     repo = make_repo(tmp_path)
     base = repo.head.commit.hexsha
     repo.git.branch(CHILD, base)
@@ -418,23 +461,71 @@ def test_a_refresh_interrupted_part_way_restores_the_record_it_found(
     store.create(make_record(CHILD, base))
     before = config_section(repo, CHILD)
     moved = advance(repo)
-    monkeypatch.setattr(
-        stack_writes.GitStackRecordWriter,
-        "_write_configuration",
-        _interrupt_after_one_value,
-    )
+    _install_write_interrupt(monkeypatch, method, handler_factory)
 
     with pytest.raises(KeyboardInterrupt):
         store.refresh(make_record(CHILD, moved), expected_old=base)
 
-    assert anchor(repo, CHILD) == base, (
-        "the anchor is back at the commit the caller expected"
-    )
-    assert config_section(repo, CHILD) == before, (
-        "and the values the interrupted refresh replaced are back"
-    )
+    assert anchor(repo, CHILD) == base, "the anchor is back where the refresh found it"
+    assert config_section(repo, CHILD) == before, "and the values are unchanged"
     assert store.read(CHILD) == make_record(CHILD, base), (
         "so the record reads back as the one the refresh found"
+    )
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _WriteInterrupt:
+    """One interruption case: which operation, which write, and how it stops."""
+
+    check: cabc.Callable[..., None]
+    method: str
+    handler_factory: cabc.Callable[[cabc.Callable[..., None]], cabc.Callable[..., None]]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            _WriteInterrupt(
+                _assert_create_interrupted, "_write_anchor", _interrupt_after_anchor
+            ),
+            id="create-anchor",
+        ),
+        pytest.param(
+            _WriteInterrupt(
+                _assert_create_interrupted,
+                "_write_configuration",
+                _interrupt_at_configuration,
+            ),
+            id="create-configuration",
+        ),
+        pytest.param(
+            _WriteInterrupt(
+                _assert_refresh_interrupted, "_write_anchor", _interrupt_after_anchor
+            ),
+            id="refresh-anchor",
+        ),
+        pytest.param(
+            _WriteInterrupt(
+                _assert_refresh_interrupted,
+                "_write_configuration",
+                _interrupt_at_configuration,
+            ),
+            id="refresh-configuration",
+        ),
+    ],
+)
+def test_an_interrupt_during_a_write_is_rolled_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: _WriteInterrupt,
+) -> None:
+    """Ctrl-C during either write is inside the create or refresh undo boundary."""
+    case.check(
+        tmp_path,
+        monkeypatch,
+        method=case.method,
+        handler_factory=case.handler_factory,
     )
 
 

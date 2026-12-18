@@ -13,12 +13,15 @@ run identified, so no local rung is consulted. Otherwise the parent branch's
 live local ref, its remote-tracking ref, and every tombstone preserved for it
 are gathered as candidates. They are ordered strongest first — live branch,
 remote-tracking ref, then primary tombstone and retained generations — and when
-more than one exists, the first candidate whose history contains the child's
-recorded boundary is chosen. A reused branch name can have an old tombstone and
-a new live ref whose tips descend from different incarnations; the child's base
-is the fact that tells them apart. A rewritten parent whose candidates all fail
-that ancestry question falls back to the first candidate so the parent-history
-gate can still refute it.
+more than one exists, every candidate whose history contains the child's
+recorded boundary is kept. If those compatible candidates are all one commit, or
+form one ancestry line so that exactly one tip is not an ancestor of another,
+that deepest tip answers. Divergent compatible tips share the child's boundary
+but cannot tell which incarnation the child inherited, so the ladder reports the
+ambiguity as a fault rather than guessing one and letting the gates reason from
+the wrong parent head. A rewritten parent whose candidates all fail that
+ancestry question falls back to the first candidate so the parent-history gate
+can still refute it.
 
 A record that names a ``refs/remotes/`` ref itself skips the local and tombstone
 rungs and reads that ref as the head: the value names a remote-tracking ref
@@ -206,9 +209,12 @@ def _select_incarnation(
 
     A single candidate is returned without asking Git an ancestry question, so
     a lone rewritten or absent parent keeps its existing answer and gate
-    outcome. When several exist, the first candidate that descends from the
-    child's recorded base answers; if none does, the first candidate is kept so
-    the parent-history gate still sees the rewritten parent and refuses the
+    outcome. When several exist, every candidate that descends from the child's
+    recorded base is kept. Compatible candidates that point at one commit, or
+    that lie on one ancestry line, are reduced to their deepest tip. Divergent
+    compatible tips leave the incarnation undecidable and are reported as a
+    fault; if none is compatible, the first candidate is kept so the
+    parent-history gate still sees the rewritten parent and refuses the
     candidate instead of the ladder reporting no head.
 
     Parameters
@@ -225,25 +231,137 @@ def _select_incarnation(
     -------
     tuple[ParentHead | None, str | None]
         The chosen head, or no head and the reason comparing candidates
-        failed.
+        failed or left the incarnation ambiguous.
 
     """
     if not candidates:
         return None, None
     if len(candidates) == 1:
         return candidates[0], None
+    compatible, reason = _compatible_candidates(graph, identity, candidates)
+    if reason is not None:
+        return None, reason
+    return _deepest_compatible(graph, identity, compatible, fallback=candidates[0])
+
+
+def _ancestry_relation(
+    graph: WheresatGraph,
+    ancestor: str,
+    descendant: str,
+    *,
+    failure: str,
+) -> tuple[Ancestry | None, str | None]:
+    """Return one ancestry answer, or the wording for a graph fault."""
+    try:
+        return graph.is_ancestor(ancestor, descendant), None
+    except WheresatGraphError as exc:
+        return None, f"{failure}: {exc}"
+
+
+def _compatible_candidates(
+    graph: WheresatGraph,
+    identity: _ParentIdentity,
+    candidates: tuple[ParentHead, ...],
+) -> tuple[tuple[ParentHead, ...], str | None]:
+    """Return the candidates whose history contains the child's boundary."""
+    compatible: list[ParentHead] = []
     for candidate in candidates:
-        try:
-            observed = graph.is_ancestor(identity.base, candidate.commit)
-        except WheresatGraphError as exc:
-            reason = (
+        observed, reason = _ancestry_relation(
+            graph,
+            identity.base,
+            candidate.commit,
+            failure=(
                 f"the parent head for {identity.spelling} could not be compared "
-                f"with the child boundary: {exc}"
-            )
-            return None, reason
+                "with the child boundary"
+            ),
+        )
+        if reason is not None:
+            return (), reason
         if observed is Ancestry.ANCESTOR:
-            return candidate, None
-    return candidates[0], None
+            compatible.append(candidate)
+    return tuple(compatible), None
+
+
+def _older_than_any(
+    graph: WheresatGraph,
+    identity: _ParentIdentity,
+    candidate: ParentHead,
+    tips: tuple[ParentHead, ...],
+) -> tuple[bool, str | None]:
+    """Return whether another compatible tip descends from ``candidate``."""
+    for other in tips:
+        if other.commit == candidate.commit:
+            continue
+        observed, reason = _ancestry_relation(
+            graph,
+            candidate.commit,
+            other.commit,
+            failure=(
+                f"could not compare the parent incarnations of {identity.spelling}"
+            ),
+        )
+        if reason is not None:
+            return False, reason
+        if observed is Ancestry.UNKNOWN:
+            reason = (
+                f"the parent head for {identity.spelling} is ambiguous: "
+                "the order of its compatible incarnations could not be "
+                "established"
+            )
+            return False, reason
+        if observed is Ancestry.ANCESTOR:
+            return True, None
+    return False, None
+
+
+def _older_tips(
+    graph: WheresatGraph,
+    identity: _ParentIdentity,
+    tips: tuple[ParentHead, ...],
+) -> tuple[frozenset[str], str | None]:
+    """Return the tips that another compatible tip descends from."""
+    older: set[str] = set()
+    for candidate in tips:
+        is_older, reason = _older_than_any(graph, identity, candidate, tips)
+        if reason is not None:
+            return frozenset(), reason
+        if is_older:
+            older.add(candidate.commit)
+    return frozenset(older), None
+
+
+def _distinct_tips(compatible: tuple[ParentHead, ...]) -> tuple[ParentHead, ...]:
+    """Return compatible candidates with duplicate commits collapsed."""
+    distinct: dict[str, ParentHead] = {}
+    for candidate in compatible:
+        distinct.setdefault(candidate.commit, candidate)
+    return tuple(distinct.values())
+
+
+def _deepest_compatible(
+    graph: WheresatGraph,
+    identity: _ParentIdentity,
+    compatible: tuple[ParentHead, ...],
+    *,
+    fallback: ParentHead,
+) -> tuple[ParentHead | None, str | None]:
+    """Return the deepest of compatible candidates, or report an ambiguity."""
+    if not compatible:
+        return fallback, None
+    tips = _distinct_tips(compatible)
+    if len(tips) == 1:
+        return tips[0], None
+    older, reason = _older_tips(graph, identity, tips)
+    if reason is not None:
+        return None, reason
+    leaves = [candidate for candidate in tips if candidate.commit not in older]
+    if len(leaves) == 1:
+        return leaves[0], None
+    reason = (
+        f"the parent head for {identity.spelling} is ambiguous: the child "
+        f"boundary is contained in {len(leaves)} divergent incarnations"
+    )
+    return None, reason
 
 
 def _tombstoned_heads(

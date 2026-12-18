@@ -45,11 +45,11 @@ import typing as typ
 
 from git import GitCommandError, Repo
 
-from git_donkey import wheresat_diffs
+from git_donkey import wheresat_diffs, wheresat_objects
 from git_donkey._constants import (
     GIT_ANSWERED_NO,
     GIT_ANSWERED_YES,
-    NO_LAZY_FETCH_ENV,
+    OFFLINE_GIT_ENV,
     REF_NAME_FORMAT,
     WHERESAT_OPERATION_NAMESPACE,
 )
@@ -112,6 +112,9 @@ class WheresatGraph(typ.Protocol):
     def tree_of(self, rev: str) -> str:
         """Return the tree object ID of a commit."""
 
+    def commit_parents(self, commit: str) -> tuple[str, ...]:
+        """Return the parent object IDs recorded in a commit's own header."""
+
     def cumulative_patch_identifier(self, base: str, tip: str) -> str | None:
         """Return one stable patch identifier for the whole ``base..tip`` diff."""
 
@@ -144,7 +147,7 @@ class GitWheresatGraph:
 
     def _git_env(self) -> dict[str, str] | None:
         """Return the environment additions an offline read needs."""
-        return NO_LAZY_FETCH_ENV if self.offline else None
+        return OFFLINE_GIT_ENV if self.offline else None
 
     def resolve(self, rev: str) -> str:
         """Return the full commit object ID for a revision.
@@ -179,13 +182,22 @@ class GitWheresatGraph:
             raise WheresatGraphError(msg) from exc
         return str(value).strip()
 
+    def _refuse_if_shallow(self, question: str) -> None:
+        """Raise the shallow-history refusal if the repository has a graft."""
+        if is_shallow(self.repo, offline=self.offline):
+            msg = f"{question}: {shallow_refusal()}"
+            raise ShallowHistoryError(msg)
+
     def is_ancestor(self, ancestor: str, descendant: str) -> Ancestry:
         """Answer one ancestry question, or report that Git could not.
 
         The answer is Git's own, except in a shallow repository, where the
         graft has cut the traversal short: a *no* there may be an artifact of
         the missing history rather than an answer, so it is downgraded to
-        :data:`Ancestry.UNKNOWN` and no gate may read it as a refusal. A *yes*
+        :data:`Ancestry.UNKNOWN` and no gate may read it as a refusal. The
+        graft is read both before and after the traversal, because another
+        process can make the repository shallow between them and a negative
+        answer produced during either state is not trustworthy. A *yes*
         survives the graft, because Git can only find a path that is really
         there, so it is returned as it stands.
 
@@ -208,6 +220,7 @@ class GitWheresatGraph:
             If Git cannot answer, such as when an object is missing.
 
         """
+        shallow_before = is_shallow(self.repo, offline=self.offline)
         status, _, stderr = self.repo.git.merge_base(
             "--is-ancestor",
             "--end-of-options",
@@ -223,7 +236,8 @@ class GitWheresatGraph:
             question = f"cannot tell whether {ancestor} is an ancestor of {descendant}"
             msg = f"{question}: {failure_line(stderr, status)}"
             raise WheresatGraphError(msg)
-        if is_shallow(self.repo, offline=self.offline):
+        shallow_after = is_shallow(self.repo, offline=self.offline)
+        if shallow_before or shallow_after:
             return Ancestry.UNKNOWN
         return Ancestry.NOT_ANCESTOR
 
@@ -257,6 +271,8 @@ class GitWheresatGraph:
             If Git cannot answer.
 
         """
+        question = f"cannot trust a merge base of {left} and {right}"
+        self._refuse_if_shallow(question)
         status, output, stderr = self.repo.git.merge_base(
             "--all",
             "--end-of-options",
@@ -266,15 +282,11 @@ class GitWheresatGraph:
             with_exceptions=False,
             env=self._git_env(),
         )
+        self._refuse_if_shallow(question)
         if status not in {GIT_ANSWERED_YES, GIT_ANSWERED_NO}:
             reported = failure_line(stderr, status)
             msg = f"cannot find the merge bases of {left} and {right}: {reported}"
             raise WheresatGraphError(msg)
-        if is_shallow(self.repo, offline=self.offline):
-            msg = (
-                f"cannot trust a merge base of {left} and {right}: {shallow_refusal()}"
-            )
-            raise ShallowHistoryError(msg)
         return tuple(str(output).split())
 
     def fork_point(self, upstream_ref: str, head: str) -> str | None:
@@ -307,6 +319,8 @@ class GitWheresatGraph:
             If Git cannot answer.
 
         """
+        question = f"cannot trust a fork point of {head} and {upstream_ref}"
+        self._refuse_if_shallow(question)
         status, output, stderr = self.repo.git.merge_base(
             "--fork-point",
             "--end-of-options",
@@ -316,16 +330,11 @@ class GitWheresatGraph:
             with_exceptions=False,
             env=self._git_env(),
         )
+        self._refuse_if_shallow(question)
         if status not in {GIT_ANSWERED_YES, GIT_ANSWERED_NO}:
             reported = failure_line(stderr, status)
             msg = f"cannot find the fork point of {head} and {upstream_ref}: {reported}"
             raise WheresatGraphError(msg)
-        if is_shallow(self.repo, offline=self.offline):
-            msg = (
-                f"cannot trust a fork point of {head} and {upstream_ref}: "
-                f"{shallow_refusal()}"
-            )
-            raise ShallowHistoryError(msg)
         if status == GIT_ANSWERED_NO:
             return None
         return str(output).strip()
@@ -507,6 +516,8 @@ class GitWheresatGraph:
 
         """
         arguments = [f"--max-count={limit}"] if limit is not None else []
+        question = f"cannot trust the history of {rev}"
+        self._refuse_if_shallow(question)
         status, output, stderr = self.repo.git.rev_list(
             "--reverse",
             *arguments,
@@ -516,13 +527,11 @@ class GitWheresatGraph:
             with_exceptions=False,
             env=self._git_env(),
         )
+        self._refuse_if_shallow(question)
         if status != GIT_ANSWERED_YES:
             reported = failure_line(stderr, status)
             msg = f"cannot list the history of {rev}: {reported}"
             raise WheresatGraphError(msg)
-        if is_shallow(self.repo, offline=self.offline):
-            msg = f"cannot trust the history of {rev}: {shallow_refusal()}"
-            raise ShallowHistoryError(msg)
         return tuple(str(output).split())
 
     def commits_in_range(
@@ -568,6 +577,8 @@ class GitWheresatGraph:
 
         """
         arguments = [f"^{not_reachable_from}"] if not_reachable_from else []
+        question = f"cannot trust the range {exclude}..{include}"
+        self._refuse_if_shallow(question)
         status, output, stderr = self.repo.git.rev_list(
             "--reverse",
             "--end-of-options",
@@ -577,13 +588,11 @@ class GitWheresatGraph:
             with_exceptions=False,
             env=self._git_env(),
         )
+        self._refuse_if_shallow(question)
         if status != GIT_ANSWERED_YES:
             reported = failure_line(stderr, status)
             msg = f"cannot list the commits {exclude}..{include}: {reported}"
             raise WheresatGraphError(msg)
-        if is_shallow(self.repo, offline=self.offline):
-            msg = f"cannot trust the range {exclude}..{include}: {shallow_refusal()}"
-            raise ShallowHistoryError(msg)
         return tuple(str(output).split())
 
     def merge_commits_in_range(self, base: str, tip: str) -> tuple[str, ...]:
@@ -602,34 +611,30 @@ class GitWheresatGraph:
     def tree_of(self, rev: str) -> str:
         """Return the tree object ID of a commit.
 
-        Parameters
-        ----------
-        rev : str
-            Revision whose tree is wanted.
+        The read is in :mod:`git_donkey.wheresat_objects`; it is delegated so a
+        caller still asks the port rather than that module.
 
         Returns
         -------
         str
             The forty-character object ID of the commit's tree.
 
-        Raises
-        ------
-        WheresatGraphError
-            If Git cannot resolve ``rev`` to a tree.
+        """
+        return wheresat_objects.tree_of(self.repo, rev, offline=self.offline)
+
+    def commit_parents(self, commit: str) -> tuple[str, ...]:
+        """Return the parent object IDs recorded in ``commit``'s own header.
+
+        The read is in :mod:`git_donkey.wheresat_objects`; it is delegated so a
+        caller still asks the port rather than that module.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The parent object IDs in header order; empty for a root commit.
 
         """
-        try:
-            value = self.repo.git.rev_parse(
-                "--verify",
-                "--end-of-options",
-                f"{rev}^{{tree}}",
-                env=self._git_env(),
-            )
-        except GitCommandError as exc:
-            reported = failure_line(exc.stderr, exc.status)
-            msg = f"cannot read the tree of {rev!r}: {reported}"
-            raise WheresatGraphError(msg) from exc
-        return str(value).strip()
+        return wheresat_objects.commit_parents(self.repo, commit, offline=self.offline)
 
     def cumulative_patch_identifier(self, base: str, tip: str) -> str | None:
         """Return one stable patch identifier for the whole ``base..tip`` diff.

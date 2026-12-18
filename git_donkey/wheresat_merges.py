@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import typing as typ
 
-from git_donkey._constants import GIT_ANSWERED_YES, NO_LAZY_FETCH_ENV
+from git_donkey._constants import GIT_ANSWERED_YES, OFFLINE_GIT_ENV
 from git_donkey.wheresat_errors import (
     ShallowHistoryError,
     WheresatGraphError,
@@ -70,6 +70,10 @@ def merge_commits_in_range(
         If Git cannot list the range.
 
     """
+    question = f"cannot trust the merges {base}..{tip}"
+    if is_shallow(repo, offline=offline):
+        msg = f"{question}: {shallow_refusal()}"
+        raise ShallowHistoryError(msg)
     status, output, stderr = repo.git.rev_list(
         "--reverse",
         "--min-parents=2",
@@ -77,13 +81,13 @@ def merge_commits_in_range(
         f"{base}..{tip}",
         with_extended_output=True,
         with_exceptions=False,
-        env=NO_LAZY_FETCH_ENV if offline else None,
+        env=OFFLINE_GIT_ENV if offline else None,
     )
+    if is_shallow(repo, offline=offline):
+        msg = f"{question}: {shallow_refusal()}"
+        raise ShallowHistoryError(msg)
     if status != GIT_ANSWERED_YES:
         reported = failure_line(stderr, status)
         msg = f"cannot list the merges {base}..{tip}: {reported}"
         raise WheresatGraphError(msg)
-    if is_shallow(repo, offline=offline):
-        msg = f"cannot trust the merges {base}..{tip}: {shallow_refusal()}"
-        raise ShallowHistoryError(msg)
     return tuple(str(output).split())

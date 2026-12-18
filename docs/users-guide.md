@@ -851,15 +851,16 @@ an attested account of where the parent went, which local evidence cannot give.
 
 `--no-fetch` performs no Git transport, so the parent's head is not fetched and
 no cache ref is written, while queries to the forge are still permitted.
-`--offline` performs no network access of any kind, including refusing Git's
-lazy fetch of a missing object from a partial clone's promisor remote, so an
-object the local repository lacks is reported unavailable rather than fetched.
-No forge query runs and no parent is identified: the run answers from the stack
-record and local ancestry, and a parent-identification question it declined to
-put is reported as skipped rather than as a question it could not answer.
-`--deep` derives the tree-identity and cumulative-patch-identity candidates by
-comparing the child against the target's content; those are inferred evidence,
-so the option can add candidates to the report and can never change the verdict.
+`--offline` performs no network access of any kind: it disables all Git
+transports and refuses Git's lazy fetch of a missing object from a partial
+clone's promisor remote, so an object the local repository lacks is reported
+unavailable rather than fetched. No forge query runs and no parent is
+identified: the run answers from the stack record and local ancestry, and a
+parent-identification question it declined to put is reported as skipped rather
+than as a question it could not answer. `--deep` derives the tree-identity and
+cumulative-patch-identity candidates by comparing the child against the
+target's content; those are inferred evidence, so the option can add candidates
+to the report and can never change the verdict.
 
 Evidence is weighted in tiers: attested (the stack record `git donkey` wrote at
 the branch's birth, a refreshed record, a fetched parent pull request head),

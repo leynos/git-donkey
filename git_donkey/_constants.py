@@ -35,8 +35,13 @@ REF_NAME_FORMAT = "--format=%(refname)"
 # places for it to change.
 WHERESAT_OPERATION_NAMESPACE = "refs/wheresat/op"
 
-# What a Git read receives while a run is offline. Git would otherwise fetch a
-# missing object from a promisor remote for a partial clone, which is network
-# access the offline promise forbids; this environment variable makes Git refuse
-# the object instead.
-NO_LAZY_FETCH_ENV: typ.Final[dict[str, str]] = {"GIT_NO_LAZY_FETCH": "1"}
+# What a Git read receives while a run is offline. ``GIT_NO_LAZY_FETCH`` asks
+# Git not to fetch a missing object from a promisor remote, but some versions
+# ignore it for diff's own prefetch. ``GIT_ALLOW_PROTOCOL=none`` closes every
+# transport at once, so a lazy fetch fails locally whichever command performs
+# it instead of turning the offline promise into network access.
+OFFLINE_GIT_ENV: typ.Final[dict[str, str]] = {
+    "GIT_NO_LAZY_FETCH": "1",
+    "GIT_ALLOW_PROTOCOL": "none",
+}
+"""Environment additions that keep an offline Git read off the network."""

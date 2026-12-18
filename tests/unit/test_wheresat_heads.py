@@ -36,7 +36,7 @@ from git_donkey.wheresat_records import Ancestry
 class _Graph:
     """A graph that names the refs it was given and resolves them to their tips.
 
-    ``WheresatGraph`` is a protocol of fourteen reads, and this double answers
+    ``WheresatGraph`` is a protocol of fifteen reads, and this double answers
     the three the ladder's local rungs put: the ref a branch name or a full
     ref path names, the commit that ref resolves to, and the ancestry question
     that distinguishes a reused parent's incarnations. Its
@@ -463,7 +463,7 @@ def test_a_retained_generation_tombstone_is_selected_for_the_old_child() -> None
 
 
 def test_the_remote_tracking_ref_answers_when_the_live_parent_is_gone() -> None:
-    """Without a live branch, the remote candidate is chosen when compatible."""
+    """Without a live branch, the remote tip answers when it continues the tombstone."""
     live = "f" * 40
     old = "1" * 40
     base = "2" * 40
@@ -473,7 +473,7 @@ def test_the_remote_tracking_ref_answers_when_the_live_parent_is_gone() -> None:
     head, reason = _head(
         _Graph(
             {remote: live},
-            ancestors=frozenset({(base, live), (base, old)}),
+            ancestors=frozenset({(base, live), (base, old), (old, live)}),
         ),
         records,
         "topic",
@@ -481,9 +481,36 @@ def test_the_remote_tracking_ref_answers_when_the_live_parent_is_gone() -> None:
     )
 
     assert head == wheresat_heads.ParentHead(live, remote), (
-        "the remote-tracking ref is preferred over the older tombstone"
+        "the remote-tracking ref is the deepest tip on the one lineage"
     )
     assert reason is None, "the chosen remote head reports no fault"
+
+
+def test_divergent_incarnations_sharing_a_boundary_are_indeterminate() -> None:
+    """Two compatible tips cannot tell which incarnation the child inherited."""
+    live = "f" * 40
+    old = "1" * 40
+    base = "2" * 40
+    records = _Records({"topic": old}, local={"topic": live})
+
+    head, reason = _head(
+        _Graph({}, ancestors=frozenset({(base, live), (base, old)})),
+        records,
+        "topic",
+        base=base,
+    )
+
+    assert head is None, (
+        "choosing the first compatible tip could hand the gates the wrong "
+        "incarnation for an old child"
+    )
+    assert reason is not None, "the ambiguity is reported rather than guessed"
+    assert "ambiguous" in reason, (
+        f"the reason says the incarnation is ambiguous, got: {reason!r}"
+    )
+    assert "divergent" in reason, (
+        f"the reason names the divergent incarnations, got: {reason!r}"
+    )
 
 
 def test_an_unanswered_ancestry_question_is_not_treated_as_compatible() -> None:

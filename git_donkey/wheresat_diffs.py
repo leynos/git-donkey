@@ -26,7 +26,7 @@ import typing as typ
 
 from git.compat import defenc
 
-from git_donkey._constants import GIT_ANSWERED_YES, NO_LAZY_FETCH_ENV
+from git_donkey._constants import GIT_ANSWERED_YES, OFFLINE_GIT_ENV
 from git_donkey.wheresat_errors import WheresatGraphError, failure_line
 from git_donkey.wheresat_records import PathChange
 
@@ -145,7 +145,7 @@ def changed_paths(
         tip,
         with_extended_output=True,
         with_exceptions=False,
-        env=NO_LAZY_FETCH_ENV if offline else None,
+        env=OFFLINE_GIT_ENV if offline else None,
     )
     if status != GIT_ANSWERED_YES:
         reported = failure_line(stderr, status)
@@ -172,7 +172,7 @@ def _range_diff(repo: Repo, base: str, tip: str, *, offline: bool = False) -> st
         tip,
         with_extended_output=True,
         with_exceptions=False,
-        env=NO_LAZY_FETCH_ENV if offline else None,
+        env=OFFLINE_GIT_ENV if offline else None,
     )
     if status != GIT_ANSWERED_YES:
         reported = failure_line(stderr, status)
@@ -205,7 +205,7 @@ def _patch_identifier(
                 istream=staged,
                 with_extended_output=True,
                 with_exceptions=False,
-                env=NO_LAZY_FETCH_ENV if offline else None,
+                env=OFFLINE_GIT_ENV if offline else None,
             )
     except OSError as exc:
         msg = f"cannot identify the patch {where} introduces: could not stage it: {exc}"
