@@ -10445,3 +10445,38 @@ hosted `lint-test` dead-code gate then reported the redundant
 `wheresat_refs.validate_op_id` wrapper; `e69db1b` deletes the wrapper, calls
 `wheresat_records.validate_op_id` from the per-run namespace builder, and keeps
 the per-run ref surface the durability suite exercises.
+
+### Review remediation, round nine (2026-12-18)
+
+CodeRabbit's replies to the disposition requests on the five remaining review
+threads confirmed the three deferred findings remain tracked by open issues
+`#213`, `#214`, and `#215`. It declined to resolve the deferred threads and
+named documentation gaps to close before approval:
+
+- **Gate 7 tree check.** `docs/squash-restack-boundary-recovery.md` now states
+  in both the gate description and the limits section that the tree check is
+  conservative: a child commit that restores the boundary's existing content
+  reaches the landed tree and is refused even though it re-applies no landed
+  work, and the check does not try to distinguish restoration from
+  reapplication.
+- **Gate 8 inference.** The gate description now says the record stores no
+  integration timing, so supersession is inferred from ancestry alone and does
+  not establish that the integration happened after the record was refreshed.
+  The docstrings of `_record_superseded_gate` and `_landed_since_record_clause`
+  in `git_donkey/wheresat_gates.py` use the same ancestry-only wording.
+- **Target-reset race.** The limits section now records that the collector
+  resolves the target for merge-base evidence while fork-point evidence reads a
+  live ref and its reflog, so a reset between the reads can mix target states;
+  whether that can produce an incorrect full assessment is an unverified
+  assessment risk, not a proven incorrect verdict, tracked by #214.
+- **Gate 7 mixed-prefix verification.** The real-Git regression and controls
+  for mixed-prefix refusal, indeterminate overlap, and a linear safe range
+  passed locally (`5 passed` selected from `tests/unit/test_wheresat_facts.py`).
+
+Full sequential commit gates passed on the final tree: `make build`,
+`make check-fmt`, `make spelling`, `make markdownlint`, `make nixie`,
+`make test-workflow-contracts`, `make lint`, `make typecheck`, `make test`
+(1998 passed, 46 snapshots), and `make crosshair` (9 conditions confirmed over
+all paths), all exit 0, with `typos.toml` unchanged. The first run found only
+Markdown formatting failures in the two changed documents; formatting fixes
+were applied and those two gates were rerun green before commit.

@@ -360,12 +360,15 @@ def _replay_range_excludes_landed_gate(inputs: _GateInputs) -> GateResult:
 
 
 def _record_superseded_gate(inputs: _GateInputs) -> GateResult:
-    """Gate 8: a stack record has not been overtaken by a later integration.
+    """Gate 8: no parent integration is inferred to supersede the stack record.
 
-    A record whose birth tip is no longer the child's tip was written at a
-    moment the branch has since moved past, so its claim is read as derived
-    evidence rather than thrown away: the commit it names may still be the
-    boundary, and another source agreeing with it says so.
+    The record stores no integration timing, so supersession is inferred from
+    ancestry: a parent integration whose landed history no longer holds the
+    recorded boundary is treated as superseding it. A record whose birth tip is
+    no longer the child's tip was written at a moment the branch has since
+    moved past, so its claim is read as derived evidence rather than thrown
+    away: the commit it names may still be the boundary, and another source
+    agreeing with it says so.
 
     Returns
     -------
@@ -421,15 +424,16 @@ def _landed_since_record_clause(
     facts: GraphFacts,
     commit: str,
 ) -> _Clause:
-    """Whether a parent integration newer than the record is visible.
+    """Whether a parent integration supersedes the record's boundary.
 
-    An integration is newer than the record when the parent's landed history no
-    longer holds the boundary the record names: the record was written against a
-    parent history that has since been rewritten, so the boundary it attests is
-    not on the history the child would be replayed onto. A run that resolved no
-    integration has found nothing that supersedes the record, which is why this
-    clause passes rather than withholding an answer — it is the run's plan, and
-    not the record's age, that decides whether a newer integration exists.
+    The record stores no integration timing, so supersession is inferred from
+    ancestry alone: when the parent's landed history no longer holds the
+    boundary the record names, the record is treated as superseded, because the
+    boundary it attests is not on the history the child would be replayed
+    onto. That inference does not establish whether the integration happened
+    after the record was refreshed. A run that resolved no integration has
+    found nothing that supersedes the record, which is why this clause passes
+    rather than withholding an answer.
 
     Returns
     -------

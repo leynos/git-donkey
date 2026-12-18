@@ -190,10 +190,15 @@ boundary under evaluation.
    the range is compared with the landing. The tree check is what answers a
    parent rewritten before it was merged: the rewrite leaves the parent's old
    commits reached by nothing, while the landed content survives in the range
-   the child would replay. The prefix check answers a range that inherits the
-   old parent's work beside its own — say an inherited `a` beside a child `c` —
-   which matches none of the whole-range signatures even while the replay would
-   re-apply `a`: the rewritten parent head reaches none of the range, the
+   the child would replay. That tree check is conservative: a child commit that
+   makes a temporary change and then restores the boundary's existing content
+   changes its first parent's tree and ends at `LANDED`'s tree, so the check
+   refuses it even though it re-applies none of the landed work. It does not
+   attempt to distinguish restoration from reapplication, preferring a refusal
+   to an unsupported clearance. The prefix check answers a range that inherits
+   the old parent's work beside its own — say an inherited `a` beside a child
+   `c` — which matches none of the whole-range signatures even while the replay
+   would re-apply `a`: the rewritten parent head reaches none of the range, the
    range's patch is `a` plus `c` rather than `a`, and no commit carries the
    landed tree `a` plus `b`. A prefix whose cumulative patch identifier equals
    the landing's fails the gate. A patch identifier alone does not catch a
@@ -219,10 +224,16 @@ boundary under evaluation.
    eight rather than the whole answer.
 8. **`record-not-superseded`** — applies only to a stack-record candidate. The
    recorded child tip still exists and is an ancestor of the current
-   `child_tip`, and no parent integration newer than the record is visible.
-   `FAILED` demotes the record from attested to derived and records the reason;
-   it does not by itself refuse, and the demoted record may still establish the
-   boundary once another independent source agrees with it.
+   `child_tip`, and the recorded boundary is still an ancestor of the parent's
+   landed integration. The record stores no integration timing, so the gate
+   infers supersession from ancestry alone: when the parent's landed history no
+   longer holds the recorded boundary, the record is treated as superseded.
+   That inference does not establish that the integration happened after the
+   record was refreshed; it only shows that the landed history no longer holds
+   the boundary the record attests. `FAILED` demotes the record from attested
+   to derived and records the reason; it does not by itself refuse, and the
+   demoted record may still establish the boundary once another independent
+   source agrees with it.
 
 An `Established` result requires every **applicable** gate to return `PASSED`.
 A gate whose subject the run never set out to use is not applicable and takes
@@ -331,8 +342,8 @@ an OAuth device flow or blocks waiting for a browser.
 
 ## Limits
 
-Two limits are stated rather than hidden, because both are reasons the command
-refuses instead of answering.
+Three limits are stated rather than hidden, because each qualifies what the
+command can establish.
 
 Fork-point recovery is fragile by nature. `git merge-base --fork-point`
 consults the reflog of the named ref, so its answer changes as that reflog
@@ -341,6 +352,13 @@ expires and disappears entirely when the ref is deleted. A tombstone written by
 rescues the parent-identity and intactness checks and does not rescue
 fork-point. This is why fork-point output is a derived candidate requiring
 corroboration, never an answer.
+
+Fork-point and merge-base evidence can describe different target states. The
+collector resolves the target commit for merge-base evidence when the request
+is resolved, while fork-point evidence reads a live ref and its reflog. A reset
+between the two reads can make those inputs refer to different target states.
+Whether that can produce an incorrect full assessment has not been established:
+it is an unverified assessment risk, not a proven incorrect verdict.
 
 Content comparison is not an oracle. Tree identity and cumulative patch
 identity can both match a commit that is not the boundary: an added change
@@ -352,7 +370,10 @@ states rather than treating a non-matching patch identifier as proof of safety:
 a prefix that re-applies landed work beside child work has a different patch
 identifier and is refused by path comparison, and a prefix that touches a
 landed path in a way the evidence cannot relate to the landing's change is left
-indeterminate rather than cleared.
+indeterminate rather than cleared. Gate 7's tree check is likewise
+conservative: a child commit that restores the boundary's existing content is
+refused for reaching the landed tree even though it re-applies none of the
+landed work.
 
 ## Verification contract
 
