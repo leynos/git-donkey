@@ -7181,8 +7181,11 @@ a claim was measured in this working tree, the measurement is recorded.
   during EP-M10, and what it confirmed narrows the axiom: the `stack` field
   names the stack and the pull request's 1-based position in it but _not_ the
   pull request below, so the neighbour is read from the stack's own
-  `pull_requests` list at `[position - 2]`. See the Progress entry for the
-  measurements. Source:
+  `pull_requests` list at `[position - 2]`. The listing is a second request, so
+  `stack_parent` first confirms the child appears uniquely in it at the
+  position its payload reports; a shifted, absent, or duplicated child is
+  refused rather than indexed. See the Progress entry for the measurements.
+  Source:
   [About stacked pull requests](https://docs.github.com/en/pull-requests/get-started/about-stacked-prs)
   and
   [REST API endpoints for stacked pull requests](https://docs.github.com/en/rest/pulls/stacks).
@@ -9367,7 +9370,10 @@ limit is a hard stop advising `--parent`, not a quiet partial answer.
 `stack_parent` reads `pull_request.as_dict().get("stack")`, because
 `github3.py` 4.0.1 does not model the field, and falls back to
 `GET /repos/{owner}/{repo}/stacks` through the library's `requests.Session` so
-vcrpy still intercepts it.
+vcrpy still intercepts it. Because the stack listing is a separate request, the
+child is located uniquely in the listing and confirmed at the payload's
+reported position before the predecessor is read; a shifted, absent, or
+duplicated listing is refused.
 
 ### `git_donkey/wheresat_payload.py`
 
@@ -10499,3 +10505,38 @@ The reconciliation prose records that all fifteen trace rows resolve after the
 repoints. The proof assessment called the eight CrossHair models substantive
 for their stated finite domains, and the original-issue assessment found the
 reproduced case for issue #216 satisfied.
+
+### Assessment remediation, round two (2026-12-18)
+
+The ExecPlan completeness reassessment at `7c4de91` confirmed the repaired
+traceability references all resolve (15 of 15) and the four ADR files exist,
+but found an in-scope correctness defect in native-stack parent discovery.
+`ApiWheresatGitHub.stack_parent` read the child's position from its own payload
+and indexed that slot in the stack listing, which is a second request; if the
+stack changed between the reads and the child moved, the old slot named a
+different wrong parent (for example, child third in `[A, B, C]` while the later
+listing is `[X, A, B, C]` selected `A` instead of `B`). The adapter now locates
+the child in the listing and refuses unless it appears exactly once at the
+position the payload reports, so a shifted, absent, or duplicated child is
+reported as a changed stack rather than read as a parent. Unit regressions
+cover a shifted listing that would previously select a different wrong parent,
+an unchanged-stack control, an absent child, and a duplicated child; the
+existing moved-child and nameless-member cases were updated to the same rule,
+and the stack-listing cases now live in
+`tests/unit/test_wheresat_github_stack.py` so the fault suite stays within the
+module line budget, with the two position-mismatch refusal sentences pinned
+whole as snapshots per the repository's R9109 rule. The original-issue
+reassessment also found a Gate 7 documentation mismatch:
+`docs/squash-restack-boundary-recovery.md` said the indeterminate diagnostic
+named the `--heuristic-window`, while the gate reports only that the prefix
+comparison was unavailable without saying whether the window or a scan fault
+left the range unscanned. The policy text now matches the implementation. The
+proof assessment reconfirmed the eight CrossHair models at the repaired head,
+noting this native-stack path is outside their scope. The documented Skylos
+exception for `_listed_position` follows the existing `_predecessor` entry,
+because the function is called only from `ApiWheresatGitHub.stack_parent`,
+which Skylos cannot reach through the protocol-typed client. All ten local
+commit gates pass on the final tree: `make build`, `check-fmt`, `spelling`,
+`markdownlint`, `nixie`, `test-workflow-contracts`, `lint`, `typecheck`, `test`
+(2002 passed, 48 snapshots), and `crosshair` (9 conditions confirmed over all
+paths).

@@ -66,7 +66,6 @@ if typ.TYPE_CHECKING:
 
 _IDENTITY = stack_records.PullRequestIdentity(repository="leynos/git-donkey", number=80)
 _URL = "https://api.github.com/repos/leynos/git-donkey/pulls/80"
-_STACKS_URL = "https://api.github.com/repos/leynos/git-donkey/stacks"
 _COMMIT = "0e1d2c3b4a5968778695a4b3c2d1e0f1a2b3c4d5"
 _RATE_LIMIT_HEADERS: typ.Final = types.MappingProxyType({
     "Retry-After": "60",
@@ -335,120 +334,6 @@ def test_a_body_that_is_not_json_is_a_fault() -> None:
 
     assert "not JSON" in str(raised.value), (
         f"the refusal should say the body is unreadable; it says {raised.value!r}"
-    )
-
-
-def test_a_stack_member_this_version_cannot_read_refuses() -> None:
-    """A member left out of a stack would shift the position, so it refuses.
-
-    The pull request's own payload says it sits third in a stack of four, and
-    the stack itself says who is in it. :meth:`stack_parent` finds the pull
-    request below one by its position in that list, so a member quietly dropped
-    would not shorten the answer: it would move every pull request above the
-    gap, and this run would name the pull request *itself* as its own parent
-    rather than report that the stack could not be read.
-    """
-    session = _RoutedSession({
-        _URL: _StubResponse(200, body={"stack": {"position": 3}}),
-        _STACKS_URL: _StubResponse(
-            200,
-            body=[
-                {
-                    "pull_requests": [
-                        "a member this version cannot read",
-                        {"number": 79},
-                        {"number": 80},
-                        {"number": 81},
-                    ]
-                }
-            ],
-        ),
-    })
-
-    with pytest.raises(WheresatGitHubError) as raised:
-        _client(session).stack_parent(_IDENTITY)
-
-    assert session.calls == [_URL, _STACKS_URL], (
-        "the refusal should come from the stack the pull request names; "
-        f"the adapter asked for {session.calls!r}"
-    )
-    assert "does not understand" in str(raised.value), (
-        "the refusal should say the body could not be read rather than name a "
-        f"parent; it says {raised.value!r}"
-    )
-
-
-def test_a_stack_listing_that_moves_the_child_refuses_to_name_it() -> None:
-    """A stack mutated between the two reads must not name the child as parent.
-
-    The child's own payload places it third, but the members listing is a
-    second request and the stack can change between them. A listing that puts
-    the child itself at the position below it would have :meth:`stack_parent`
-    return the child as its own parent; the answer is refused instead, because
-    a pull request cannot be stacked on itself and a parent named that way
-    would feed the gates a head the child already has.
-    """
-    session = _RoutedSession({
-        _URL: _StubResponse(200, body={"stack": {"position": 3}}),
-        _STACKS_URL: _StubResponse(
-            200,
-            body=[
-                {
-                    "pull_requests": [
-                        {"number": 79},
-                        {"number": 80},
-                        {"number": 81},
-                    ]
-                }
-            ],
-        ),
-    })
-
-    with pytest.raises(WheresatGitHubError) as raised:
-        _client(session).stack_parent(_IDENTITY)
-
-    assert "itself" in str(raised.value) or "own parent" in str(raised.value), (
-        "the refusal should say the child cannot be its own parent; "
-        f"it says {raised.value!r}"
-    )
-
-
-def test_a_stack_member_that_names_no_number_refuses() -> None:
-    """A member naming no number would answer with nothing, so it refuses.
-
-    A member that is readable but names no pull request resolves to ``None``,
-    which is the same answer as a pull request GitHub records no stack for.
-    Reading it as the bottom of a stack would report a parent this run never
-    found, and name a different pull request than the one below, so the member
-    is refused where it is resolved rather than answered.
-    """
-    session = _RoutedSession({
-        _URL: _StubResponse(200, body={"stack": {"position": 3}}),
-        _STACKS_URL: _StubResponse(
-            200,
-            body=[
-                {
-                    "pull_requests": [
-                        {"number": 79},
-                        {"title": "a member that names no pull request"},
-                        {"number": 81},
-                        {"number": 82},
-                    ]
-                }
-            ],
-        ),
-    })
-
-    with pytest.raises(WheresatGitHubError) as raised:
-        _client(session).stack_parent(_IDENTITY)
-
-    assert session.calls == [_URL, _STACKS_URL], (
-        "the refusal should come from the stack the pull request names; "
-        f"the adapter asked for {session.calls!r}"
-    )
-    assert "position 2" in str(raised.value), (
-        "the refusal should name the position that answered nothing; "
-        f"it says {raised.value!r}"
     )
 
 

@@ -212,16 +212,18 @@ boundary under evaluation.
    range is safe; a prefix touching only disjoint paths passes. The prefix
    check is bounded by the run's `--heuristic-window`, because it costs a diff,
    a patch identifier and a raw diff per position: a range longer than the
-   window is not scanned, and the gate answers `INDETERMINATE` naming the
-   window rather than treating an unscanned range as clear. Missing path
-   evidence is likewise `INDETERMINATE`. `FAILED` when any check finds landed
-   work inside the proposed replay range; `INDETERMINATE` when `PARENT_HEAD` or
-   `LANDED` is unknown, when a comparison was never made, or when a prefix
-   overlaps a landed path in a way the evidence cannot show safe. The gate
-   still cannot prove the suffix contains only child work, its patch comparison
-   is still not injective, and a content match still names a commit without
-   deciding that the commit is the boundary. Those are why it is one gate among
-   eight rather than the whole answer.
+   window is not scanned, and the gate answers `INDETERMINATE` reporting that
+   the prefix comparison was unavailable, without naming the window or claiming
+   whether the window or a scan fault left the range unscanned, rather than
+   treating an unscanned range as clear. Missing path evidence is likewise
+   `INDETERMINATE`. `FAILED` when any check finds landed work inside the
+   proposed replay range; `INDETERMINATE` when `PARENT_HEAD` or `LANDED` is
+   unknown, when a comparison was never made, or when a prefix overlaps a
+   landed path in a way the evidence cannot show safe. The gate still cannot
+   prove the suffix contains only child work, its patch comparison is still not
+   injective, and a content match still names a commit without deciding that
+   the commit is the boundary. Those are why it is one gate among eight rather
+   than the whole answer.
 8. **`record-not-superseded`** — applies only to a stack-record candidate. The
    recorded child tip still exists and is an ancestor of the current
    `child_tip`, and the recorded boundary is still an ancestor of the parent's

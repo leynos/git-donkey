@@ -327,8 +327,9 @@ class ApiWheresatGitHub:
         Raises
         ------
         WheresatGitHubError
-            If GitHub reports a position the stack it names does not have, or
-            lists a pull request below this one that names no number.
+            If the stack's listing does not place this pull request uniquely at
+            the position its payload reports, or lists a pull request below it
+            that names no number.
 
         """
         payload = self._payload(identity)
@@ -336,13 +337,8 @@ class ApiWheresatGitHub:
         if position is None or position <= 1:
             return None
         neighbours = self._stack_members(identity)
-        if position > len(neighbours):
-            msg = (
-                f"GitHub reports {identity_text(identity)} at position {position} "
-                f"of a stack that lists {len(neighbours)} pull requests"
-            )
-            raise WheresatGitHubError(msg)
-        return _predecessor(identity, neighbours[position - 2], position)
+        listed = _listed_position(identity, neighbours, position)
+        return _predecessor(identity, neighbours[listed - 2], listed)
 
     def associated_pull_requests(
         self, repository: str, commits: cabc.Sequence[str]
@@ -558,18 +554,52 @@ class ApiWheresatGitHub:
         return tuple(mapping(member) for member in members)
 
 
+def _listed_position(
+    identity: stack_records.PullRequestIdentity,
+    members: cabc.Sequence[cabc.Mapping[str, object]],
+    position: int,
+) -> int:
+    """Return the child's 1-based position, refusing a shifted or absent listing."""
+    found = [
+        index
+        for index, member in enumerate(members, start=1)
+        if pull_identity(identity.repository, member) == identity
+    ]
+    if not found:
+        msg = (
+            f"GitHub reports {identity_text(identity)} at position {position} "
+            "of a stack that does not list it, so the stack changed while it "
+            "was read"
+        )
+        raise WheresatGitHubError(msg)
+    if len(found) > 1:
+        msg = (
+            f"GitHub's stack for {identity_text(identity)} lists it at more "
+            "than one position, so the stack changed while it was read"
+        )
+        raise WheresatGitHubError(msg)
+    listed = found[0]
+    if listed != position:
+        msg = (
+            f"GitHub reports {identity_text(identity)} at position {position}, "
+            f"but its stack lists it at position {listed}, so the stack changed "
+            "while it was read"
+        )
+        raise WheresatGitHubError(msg)
+    return listed
+
+
 def _predecessor(
     identity: stack_records.PullRequestIdentity,
     member: cabc.Mapping[str, object],
     position: int,
 ) -> stack_records.PullRequestIdentity:
-    """Return the pull request one below ``identity``, refusing a bad member.
+    """Return the pull request one below the child at ``position``, checking it.
 
-    The members listing is a second request, so the stack can change between it
-    and the child's own payload. A member that names no number would answer with
-    nothing while reading as the bottom of a stack; a member that resolves to
-    the child itself would name the child as stacked on itself. Both are refused
-    rather than answered, because either would feed the gates a parent this run
+    The child's own position in the listing has already been validated against
+    its payload, so the member below it cannot be the child again. This refuses
+    a member below it that names no number, because answering with nothing
+    would read as the bottom of a stack and feed the gates a parent this run
     never found.
 
     Returns
@@ -580,20 +610,16 @@ def _predecessor(
     Raises
     ------
     WheresatGitHubError
-        If the member names no number, or names ``identity`` itself.
+        If the member names no number.
 
     """
     below = pull_identity(identity.repository, member)
-    if below is not None and below != identity:
+    if below is not None:
         return below
-    what = (
-        "the pull request as its own parent"
-        if below is not None
-        else f"no pull request number at position {position - 1}"
-    )
     msg = (
-        f"GitHub's stack for {identity_text(identity)} lists {what}, so the "
-        f"stack changed while it was read"
+        f"GitHub's stack for {identity_text(identity)} lists no pull request "
+        f"number at position {position - 1}, so the stack changed while it was "
+        "read"
     )
     raise WheresatGitHubError(msg)
 
