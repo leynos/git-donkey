@@ -342,7 +342,7 @@ an OAuth device flow or blocks waiting for a browser.
 
 ## Limits
 
-Three limits are stated rather than hidden, because each qualifies what the
+Four limits are stated rather than hidden, because each qualifies what the
 command can establish.
 
 Fork-point recovery is fragile by nature. `git merge-base --fork-point`
@@ -358,7 +358,15 @@ collector resolves the target commit for merge-base evidence when the request
 is resolved, while fork-point evidence reads a live ref and its reflog. A reset
 between the two reads can make those inputs refer to different target states.
 Whether that can produce an incorrect full assessment has not been established:
-it is an unverified assessment risk, not a proven incorrect verdict.
+it is an unverified assessment risk, not a proven incorrect verdict, tracked in
+[#214](https://github.com/leynos/git-donkey/issues/214).
+
+Gate 8 infers supersession from ancestry rather than integration timing. A
+stack record stores no integration time, so the gate treats a parent's landed
+history that no longer holds the recorded boundary as superseding the record,
+even though ancestry does not show whether the integration happened after the
+record was refreshed. Representing that ordering is tracked in
+[#215](https://github.com/leynos/git-donkey/issues/215).
 
 Content comparison is not an oracle. Tree identity and cumulative patch
 identity can both match a commit that is not the boundary: an added change

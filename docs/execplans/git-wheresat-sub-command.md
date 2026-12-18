@@ -10459,16 +10459,17 @@ named documentation gaps to close before approval:
   reaches the landed tree and is refused even though it re-applies no landed
   work, and the check does not try to distinguish restoration from
   reapplication.
-- **Gate 8 inference.** The gate description now says the record stores no
-  integration timing, so supersession is inferred from ancestry alone and does
-  not establish that the integration happened after the record was refreshed.
-  The docstrings of `_record_superseded_gate` and `_landed_since_record_clause`
-  in `git_donkey/wheresat_gates.py` use the same ancestry-only wording.
+- **Gate 8 inference.** The gate description and the limits section now say
+  the record stores no integration timing, so supersession is inferred from
+  ancestry alone and does not establish that the integration happened after the
+  record was refreshed; the ordering is tracked in #215. The docstrings of
+  `_record_superseded_gate` and `_landed_since_record_clause` in
+  `git_donkey/wheresat_gates.py` use the same ancestry-only wording.
 - **Target-reset race.** The limits section now records that the collector
   resolves the target for merge-base evidence while fork-point evidence reads a
   live ref and its reflog, so a reset between the reads can mix target states;
   whether that can produce an incorrect full assessment is an unverified
-  assessment risk, not a proven incorrect verdict, tracked by #214.
+  assessment risk, not a proven incorrect verdict, tracked in issue #214.
 - **Gate 7 mixed-prefix verification.** The real-Git regression and controls
   for mixed-prefix refusal, indeterminate overlap, and a linear safe range
   passed locally (`5 passed` selected from `tests/unit/test_wheresat_facts.py`).
