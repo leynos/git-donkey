@@ -476,6 +476,10 @@ branch's parent and replay boundary. Its modules are split by direction:
   placed in the repository's common directory so every linked worktree contends
   for the same lock. Every module that mutates a record acquires it through
   this module.
+- `git_donkey.stack_record_faults` maps refused record operations to the
+  observability failure vocabulary callers record, and owns the shared lock
+  wrapper (`mutation_lock`) and Git-failure line extractor (`git_failure`) the
+  store, writes, and sweep use without importing one another.
 - `git_donkey.stack_record_sweep` owns the two repository-wide operations,
   sweeping orphaned records and pruning expired tombstones. `git plonk`'s hard
   cleanup calls them through `StackRecordWriter.sweep` and `prune`; no other

@@ -182,14 +182,17 @@ def in_namespace(print_of: Fingerprint, namespace: str) -> list[str]:
         namespace are compared as the commits they name and not only as names.
 
     """
-    return sorted(
-        ref for ref in print_of.refs if ref.split(" ")[0].startswith(namespace)
-    )
+    return sorted(ref for ref in print_of.refs if _refname(ref).startswith(namespace))
+
+
+def _refname(line: str) -> str:
+    """Return the ref name from a ref listing line."""
+    return line.split(" ", 1)[0]
 
 
 def _outside(refs: cabc.Iterable[str], namespace: str) -> tuple[str, ...]:
     """Return the refs that are not inside ``namespace``."""
-    return tuple(ref for ref in refs if not ref.startswith(namespace))
+    return tuple(ref for ref in refs if not _refname(ref).startswith(namespace))
 
 
 def _lines(output: str) -> tuple[str, ...]:

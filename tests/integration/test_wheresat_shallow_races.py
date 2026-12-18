@@ -14,8 +14,11 @@ must keep answering normally.
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import typing as typ
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -75,13 +78,16 @@ def _graft(repo: Repo, rev: str) -> None:
     shallow.write_text(f"{repo.git.rev_parse(rev)}\n", encoding="utf-8")
 
 
-def _install_toggle(
+@contextlib.contextmanager
+def _toggling_git(
     repo: Repo,
     action: cabc.Callable[[], None],
-) -> None:
-    """Replace ``repo.git`` with a wrapper that runs ``action`` after a read."""
+) -> cabc.Generator[None]:
+    """Temporarily replace ``repo.git`` with a wrapper running ``action``."""
     original = repo.git
-    repo.git = typ.cast("Git", _TogglingGit(original, action))
+    wrapper = typ.cast("Git", _TogglingGit(original, action))
+    with mock.patch.object(repo, "git", wrapper):
+        yield
 
 
 @pytest.mark.parametrize(
@@ -123,13 +129,14 @@ def test_a_listing_refuses_when_the_graft_changes_during_the_read(
     shallow = Path(repo.git_dir) / "shallow"
     if starts_shallow:
         shallow.write_text(f"{tip}\n", encoding="utf-8")
-        _install_toggle(repo, lambda: shallow.unlink(missing_ok=True))
+        action = functools.partial(shallow.unlink, missing_ok=True)
     else:
-        _install_toggle(repo, lambda: _graft(repo, tip))
+        action = functools.partial(_graft, repo, tip)
 
-    graph = GitWheresatGraph(repo)
-    with pytest.raises(ShallowHistoryError) as refused:
-        operation(graph, root_commit, tip)
+    with _toggling_git(repo, action):
+        graph = GitWheresatGraph(repo)
+        with pytest.raises(ShallowHistoryError) as refused:
+            operation(graph, root_commit, tip)
 
     assert "shallow" in str(refused.value), (
         f"the refusal must explain the graft: {refused.value}"
@@ -149,15 +156,16 @@ def test_a_negative_ancestry_answer_is_unknown_when_the_graft_changes(
     shallow = Path(repo.git_dir) / "shallow"
     if starts_shallow:
         shallow.write_text(f"{tip}\n", encoding="utf-8")
-        _install_toggle(repo, lambda: shallow.unlink(missing_ok=True))
+        action = functools.partial(shallow.unlink, missing_ok=True)
     else:
-        _install_toggle(repo, lambda: _graft(repo, tip))
+        action = functools.partial(_graft, repo, tip)
 
-    graph = GitWheresatGraph(repo)
+    with _toggling_git(repo, action):
+        graph = GitWheresatGraph(repo)
 
-    assert graph.is_ancestor(tip, root_commit) is Ancestry.UNKNOWN, (
-        "a negative answer across a graft change must stay unknown"
-    )
+        assert graph.is_ancestor(tip, root_commit) is Ancestry.UNKNOWN, (
+            "a negative answer across a graft change must stay unknown"
+        )
 
 
 def test_a_full_repository_keeps_answering_while_its_state_stays_full(

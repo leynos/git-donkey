@@ -569,9 +569,9 @@ def _fetched_commit(
     mismatching commit is kept, so a head that really moved is still reported
     as moved when no rung agrees with the payload.
 
-    ``fetch_evidence`` deletes a destination that holds a different commit, so
-    a second attempt starts from a clean cache rather than from the first
-    rung's wrong answer.
+    ``fetch_evidence`` replaces a destination that holds a different commit
+    only after the replacement fetch succeeds, restoring the held commit when
+    the fetch fails, so a failed attempt does not leave the cache empty.
 
     Parameters
     ----------

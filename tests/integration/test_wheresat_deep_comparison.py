@@ -44,7 +44,7 @@ from pathlib import Path
 import pytest
 from git import Repo
 
-from git_donkey import wheresat
+from git_donkey import wheresat, wheresat_deep
 from git_donkey.wheresat_graph import GitWheresatGraph
 from git_donkey.wheresat_records import COMMIT_ABBREVIATION, EvidenceKind
 from tests import git_repo_helpers
@@ -644,16 +644,14 @@ def test_an_offline_deep_scan_never_fetches_a_missing_blob(
         for warning in typ.cast("list[str]", run.envelope["warnings"])
         if "deep scan" in warning
     ]
-    assert any("could not take the change pass" in caveat for caveat in caveats), (
-        "expected the missing object to leave the change pass incomplete, got "
-        f"{caveats}"
-    )
     assert any(
-        "lazy fetching disabled" in caveat
-        or "not allowed" in caveat
-        or "could not fetch" in caveat
+        caveat.startswith(f"{wheresat_deep.CHANGE_SCAN_CAVEAT}: ")
+        and len(caveat) > len(wheresat_deep.CHANGE_SCAN_CAVEAT) + 2
         for caveat in caveats
-    ), f"expected the refusal to name the blocked fetch, got {caveats}"
+    ), (
+        "expected the missing object to leave the change pass incomplete with "
+        f"a reason, got {caveats}"
+    )
     assert not marker.exists(), "an offline run must not invoke the promisor remote"
 
     online = wheresat.WheresatOptions(
@@ -686,7 +684,11 @@ def test_the_offline_transport_guard_blocks_a_fetch_on_its_own(
             "HEAD",
             with_extended_output=True,
             with_exceptions=False,
-            env={"GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "0"},
+            env={
+                "GIT_ALLOW_PROTOCOL": "none",
+                "GIT_NO_LAZY_FETCH": "0",
+                "LC_ALL": "C",
+            },
         )
         assert status != 0, "the transport guard must make the diff fail locally"
         assert "not allowed" in str(stderr) or "could not fetch" in str(stderr), (

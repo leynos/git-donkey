@@ -192,7 +192,6 @@ def test_the_refusal_reaches_the_machine_readable_envelope(
 def test_a_record_read_failure_during_refresh_reaches_the_error_envelope(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A store read failure is a usage error, not an escaping exception.
 
@@ -236,14 +235,15 @@ def test_a_record_read_failure_during_refresh_reaches_the_error_envelope(
             raise stack_record_ports.StackRecordError(msg)
         return original_read(self, branch)
 
-    monkeypatch.setattr(wheresat_writes.WheresatWrites, "record", record)
-    monkeypatch.setattr(stack_store.GitStackRecordReader, "read", refuse_read)
-
-    run = run_wheresat_in(
-        scenario,
-        wheresat.WheresatOptions(record=True, json=True),
-        capsys,
-    )
+    with (
+        mock.patch.object(wheresat_writes.WheresatWrites, "record", record),
+        mock.patch.object(stack_store.GitStackRecordReader, "read", refuse_read),
+    ):
+        run = run_wheresat_in(
+            scenario,
+            wheresat.WheresatOptions(record=True, json=True),
+            capsys,
+        )
 
     payload = run.envelope
     assert payload["verdict"] == "error", "the read refusal is an error envelope"

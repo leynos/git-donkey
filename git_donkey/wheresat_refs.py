@@ -40,6 +40,7 @@ recovery rules these namespaces implement.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import re
 import typing as typ
@@ -318,9 +319,9 @@ class GitWheresatRefWriter:
 
         A destination that already holds ``expected`` is left alone, which is
         what makes a second run on the same pull request perform no fetch at
-        all. A destination holding any other commit is deleted first, because a
-        cache that has gone stale must be replaced rather than reported as the
-        answer it is no longer.
+        all. A destination holding any other commit is replaced only when the
+        replacement fetch succeeds: the held commit is restored if the fetch
+        fails, so a transient failure does not discard the cached evidence.
 
         Parameters
         ----------
@@ -344,9 +345,10 @@ class GitWheresatRefWriter:
         ------
         WheresatRefError
             If Git refuses the fetch or the deletion, or if the fetch leaves
-            the destination without a commit. The run has no evidence to
-            reason from in any of those cases, and must not read that absence
-            as an answer.
+            the destination without a commit. A failed replacement leaves the
+            previously cached commit in place where the restore succeeds. The
+            run has no evidence to reason from in any of those cases, and must
+            not read that absence as an answer.
 
         """
         held = self.commit_at(destination)
@@ -354,9 +356,14 @@ class GitWheresatRefWriter:
             return expected
         if held is not None:
             self._delete_ref(destination)
-        self._fetch_into_evidence_ref(remote, source_ref, destination)
+        try:
+            self._fetch_into_evidence_ref(remote, source_ref, destination)
+        except WheresatRefError:
+            self._restore_held(destination, held)
+            raise
         commit = self.commit_at(destination)
         if commit is None:
+            self._restore_held(destination, held)
             msg = (
                 f"the fetch of {source_ref} from {remote!r} left no commit at "
                 f"{destination}"
@@ -529,6 +536,27 @@ class GitWheresatRefWriter:
         if status != GIT_ANSWERED_YES:
             reported = failure_line(stderr, status)
             msg = f"cannot delete the evidence ref {ref}: {reported}"
+            raise WheresatRefError(msg)
+
+    def _restore_held(self, destination: EvidenceRef, held: str | None) -> None:
+        """Put the previously held commit back after a failed replacement."""
+        if held is not None:
+            with contextlib.suppress(WheresatRefError):
+                self._restore_ref(destination, held)
+
+    def _restore_ref(self, ref: str, commit: str) -> None:
+        """Restore ``ref`` to ``commit`` only if no writer replaced it."""
+        status, _, stderr = self.repo.git.update_ref(
+            "--create-reflog",
+            ref,
+            commit,
+            "",
+            with_extended_output=True,
+            with_exceptions=False,
+        )
+        if status != GIT_ANSWERED_YES:
+            reported = failure_line(stderr, status)
+            msg = f"cannot restore the evidence ref {ref}: {reported}"
             raise WheresatRefError(msg)
 
     def _fetch_into_evidence_ref(

@@ -233,10 +233,13 @@ def test_conflicting_repeated_values_are_reported_as_malformed() -> None:
     fields = stack_record_git.record_fields(config)
     result = stack_records.reconcile("child", fields, _SEED, branch_exists=True)
 
-    assert isinstance(result, stack_records.RecordMalformed), (
-        "disagreeing repeated values must not resolve silently"
-    )
-    assert "stackbase" in result.reason, "the reason names the conflicting field"
+    match result:
+        case stack_records.RecordMalformed(reason=reason):
+            assert "stackbase" in reason, "the reason names the conflicting field"
+        case _:
+            pytest.fail(
+                f"disagreeing repeated values must not resolve silently: {result!r}"
+            )
 
 
 def _complete_fields() -> stack_records.RecordFields:

@@ -17,11 +17,12 @@ more than one exists, every candidate whose history contains the child's
 recorded boundary is kept. If those compatible candidates are all one commit, or
 form one ancestry line so that exactly one tip is not an ancestor of another,
 that deepest tip answers. Divergent compatible tips share the child's boundary
-but cannot tell which incarnation the child inherited, so the ladder reports the
-ambiguity as a fault rather than guessing one and letting the gates reason from
-the wrong parent head. A rewritten parent whose candidates all fail that
-ancestry question falls back to the first candidate so the parent-history gate
-can still refute it.
+but cannot tell which incarnation the child inherited, and a comparison Git
+cannot answer could hide such a divergent incarnation; in either case the ladder
+reports the ambiguity as a fault rather than guessing one and letting the gates
+reason from the wrong parent head. A rewritten parent whose candidates all fail
+that ancestry question falls back to the first candidate so the parent-history
+gate can still refute it.
 
 A record that names a ``refs/remotes/`` ref itself skips the local and tombstone
 rungs and reads that ref as the head: the value names a remote-tracking ref
@@ -277,6 +278,11 @@ def _compatible_candidates(
         )
         if reason is not None:
             return (), reason
+        if observed is Ancestry.UNKNOWN:
+            return (), (
+                f"the parent head for {identity.spelling} is ambiguous: "
+                "its compatibility with the child boundary could not be established"
+            )
         if observed is Ancestry.ANCESTOR:
             compatible.append(candidate)
     return tuple(compatible), None

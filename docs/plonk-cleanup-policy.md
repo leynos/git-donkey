@@ -305,9 +305,10 @@ For the same reason, a branch whose entombment fails is not deleted at all. The
 tip is the one thing the deletion was about to make unrecoverable.
 
 A tombstone preserves the tip, not the reflog, and that limit is real: a
-tombstone rescues the parent's identity and its boundary commit, but it does
-not restore fork-point recovery, because `git merge-base --fork-point` reads a
-reflog that went with the branch.
+tombstone rescues the parent's identity and its boundary commit while the
+original reflog history is lost. The preserved tip can still supply a fork
+point when it equals the commit the child forked from; it need not equal the
+birth boundary after the parent moved.
 
 The sweep maintains the record-to-branch subset: the record namespace must
 never outlive the branch namespace, so every surviving record is one the sweep

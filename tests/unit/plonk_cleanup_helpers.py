@@ -750,6 +750,7 @@ class SecondCheckoutAdapter(RecordingGitAdapter):
         return super().delete_branch(branch_name, expected_commit=expected_commit)
 
 
+@dataclasses.dataclass(slots=True, kw_only=True)
 class TransientEntombStore(RecordingStackStore):
     """Store whose first preservation of one branch is refused.
 
@@ -758,11 +759,8 @@ class TransientEntombStore(RecordingStackStore):
     on the same branch exercises.
     """
 
-    def __init__(self, *, refuse_once: str) -> None:
-        """Configure the branch whose first preservation is refused."""
-        super().__init__()
-        self.refuse_once = refuse_once
-        self.refused = False
+    refuse_once: str
+    refused: bool = False
 
     def preserve_tip(self, branch: str, tip: str) -> None:
         """Refuse ``branch``'s first preservation, then behave as the base."""
@@ -770,4 +768,7 @@ class TransientEntombStore(RecordingStackStore):
             self.refused = True
             msg = f"cannot write the tombstone for {branch!r}: the ref is locked"
             raise stack_record_ports.StackRecordError(msg)
-        super().preserve_tip(branch, tip)
+        # With ``slots=True`` the dataclass decorator recreates the class, so a
+        # zero-argument ``super()`` bound at definition time refers to the
+        # discarded class object; call the base explicitly instead.
+        RecordingStackStore.preserve_tip(self, branch, tip)

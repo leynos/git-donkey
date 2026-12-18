@@ -24,6 +24,7 @@ from __future__ import annotations
 import threading
 import time
 import typing as typ
+from unittest import mock
 
 from git_donkey import stack_record_git, stack_records, stack_store
 from tests.git_repo_helpers import config_section
@@ -47,8 +48,6 @@ from tests.unit.stack_store_helpers import (
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 
 def test_sweep_converts_an_orphan_into_a_tombstone(tmp_path: Path) -> None:
@@ -200,9 +199,7 @@ def test_sweep_clears_an_unreadable_record_without_inventing_a_tombstone(
     assert namespace_violations(repo) == set(), "INV-9 holds again"
 
 
-def test_sweep_leaves_a_record_whose_branch_was_recreated(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_sweep_leaves_a_record_whose_branch_was_recreated(tmp_path: Path) -> None:
     """A branch recreated between classification and mutation is not entombed.
 
     ``orphans`` can report a name just before another command recreates
@@ -322,7 +319,6 @@ def test_prune_deletes_a_tombstone_written_before_an_explicit_instant(
 
 def test_prune_keeps_a_tombstone_rewritten_after_the_age_check(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A tombstone replaced after it was classified is not the one pruned.
 
@@ -367,15 +363,14 @@ def test_prune_keeps_a_tombstone_rewritten_after_the_age_check(
         store._preserve_tip(CHILD, other, expected_old=None)
         return generations
 
-    monkeypatch.setattr(
+    with mock.patch.object(
         stack_store.GitStackRecordReader,
         "_expired_generations",
         classify_then_rewrite,
-    )
-
-    assert not store.prune(EXPIRE), (
-        "the tombstone that passed the age check is no longer there to prune"
-    )
+    ):
+        assert not store.prune(EXPIRE), (
+            "the tombstone that passed the age check is no longer there to prune"
+        )
 
     assert store.tombstone(CHILD) == other, (
         "the tombstone written after classification, and the tip it alone "
@@ -383,9 +378,43 @@ def test_prune_keeps_a_tombstone_rewritten_after_the_age_check(
     )
 
 
+def test_prune_skips_a_tombstone_deleted_after_the_age_check(
+    tmp_path: Path,
+) -> None:
+    """A tombstone another writer deletes after classification is skipped."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.preserve_tip(CHILD, base)
+    store.clear_record(CHILD)
+    backdate_tombstone(repo, CHILD, days=100)
+    ref = stack_record_git.tombstone_ref_path(CHILD)
+    classify = stack_store.GitStackRecordReader._expired_generations
+
+    def classify_then_delete(
+        reader: stack_store.GitStackRecordReader, expire: str
+    ) -> tuple[tuple[str, str, str], ...]:
+        """Classify the tombstone, then delete it while the prune holds the lock."""
+        generations = classify(reader, expire)
+        repo.git.update_ref("-d", ref, base)
+        return generations
+
+    with mock.patch.object(
+        stack_store.GitStackRecordReader,
+        "_expired_generations",
+        classify_then_delete,
+    ):
+        assert not store.prune(EXPIRE), (
+            "a tombstone deleted after classification is skipped rather than "
+            "failing the prune"
+        )
+
+    assert store.tombstone(CHILD) is None, "the deleted tombstone is absent"
+
+
 def test_a_prune_keeps_a_repeated_tip_rewritten_during_the_prune(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A concurrent A -> B -> A rewrite must not let a prune delete fresh A.
 
@@ -431,13 +460,13 @@ def test_a_prune_keeps_a_repeated_tip_rewritten_during_the_prune(
         completed_during_classification.append(rewritten.wait(timeout=0.5))
         return generations
 
-    monkeypatch.setattr(
+    with mock.patch.object(
         stack_store.GitStackRecordReader,
         "_expired_generations",
         classify_then_rewrite,
-    )
+    ):
+        assert store.prune(EXPIRE) == (CHILD,), "the expired tombstone is pruned"
 
-    assert store.prune(EXPIRE) == (CHILD,), "the expired tombstone is pruned"
     for thread in threads:
         thread.join(timeout=10)
     assert completed_during_classification == [False], (

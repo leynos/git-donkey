@@ -55,7 +55,12 @@ import typing as typ
 
 from git import GitCommandError, Repo
 
-from git_donkey import stack_record_git, stack_record_ports, stack_records
+from git_donkey import (
+    stack_record_faults,
+    stack_record_git,
+    stack_record_ports,
+    stack_records,
+)
 from git_donkey._constants import REF_NAME_FORMAT
 
 if typ.TYPE_CHECKING:
@@ -74,14 +79,6 @@ _RELOG_ENTRY_TIME: typ.Final = re.compile(r"@\{(?P<timestamp>\d+)\}$")
 _RECORD_KEY_NAMES: typ.Final = frozenset(
     key.value for key in stack_record_git.RecordKey
 )
-
-
-def _git_failure(exc: GitCommandError) -> str:
-    """Return the most specific line Git reported for ``exc``."""
-    lines = (exc.stderr or "").strip().splitlines()
-    if lines:
-        return lines[0]
-    return f"git exited with status {exc.status}"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -207,7 +204,8 @@ class GitStackRecordReader:
             primary = self._ref_value(primary_ref)
             generations = self._generation_tombstones(branch)
         except GitCommandError as exc:
-            msg = f"cannot read the tombstones for {branch!r}: {_git_failure(exc)}"
+            detail = stack_record_faults.git_failure(exc)
+            msg = f"cannot read the tombstones for {branch!r}: {detail}"
             raise stack_record_ports.StackRecordError(msg) from exc
         entries = []
         if primary is not None:

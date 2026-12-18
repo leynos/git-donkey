@@ -323,9 +323,10 @@ Stop and escalate rather than improvising when any of these is reached.
   high. Likelihood: high. Mitigation: no longer a follow-up. EP-M4 makes
   tombstoning a required part of plonk's delete path, so the parent's tip
   survives deletion. The limitation is stated honestly: a tombstone preserves
-  the tip, not the reflog, so fork-point recovery is still lost. That is
-  acceptable because the tip is what gates 6 and 7 and the merge-base rung
-  actually need.
+  the tip, not the original reflog, so the preserved tip can still supply a
+  fork point when it equals the commit the child forked from, but it need not
+  equal the birth boundary after the parent moved. That is acceptable because
+  the tip is what gates 6 and 7 and the merge-base rung actually need.
 - Risk: a stack record outlives its branch — deleted by a plain
   `git branch -d` outside plonk, or orphaned when `git branch -m` carries the
   configuration but leaves `refs/stack-bases/<old>` behind. An orphaned flat
@@ -426,15 +427,16 @@ Stop and escalate rather than improvising when any of these is reached.
     `123 passed, 1 snapshot passed`. Both the bug and the blind spot are
     recorded under Surprises, with the decision that follows from them.
   - Evidence: `docs/users-guide.md` gained the tombstone, sweep, retention
-    window, and both honest limits — a tombstone preserves the tip and not the
-    reflog, so fork-point recovery is still lost, and a branch deleted through
-    plain Git leaves an anchor with no tip, so the sweep clears it and reports
-    it under a section of its own. `docs/plonk-cleanup-policy.md` gained the
-    record lifecycle, the two lifecycle nodes in the decision flow, the
-    reporting contract for the split, and the verification contract that names
-    the tests above. The sentence in `docs/users-guide.md` that said `git plonk`
-    "will turn it into a tombstone in later milestones" now says that it does,
-    because this milestone is that one.
+    window, and both honest limits — a tombstone preserves the tip while the
+    original reflog is lost, and the preserved tip can still supply a fork point
+    when it equals the commit the child forked from, and a branch deleted
+    through plain Git leaves an anchor with no tip, so the sweep clears it and
+    reports it under a section of its own. `docs/plonk-cleanup-policy.md`
+    gained the record lifecycle, the two lifecycle nodes in the decision flow,
+    the reporting contract for the split, and the verification contract that
+    names the tests above. The sentence in `docs/users-guide.md` that said
+    `git plonk` "will turn it into a tombstone in later milestones" now says
+    that it does, because this milestone is that one.
   - Evidence: `make lint` reaches its last three stages for the first time on
     this branch. Reaching them needed two module splits, both along seams the
     tests already drew, because Pylint's 800-line module limit is deliberately
@@ -5489,8 +5491,9 @@ Stop and escalate rather than improvising when any of these is reached.
   already covers better. The tip is what gates 6 and 7 and the merge-base rung
   need. Ninety days matches Git's own `gc.reflogExpire` default, so a tombstone
   lasts exactly as long as the reflog it stands in for would have. The honest
-  consequence, stated in the users' guide: tombstones do not restore fork-point
-  recovery. Date/Author: 2026-09-14, planning agent.
+  consequence, stated in the users' guide: tombstones do not restore the
+  original reflog, though a preserved tip that equals the child's fork point
+  can still supply that boundary. Date/Author: 2026-09-14, planning agent.
 - Decision: `git donkey` records only when the resolved base is not the
   trunk. Rationale: a record means "this branch is stacked on something".
   Writing one for every branch would make `git wheresat` offer a boundary for
@@ -6724,15 +6727,17 @@ Stop and escalate rather than improvising when any of these is reached.
   ref; the old child's boundary is reachable only through the old tip, while
   the new child's boundary is reachable only through the new incarnation.
   Recovery therefore gathers the live local branch, the remote-tracking ref,
-  and all tombstones in that precedence order, chooses the first whose history
-  contains the child record's recorded boundary when several exist, and returns
-  a single candidate without an ancestry question; a fault in any read stops
-  the ladder (INV-5). An incompatible primary tombstone is retained first at
-  `refs/stack-tombstone-generations/<encoded-branch>/<tip>` by `preserve_tip`
-  and by `create`'s tombstone retirement, and pruning ages each retained
-  generation from its own reflog under the same retention window. The older
-  gate-6 ladder decision (fetched head, tombstone, remote-tracking ref) is
-  superseded by this order. Date/Author: 2026-12-18, review remediation.
+  and all tombstones in that precedence order, keeps compatible tips whose
+  history contains the child record's recorded boundary, selects the deepest
+  compatible tip when they lie on one ancestry line, and reports an ambiguity
+  fault when compatible tips diverge or their comparison cannot be answered; a
+  single candidate is returned without an ancestry question, and a fault in any
+  read stops the ladder (INV-5). An incompatible primary tombstone is retained
+  first at `refs/stack-tombstone-generations/<encoded-branch>/<tip>` by
+  `preserve_tip` and by `create`'s tombstone retirement, and pruning ages each
+  retained generation from its own reflog under the same retention window. The
+  older gate-6 ladder decision (fetched head, tombstone, remote-tracking ref)
+  is superseded by this order. Date/Author: 2026-12-18, review remediation.
 
 ## Outcomes & retrospective
 
@@ -6981,9 +6986,11 @@ Taken from `docs/squash-restack-boundary-recovery.md`, which EP-M1 writes.
   commit reachable. Written at birth by `git donkey`, refreshed by
   `git wheresat --record`, and converted to a tombstone by `git plonk`.
 - **Tombstone**: `refs/stack-tombstones/<branch>`, naming the tip a branch
-  had when it was deleted. It preserves the tip, not the reflog, so it rescues
-  the `parent-history-intact` gate and the merge-base rung but not fork-point
-  recovery.
+  had when it was deleted. It preserves the tip while the original reflog is
+  lost, so it rescues the `parent-history-intact` gate and the merge-base rung,
+  and the preserved tip can still supply a fork point when it equals the commit
+  the child forked from (it need not equal the birth boundary after the parent
+  moved).
 - **Shared record**: the same information written in prose into a pull
   request body, for recovery from another clone.
 - **Evidence tier**: how much weight a candidate boundary carries.
@@ -7466,31 +7473,40 @@ the test distinguishes "never orphans" from "sweeps orphans". The negative
 control is a plonk that deletes the branch without removing the record; INV-9
 must reject it.
 
-**INV-10 — the record lifecycle is a total, single-owner state machine.**
-Obligation: for any branch, exactly one primary state holds at any time — no
-record, a live record, or a primary tombstone. No operation produces a live
-record and a primary tombstone for the same branch, and no operation leaves a
-partially written record (a ref with no configuration, or configuration with a
-disagreeing ref) without reporting it as malformed. A generation-qualified
-tombstone is archived evidence rather than a live state: it may coexist with a
-live record or a newer primary tombstone, so an older child of a reused branch
-name keeps its parent head. Method: a Hypothesis state-machine test
-(`RuleBasedStateMachine`) over the operations create, refresh, rename,
-delete-via-plonk, delete-via-git, sweep, and prune, checked against a real
-temporary repository. Rationale: this is the one place in the plan where
-operation _history_ determines correctness rather than a single input, and
-three commands write to the artefact. That is exactly the case a stateful
-property test exists for, and enumerating the interleavings by hand would miss
-the ones that matter. Domain: sequences of up to twelve operations over up to
-three branches, including nested branch names. Artefact:
+**INV-10 — the record lifecycle is a total, single-owner state machine at
+completed lifecycle boundaries.** Obligation: once a lifecycle operation has
+completed, for any branch exactly one primary state holds — no record, a live
+record, or a primary tombstone. No completed operation leaves a live record and
+a primary tombstone for the same branch, and no operation leaves a partially
+written record (a ref with no configuration, or configuration with a
+disagreeing ref) without reporting it as malformed. The deletion sequence must
+preserve the tip before removing the branch: `git plonk --hard` writes the
+primary tombstone while the branch and its live record still exist, deletes the
+branch, and clears the live record last. That intermediate preservation state
+is permitted, as is the crash-recovery state an interruption or refused branch
+deletion can leave behind — a primary tombstone beside the live branch and its
+record. Those states are recoverable rather than settled: the sweep does not
+clear a live branch's record, and record creation or a later deletion resolves
+them. A generation-qualified tombstone is archived evidence rather than a live
+state: it may coexist with a live record or a newer primary tombstone, so an
+older child of a reused branch name keeps its parent head. Method: a Hypothesis
+state-machine test (`RuleBasedStateMachine`) over the operations create,
+refresh, rename, delete-via-plonk, delete-via-git, sweep, and prune, checked
+against a real temporary repository. Rationale: this is the one place in the
+plan where operation _history_ determines correctness rather than a single
+input, and three commands write to the artefact. That is exactly the case a
+stateful property test exists for, and enumerating the interleavings by hand
+would miss the ones that matter. Domain: sequences of up to twelve operations
+over up to three branches, including nested branch names. Artefact:
 `tests/integration/test_stack_record_lifecycle.py`, marked
 `@pytest.mark.timeout(120)` and run under the registered Hypothesis profile.
-Evidence: after every step, the store's own reconciliation reports a consistent
-state, and INV-9 still holds. Non-vacuity: classify generated sequences so that
-at least one reaches a tombstone, one reaches a refresh, and one reaches an
-orphan; require each class. The negative control is a store whose delete path
-writes the tombstone but does not remove the live record, which the "exactly
-one of" check must reject.
+Evidence: after every completed step — not during the preserve-before-delete
+transition — the store's own reconciliation reports a consistent state, and
+INV-9 still holds. Non-vacuity: classify generated sequences so that at least
+one reaches a tombstone, one reaches a refresh, and one reaches an orphan;
+require each class. The negative control is a store whose delete path writes
+the tombstone but does not remove the live record, which the "exactly one of"
+check must reject.
 
 **INV-11 — a record means the branch is stacked.** Obligation: `git donkey`
 writes a stack record when the resolved base is not the trunk, and writes none
@@ -7727,14 +7743,14 @@ it sweeps records orphaned by a plain `git branch -d` and prunes tombstones
 older than `stack.tombstoneExpire` (default 90 days). The summary names each
 action, dry runs report them without performing them, and
 `docs/plonk-cleanup-policy.md` and `docs/users-guide.md` record the behaviour —
-including the honest limitation that a tombstone preserves the tip, not the
-reflog, so fork-point recovery is still lost, and the second limitation EP-M2
-measured: a branch deleted through plain Git leaves an anchor and no record, so
-the sweep clears that orphan but has no tip to preserve for it. The summary
-must distinguish the orphan it rescued from the one it could not, because
-reporting them alike would claim a rescue that did not happen. Requirements:
-REQ-record-death, REQ-record-sweep. Acceptance evidence:
-`tests/integration/features/git_plonk_stack.feature` passes; after
+including the honest limitation that a tombstone preserves the tip but not the
+original reflog, while a preserved tip equal to the fork point can still supply
+it, and the second limitation EP-M2 measured: a branch deleted through plain
+Git leaves an anchor and no record, so the sweep clears that orphan but has no
+tip to preserve for it. The summary must distinguish the orphan it rescued from
+the one it could not, because reporting them alike would claim a rescue that
+did not happen. Requirements: REQ-record-death, REQ-record-sweep. Acceptance
+evidence: `tests/integration/features/git_plonk_stack.feature` passes; after
 `git plonk --hard` removes a parent worktree and deletes its branch,
 `refs/stack-tombstones/<parent>` names the tip the branch had, and
 `refs/stack-bases/<parent>` is gone. INV-9 holds after every mode. Conformance
@@ -9779,7 +9795,8 @@ automatically.
   `## Command overview`; a paragraph in `## git donkey` explaining what a
   stacked branch records; and a paragraph in `## git plonk` explaining
   tombstones, the sweep, the retention window, and the honest limitation that a
-  tombstone does not restore fork-point recovery.
+  tombstone preserves the tip but not the original reflog (the preserved tip
+  can still supply a fork point when it is the commit the child forked from).
 - `docs/plonk-cleanup-policy.md`: the record lifecycle plonk now owns, added
   to the existing decision flow and `## Verification contract`.
 - `docs/developers-guide.md`: a `## git-wheresat module boundaries` section,
@@ -10294,3 +10311,58 @@ and `make crosshair` (9 conditions confirmed over all paths), all exit 0, with
 `typos.toml` unchanged. The code did not change after that run; only this plan
 note's Markdown was updated, and the Markdown gates were rerun on the final
 tree.
+
+### Review remediation, round seven (2026-12-18)
+
+The unresolved CodeRabbit findings on `243b6cc` were checked against the tree
+and repaired test-first where behaviour changed.
+
+- **Lifecycle invariant at completed boundaries.** INV-10 now states that a
+  completed operation leaves one primary state, while explicitly permitting the
+  preserve-before-delete intermediate state and the recoverable crash or
+  refused-deletion state that leaves a primary tombstone beside a live branch
+  and record. The requirement to preserve the tip before deletion is unchanged.
+- **Parent-head selection documentation and unknown comparisons.** The
+  repository layout, users' guide, design document, and plan now describe the
+  implemented rule: keep compatible tips, select the deepest on one ancestry
+  line, report ambiguity for divergent or unknown comparisons, and keep the
+  first candidate only when none is compatible. `wheresat_heads` now reports an
+  `Ancestry.UNKNOWN` compatibility result as ambiguity instead of skipping the
+  candidate; unit tests cover both a single unknown and all-unknown answers.
+- **Coexistence, fork-point, and migration documentation.** `stack-records.md`
+  limits the no-coexistence claim to successful creation, the fork-point
+  paragraphs in the guides and plan preserve the exception that a preserved tip
+  equal to the fork point can still supply that boundary while the original
+  reflog is lost, and the migration guide encodes branch names before deleting
+  the anchor while noting plain names are unchanged.
+- **Prune and fetch safety.** `_delete_ref_if_present` now decides a refused
+  deletion from the ref's current value instead of Git's message text, with a
+  regression for a tombstone deleted after classification. `fetch_evidence`
+  restores the previously cached commit when a replacement fetch fails, with a
+  regression that removes the remote ref after caching. Refresh writes each
+  configuration key with `--replace-all` and collapses identical repeated
+  values, with coverage.
+- **Shared helpers, docstrings, and test hygiene.** The duplicate record-lock
+  wrapper and Git-failure extractor moved to `stack_record_faults` and the
+  layout and developers' guides name that ownership. Public `commit_parents`
+  contracts are documented. The worktree listing prefers a direct checkout over
+  an earlier stopped worktree and a malformed `.git` entry fails safe; tests
+  cover both. The offline deep-scan test asserts the caveat text from
+  `wheresat_deep.CHANGE_SCAN_CAVEAT`, the transport guard pins `LC_ALL=C`, and
+  the test refactors use scoped `mock.patch.object`, a dataclass for the test
+  store, a shared ref-name helper, and structural matching.
+
+Focused validation passed: `204 passed` across the changed stack-store,
+parent-head, worktree, deep-comparison, record-write, and shallow-race suites,
+with the deep-comparison suite also passing (`10 passed`) under the locally
+built Git 2.45.0 binary. Scoped ruff, both pylint configurations (10.00/10),
+and CodeScene (10.00 on every changed scoreable file) pass. The first full
+sequential gate run found one Markdown line over the 80-column limit and one
+test-helper `slots=True` dataclass `super()` failure; both were fixed, and the
+two affected gates were rerun green. Full sequential commit gates on the final
+code tree passed: `make build`, `make check-fmt`, `make spelling`,
+`make markdownlint`, `make nixie`, `make test-workflow-contracts`, `make lint`
+(ruff, interrogate 100.0%, pyscn, pylint 10.00/10 in both configurations,
+ambrleaks, skylos), `make typecheck`, `make test` (1976 passed, 46 snapshots),
+and `make crosshair` (9 conditions confirmed over all paths), all exit 0, with
+`typos.toml` unchanged.

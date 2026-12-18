@@ -33,28 +33,15 @@ import typing as typ
 
 from git import GitCommandError
 
-from git_donkey import (
-    stack_record_lock,
-    stack_record_ports,
-)
+from git_donkey import stack_record_faults, stack_record_ports
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-    from git import Repo
 
     from git_donkey import stack_writes
 
 _ABSENT_STATUS: typ.Final = 1
 """What ``rev-parse --verify --quiet`` exits with when it confirms absence."""
-_REF_MOVED: typ.Final = "is at "
-"""Git's own wording for a ref that no longer holds a write's expected value.
-
-It cannot be recognised by status alone: a lock file that already exists is a
-refusal with the same status, and the two are opposite findings — one is a
-tombstone this prune must leave alone and the other is a record it could not
-delete.
-"""
 
 
 def sweep(
@@ -96,7 +83,7 @@ def sweep(
         If a branch name would be unsafe in a ref path.
 
     """
-    with _mutation_lock(writer.repo):
+    with stack_record_faults.mutation_lock(writer.repo):
         with writer._one_configuration_listing():
             tips = tuple((branch, writer._orphan_tip(branch)) for branch in orphans)
         return tuple(branch for branch, tip in tips if _sweep_one(writer, branch, tip))
@@ -134,7 +121,7 @@ def prune(
         If ``expire`` is empty or Git reports no cutoff for it.
 
     """
-    with _mutation_lock(writer.repo):
+    with stack_record_faults.mutation_lock(writer.repo):
         classified = writer._expired_generations(expire)
         deleted = [
             branch
@@ -322,45 +309,19 @@ def _delete_ref_if_present(
         writer.repo.git.update_ref("-d", ref, expected_old)
     except GitCommandError as exc:
         # A ref that moved or went exits with the same status an unusable lock
-        # does, so Git's own words decide which refusal this is: the tombstone is
-        # left alone only when Git says it is at another value.
-        if _REF_MOVED in (exc.stderr or ""):
+        # does. Read the ref's current state instead of matching Git's message,
+        # so a tombstone another writer deleted or replaced is skipped while a
+        # refusal that left the classified tip in place is still reported.
+        try:
+            current = writer._ref_value(ref)
+        except GitCommandError as read_exc:
+            msg = (
+                f"cannot read {ref!r} after refusing its deletion: "
+                f"{stack_record_faults.git_failure(read_exc)}"
+            )
+            raise stack_record_ports.StackRecordError(msg) from read_exc
+        if current != expected_old:
             return False
-        msg = f"cannot delete {ref!r}: {_git_failure(exc)}"
+        msg = f"cannot delete {ref!r}: {stack_record_faults.git_failure(exc)}"
         raise stack_record_ports.StackRecordError(msg) from exc
     return True
-
-
-@contextlib.contextmanager
-def _mutation_lock(repo: Repo) -> cabc.Generator[None]:
-    """Hold ``repo``'s record lock, translating its failure.
-
-    Parameters
-    ----------
-    repo : Repo
-        Repository whose git directory holds the lock file.
-
-    Yields
-    ------
-    None
-        The lock is held for the duration of the block.
-
-    Raises
-    ------
-    stack_record_ports.StackRecordError
-        If the lock cannot be opened.
-
-    """
-    try:
-        with stack_record_lock.record_lock(repo):
-            yield
-    except stack_record_lock.RecordLockError as exc:
-        raise stack_record_ports.StackRecordError(str(exc)) from exc
-
-
-def _git_failure(exc: GitCommandError) -> str:
-    """Return the most specific line Git reported for ``exc``."""
-    lines = (exc.stderr or "").strip().splitlines()
-    if lines:
-        return lines[0]
-    return f"git exited with status {exc.status}"

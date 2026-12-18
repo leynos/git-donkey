@@ -173,10 +173,13 @@ boundary under evaluation.
    then, for a local-branch parent, the live local branch, the parent's
    remote-tracking ref, and every preserved tombstone (the primary ref first,
    then retained generations). When more than one local candidate exists, the
-   first whose history contains the child record's recorded boundary is chosen,
-   so a reused parent name resolves to the incarnation the child inherits; if
-   none is compatible the first candidate is kept so this gate refutes a
-   rewritten parent. A single candidate is used without an ancestry question.
+   compatible tips whose history contains the child record's recorded boundary
+   are kept; a single compatible tip, or tips on one ancestry line, selects the
+   deepest tip, so a reused parent name resolves to the incarnation the child
+   inherits. Divergent compatible tips, or an unanswered comparison, report
+   ambiguity and select no head; if none is compatible the first candidate is
+   kept so this gate refutes a rewritten parent. A single candidate is used
+   without an ancestry question.
 7. **`replay-range-excludes-landed-work`** — four checks, of which the gate
    reports the worst answer. No commit in `C..child_tip` is reachable from
    `PARENT_HEAD`; the cumulative patch identifier of the range differs from the

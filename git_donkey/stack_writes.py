@@ -64,8 +64,8 @@ import typing as typ
 from git import GitCommandError
 
 from git_donkey import (
+    stack_record_faults,
     stack_record_git,
-    stack_record_lock,
     stack_record_ports,
     stack_record_sweep,
     stack_records,
@@ -76,32 +76,6 @@ if typ.TYPE_CHECKING:
     from git import Repo
 
 _MISSING_CONFIG_KEY: typ.Final = 5
-
-
-@contextlib.contextmanager
-def _mutation_lock(repo: Repo) -> cabc.Generator[None]:
-    """Hold the record lock, reporting a lock it cannot open as the store's error.
-
-    The lock module does not know the store's error vocabulary, so a refused
-    lock is translated to ``StackRecordError`` here: one refused lock is one
-    refused write.
-
-    Yields
-    ------
-    None
-        The lock is held for the duration of the block.
-
-    Raises
-    ------
-    stack_record_ports.StackRecordError
-        If the lock cannot be opened.
-
-    """
-    try:
-        with stack_record_lock.record_lock(repo):
-            yield
-    except stack_record_lock.RecordLockError as exc:
-        raise stack_record_ports.StackRecordError(str(exc)) from exc
 
 
 class StackRecordWriter(stack_record_ports.StackRecordReader, typ.Protocol):
@@ -172,14 +146,6 @@ def _grouped_values(
     for key, value in entries:
         grouped[key] = (*grouped.get(key, ()), value)
     return grouped
-
-
-def _git_failure(exc: GitCommandError) -> str:
-    """Return the most specific line Git reported for ``exc``."""
-    lines = (exc.stderr or "").strip().splitlines()
-    if lines:
-        return lines[0]
-    return f"git exited with status {exc.status}"
 
 
 def _is_ancestor(repo: Repo, ancestor: str, descendant: str) -> bool:
@@ -268,7 +234,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
 
         """
         values = stack_record_git.record_values(record)
-        with _mutation_lock(self.repo):
+        with stack_record_faults.mutation_lock(self.repo):
             self._create_locked(record, values)
 
     def _create_locked(
@@ -346,7 +312,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
 
         """
         values = stack_record_git.record_values(record)
-        with _mutation_lock(self.repo):
+        with stack_record_faults.mutation_lock(self.repo):
             self._refresh_locked(record, values, expected_old=expected_old)
 
     def _refresh_locked(
@@ -426,7 +392,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         try:
             self.repo.git.update_ref("--create-reflog", ref, record.base, expected_old)
         except GitCommandError as exc:
-            detail = _git_failure(exc)
+            detail = stack_record_faults.git_failure(exc)
             msg = f"cannot write the anchor for {record.branch!r}: {detail}"
             raise stack_record_ports.StackRecordConflictError(msg) from exc
 
@@ -454,12 +420,15 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         for key, value in values.items():
             try:
                 self.repo.git.config(
-                    "--local", f"branch.{record.branch}.{key.value}", value
+                    "--local",
+                    "--replace-all",
+                    f"branch.{record.branch}.{key.value}",
+                    value,
                 )
             except GitCommandError as exc:
                 msg = (
                     f"cannot write {key.value} for {record.branch!r}: "
-                    f"{_git_failure(exc)}"
+                    f"{stack_record_faults.git_failure(exc)}"
                 )
                 raise stack_record_ports.StackRecordError(msg) from exc
 
@@ -559,7 +528,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             classification and its compare-and-swap deletion.
 
         """
-        with _mutation_lock(self.repo):
+        with stack_record_faults.mutation_lock(self.repo):
             self._preserve_tip(branch, tip, expected_old=None)
 
     def _preserve_tip(
@@ -617,7 +586,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         try:
             self.repo.git.update_ref(*arguments)
         except GitCommandError as exc:
-            detail = _git_failure(exc)
+            detail = stack_record_faults.git_failure(exc)
             msg = f"cannot write the tombstone for {branch!r}: {detail}"
             raise stack_record_ports.StackRecordError(msg) from exc
 
@@ -652,7 +621,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                 pass
             msg = (
                 f"cannot preserve the earlier tombstone for {branch!r}: "
-                f"{_git_failure(exc)}"
+                f"{stack_record_faults.git_failure(exc)}"
             )
             raise stack_record_ports.StackRecordError(msg) from exc
 
@@ -712,7 +681,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             If the branch name would be unsafe in a ref path.
 
         """
-        with _mutation_lock(self.repo):
+        with stack_record_faults.mutation_lock(self.repo):
             if self.branch_tip(branch) is not None:
                 return False
             self.clear_record(branch)
@@ -736,7 +705,8 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         try:
             return self._ref_value(ref)
         except GitCommandError as exc:
-            msg = f"cannot read the tombstone for {branch!r}: {_git_failure(exc)}"
+            detail = stack_record_faults.git_failure(exc)
+            msg = f"cannot read the tombstone for {branch!r}: {detail}"
             raise stack_record_ports.StackRecordError(msg) from exc
 
     def _retire_tombstone(self, branch: str, base: str, old_tip: str) -> None:
@@ -773,7 +743,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         try:
             self.repo.git.update_ref(*arguments)
         except GitCommandError as exc:
-            msg = f"cannot delete {ref!r}: {_git_failure(exc)}"
+            msg = f"cannot delete {ref!r}: {stack_record_faults.git_failure(exc)}"
             raise stack_record_ports.StackRecordError(msg) from exc
 
     def _unset_configuration(self, key: str) -> None:
@@ -796,5 +766,5 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             self.repo.git.config("--local", "--unset-all", key)
         except GitCommandError as exc:
             if exc.status != _MISSING_CONFIG_KEY:
-                msg = f"cannot unset {key!r}: {_git_failure(exc)}"
+                msg = f"cannot unset {key!r}: {stack_record_faults.git_failure(exc)}"
                 raise stack_record_ports.StackRecordError(msg) from exc

@@ -240,7 +240,9 @@ def _holding(listing: str, branch: str) -> str | None:
     A worktree holds the branch when Git says it has it checked out, or when it
     is stopped in an operation that detached from it: a rebase and a bisect
     both leave ``HEAD`` detached, so the worktree a replay could not run in is
-    the one whose porcelain block names no branch at all.
+    the one whose porcelain block names no branch at all. A direct checkout is
+    preferred to a worktree that only left the branch behind, because that
+    stopped worktree may be listed first.
 
     Returns
     -------
@@ -250,14 +252,25 @@ def _holding(listing: str, branch: str) -> str | None:
 
     """
     wanted = f"refs/heads/{branch}"
-    for block in listing.split("\n\n"):
-        fields = _fields(block)
-        path = fields.get("worktree")
-        if path is None or _GHOST_WORKTREE in fields:
-            continue
-        if fields.get("branch") == wanted or _left_behind(path, branch):
-            return path
-    return None
+    live = [
+        fields
+        for fields in map(_fields, listing.split("\n\n"))
+        if "worktree" in fields and _GHOST_WORKTREE not in fields
+    ]
+    direct = next(
+        (fields["worktree"] for fields in live if fields.get("branch") == wanted),
+        None,
+    )
+    if direct is not None:
+        return direct
+    return next(
+        (
+            fields["worktree"]
+            for fields in live
+            if _left_behind(fields["worktree"], branch)
+        ),
+        None,
+    )
 
 
 def _left_behind(path: str, branch: str) -> bool:

@@ -514,7 +514,7 @@ def test_divergent_incarnations_sharing_a_boundary_are_indeterminate() -> None:
 
 
 def test_an_unanswered_ancestry_question_is_not_treated_as_compatible() -> None:
-    """A candidate Git could not compare is skipped for a later answer."""
+    """An unknown compatibility answer is reported instead of skipped."""
     live = "3" * 40
     old = "4" * 40
     base = "5" * 40
@@ -527,10 +527,37 @@ def test_an_unanswered_ancestry_question_is_not_treated_as_compatible() -> None:
 
     head, reason = _head(graph, records, "topic", base=base)
 
-    assert head == wheresat_heads.ParentHead(
-        old, stack_record_git.tombstone_ref_path("topic")
-    ), "the unknown live comparison does not count as compatible"
-    assert reason is None, "the unknown answer is not itself a fault"
+    assert head is None, (
+        "an unknown compatibility could hide a divergent incarnation, so no "
+        "head is selected"
+    )
+    assert reason is not None, "the unanswered comparison is reported as a fault"
+    assert "ambiguous" in reason, (
+        f"the reason says the parent head is ambiguous, got: {reason!r}"
+    )
+    assert "could not be established" in reason, (
+        f"the reason names the unanswered compatibility question, got: {reason!r}"
+    )
+
+
+def test_when_every_compatibility_answer_is_unknown_no_head_is_selected() -> None:
+    """Unknown answers cannot silently fall through to the first candidate."""
+    live = "3" * 40
+    old = "4" * 40
+    base = "5" * 40
+    records = _Records({"topic": old}, local={"topic": live})
+    graph = _Graph(
+        {},
+        unknown=frozenset({(base, live), (base, old)}),
+    )
+
+    head, reason = _head(graph, records, "topic", base=base)
+
+    assert head is None, "no compatible incarnation can be established"
+    assert reason is not None, "the ambiguity is reported"
+    assert "ambiguous" in reason, (
+        f"the reason says the parent head is ambiguous, got: {reason!r}"
+    )
 
 
 def test_a_rewritten_parent_falls_back_to_the_first_candidate() -> None:

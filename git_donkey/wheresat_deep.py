@@ -61,6 +61,12 @@ The words are prose because they are read as prose, in a report line beside the
 commit the comparison matched rather than only beside the kind it is classed as.
 """
 
+CHANGE_SCAN_CAVEAT: typ.Final = (
+    "the deep scan could not take the change pass, so a twin the tree pass "
+    "left unmatched was not looked for"
+)
+"""Stable prefix of the caveat a failed change pass appends."""
+
 KINDS: typ.Final[tuple[EvidenceKind, ...]] = (
     EvidenceKind.TREE_IDENTITY,
     EvidenceKind.PATCH_IDENTITY,
@@ -243,10 +249,7 @@ def scan(graph: WheresatGraph, *, target: str, child_tip: str, window: int) -> S
     try:
         patch = _changed(graph, unmatched, windowed, target=target)
     except WheresatGraphError as exc:
-        caveat = (
-            f"the deep scan could not take the change pass, so a twin the tree "
-            f"pass left unmatched was not looked for: {exc}"
-        )
+        caveat = f"{CHANGE_SCAN_CAVEAT}: {exc}"
         return Scan(tree=tree, warnings=(*_caveats(listing, window), caveat))
     return Scan(tree=tree, patch=patch, warnings=_caveats(listing, window))
 

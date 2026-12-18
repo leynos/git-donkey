@@ -404,15 +404,17 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   which commit the parent's tip was, and which ref says so. A head the run
   already fetched wins; otherwise a local parent branch supplies candidates in
   precedence order — live branch, remote-tracking ref, then the primary
-  tombstone and retained generations — and the first candidate whose history
-  contains the child's recorded boundary is chosen so a reused name's
-  incarnations stay distinct. A single candidate is returned without an
-  ancestry question, and if none is compatible the first candidate is kept so
-  the parent-history gate still refutes a rewritten parent. Every source is
-  read before selection, and a read fault stops the ladder and returns the
-  reason, because "no tombstone" and "the tombstone would not open" are
-  different answers (INV-5). The parent head proposes no boundary of its own:
-  where the head was is a different question from where the child was cut.
+  tombstone and retained generations. Compatible tips whose history contains
+  the child's recorded boundary are kept; a single tip, or one deepest tip on
+  one ancestry line, is selected so a reused name's incarnations stay distinct.
+  Divergent compatible tips, or an unanswered comparison, report ambiguity. A
+  single candidate is returned without an ancestry question, and if none is
+  compatible the first candidate is kept so the parent-history gate still
+  refutes a rewritten parent. Every source is read before selection, and a read
+  fault stops the ladder and returns the reason, because "no tombstone" and
+  "the tombstone would not open" are different answers (INV-5). The parent head
+  proposes no boundary of its own: where the head was is a different question
+  from where the child was cut.
 - `git_donkey.wheresat_collect` asks the evidence rungs in the procedure's
   order: the stack record, the shared record the child's own pull request body
   carries, the head the run fetched for the parent, the merge base, the fork
@@ -498,14 +500,16 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   those writes hold, placed in the repository's common directory so every
   linked worktree of one repository contends for the same lock.
   `stack_record_faults` maps refused record operations to the observability
-  failure vocabulary callers record. `stack_record_sweep` is the two
-  repository-wide operations, sweeping orphaned records and pruning expired
-  tombstones, each revalidating at its mutation boundary because the list it
-  classified is a claim about a moment another command can overtake. An orphan
-  sweep preserves a tip only when the record's recorded tip still exists: after
-  a plain `git branch -D` the branch configuration and recorded tip are already
-  gone, so sweeping the orphaned anchor clears it without creating a tombstone.
-  Not every orphan sweep preserves a tip.
+  failure vocabulary callers record, and holds the shared lock wrapper and
+  Git-failure line extractor the store, writes, and sweep use without importing
+  one another. `stack_record_sweep` is the two repository-wide operations,
+  sweeping orphaned records and pruning expired tombstones, each revalidating
+  at its mutation boundary because the list it classified is a claim about a
+  moment another command can overtake. An orphan sweep preserves a tip only
+  when the record's recorded tip still exists: after a plain `git branch -D`
+  the branch configuration and recorded tip are already gone, so sweeping the
+  orphaned anchor clears it without creating a tombstone. Not every orphan
+  sweep preserves a tip.
 - `git_donkey.wheresat_policy` reads gate results into a verdict, and is pure:
   no Git, filesystem, network, or process. `may_establish()` owns the
   corroboration rule, and the module owns precedence — candidates at the

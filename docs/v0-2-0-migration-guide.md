@@ -166,8 +166,8 @@ the base is used only when creating a new branch.
 branch from a non-trunk base that names a branch: four configuration keys in
 the branch's own section — `branch.<branch>.stackParent`, `.stackBase`,
 `.stackBaseRecordedFrom`, and `.stackBaseEvidence` — and the anchor ref
-`refs/stack-bases/<branch>`, which keeps the boundary commit reachable from
-`git gc`. The record is local to the clone; it is not pushed or fetched. A
+`refs/stack-bases/<encoded-branch>`, which keeps the boundary commit reachable
+from `git gc`. The record is local to the clone; it is not pushed or fetched. A
 branch created from the trunk is unaffected, and a branch created before this
 change has no record and is not expected to. Readers treat a missing record as
 ordinary, not an error. A base that does not name a branch — an explicit
@@ -185,12 +185,16 @@ evidence.
 Remove a record by hand with:
 
 ```shell
-git update-ref -d "refs/stack-bases/$BRANCH"
+ENCODED_BRANCH="$(printf '%s' "$BRANCH" | sed -e 's/%/%25/g' -e 's|/|%2F|g')"
+git update-ref -d "refs/stack-bases/$ENCODED_BRANCH"
 git config --local --unset "branch.$BRANCH.stackParent"
 git config --local --unset "branch.$BRANCH.stackBase"
 git config --local --unset "branch.$BRANCH.stackBaseRecordedFrom"
 git config --local --unset "branch.$BRANCH.stackBaseEvidence"
 ```
+
+The encoding leaves a plain branch name with no `%` or `/` unchanged, so
+`BRANCH=feature` still addresses `refs/stack-bases/feature`.
 
 Unsetting the four keys individually is the removal the record's own writer
 performs, and it leaves the rest of the branch section alone: a tracking branch

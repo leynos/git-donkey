@@ -99,12 +99,14 @@ section to be cleared once the deletion has happened.
 When a reused branch name produces a tip that does not descend from the tip
 already held, the earlier tip is retained at
 `refs/stack-tombstone-generations/<encoded-branch>/<tip>` before the primary
-ref is replaced or retired. A retired primary ref is removed so a live record
-and the primary tombstone never coexist, while the generation ref keeps the
-earlier incarnation as evidence for a child stacked on it. Generations are
-archived history rather than live state: they may coexist with a live record or
-a newer primary tombstone, and each expires under the retention window from its
-own reflog.
+ref is replaced or retired. Successful record creation retires the primary
+tombstone, so a completed lifecycle does not leave live and primary-tombstone
+states for one branch together; an interrupted or refused cleanup may leave the
+primary tombstone beside the branch's live record for recovery. The generation
+ref keeps the earlier incarnation as evidence for a child stacked on it.
+Generations are archived history rather than live state: they may coexist with
+a live record or a newer primary tombstone, and each expires under the
+retention window from its own reflog.
 
 `<encoded-branch>` is the branch name percent-encoded into a single ref path
 component: `%` becomes `%25`, then `/` becomes `%2F`, so a branch named
@@ -240,9 +242,11 @@ a tombstone lasts exactly as long as the reflog it stands in for would have.
 
 Tombstones preserve the tip only, not the reflog. The consequence is stated
 plainly because it is a real limitation: a tombstone rescues the parent's
-identity and the `parent-history-intact` gate for a surviving child, but it
-does not restore fork-point recovery, because `git merge-base --fork-point`
-reads a reflog and the reflog was deleted with the branch.
+identity and the `parent-history-intact` gate for a surviving child, while the
+original reflog history is lost. The preserved tip can still supply a fork
+point when it equals the commit the child forked from, because
+`git merge-base --fork-point` can use that recorded tip as a derived candidate;
+it need not equal the birth boundary after the parent moved.
 
 Preserving every incarnation a branch's reflog held would need one ref per
 incarnation and an expiry policy per ref, for a case — recovering a superseded

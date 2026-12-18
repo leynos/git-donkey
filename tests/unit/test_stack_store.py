@@ -167,6 +167,28 @@ def test_refresh_with_the_expected_value_updates_both_artefacts(
     assert store.read(CHILD) == refreshed, "the refreshed record reads back"
 
 
+def test_refresh_collapses_identical_repeated_values(tmp_path: Path) -> None:
+    """A valid record with repeated values refreshes to one value per key."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.create(make_record(CHILD, base))
+    repo.git.config("--local", "--add", f"branch.{CHILD}.stackBase", base)
+    moved = advance(repo)
+    refreshed = make_record(CHILD, moved, tip=base)
+
+    store.refresh(refreshed, expected_old=base)
+
+    values = repo.git.config(
+        "--local", "--get-all", f"branch.{CHILD}.stackBase"
+    ).splitlines()
+    assert values == [moved], (
+        f"the refresh should leave exactly one stackbase value, got {values!r}"
+    )
+    assert store.read(CHILD) == refreshed, "the refreshed record reads back"
+
+
 def test_a_refresh_waits_for_the_record_lock(tmp_path: Path) -> None:
     """A concurrent refresh is serialised, so it cannot interleave its writes.
 

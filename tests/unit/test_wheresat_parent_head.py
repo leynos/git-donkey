@@ -35,6 +35,7 @@ from __future__ import annotations
 import pathlib
 import typing as typ
 
+import pytest
 from git import Repo
 
 from git_donkey import observability, stack_records, wheresat_refs, wheresat_writes
@@ -429,3 +430,24 @@ def test_a_stale_cached_head_is_replaced_rather_than_reported(
         "the moved head is at the remote, so the fetch answers"
     )
     assert _cache_ref(repo) == head, "the stale cache entry should have been replaced"
+
+
+def test_a_failed_replacement_fetch_keeps_the_cached_head(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A failed refresh leaves the previous cached commit in place."""
+    origin = _origin(tmp_path)
+    stale = _published(origin, _PULL_REF)
+    repo = _checkout(tmp_path)
+    writer = wheresat_refs.GitWheresatRefWriter(repo)
+    destination = wheresat_refs.parent_head_ref(PR_IDENTITY)
+    writer.fetch_evidence("origin", _PULL_REF, destination)
+    assert _cache_ref(repo) == stale, "the cache should start holding the stale head"
+    origin.git.update_ref("-d", _PULL_REF)
+
+    with pytest.raises(wheresat_refs.WheresatRefError):
+        writer.fetch_evidence("origin", _PULL_REF, destination)
+
+    assert _cache_ref(repo) == stale, (
+        "a fetch that failed must not remove the cached commit it was replacing"
+    )

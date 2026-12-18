@@ -161,3 +161,38 @@ def test_a_relative_git_directory_is_read_where_the_worktree_lives(
         "relative Git directory its own .git entry names"
     )
     assert state.dirty, "and the conflict the rebase stopped on is uncommitted work"
+
+
+def test_the_checkout_of_the_branch_wins_over_an_earlier_stopped_worktree(
+    tmp_path: Path,
+) -> None:
+    """A stopped worktree listed first does not hide the branch's own checkout."""
+    repo = git_repo_helpers.seed_repo(tmp_path / "repo")
+    stopped = tmp_path / "a-stopped"
+    repo.git.worktree("add", "--relative-paths", str(stopped), "-b", _BRANCH)
+    _stop_a_rebase(repo, stopped)
+    live = tmp_path / "z-live"
+    repo.git.worktree("add", "--force", str(live), _BRANCH)
+
+    state = wheresat_worktrees.worktree_state(repo, _BRANCH)
+
+    assert state.operation is None, (
+        "the branch's own worktree is idle, not the stopped worktree listed first"
+    )
+    assert not state.dirty, "the branch's own worktree has no uncommitted changes"
+
+
+def test_a_malformed_git_entry_fails_safe(tmp_path: Path) -> None:
+    """A malformed ``.git`` entry yields no state rather than escaping."""
+    repo = git_repo_helpers.seed_repo(tmp_path / "repo")
+    worktree = tmp_path / "linked"
+    repo.git.worktree("add", str(worktree), "-b", _BRANCH)
+    _stop_a_rebase(repo, worktree)
+    (worktree / ".git").write_text("not a gitdir entry\n", encoding="utf-8")
+
+    state = wheresat_worktrees.worktree_state(repo, _BRANCH)
+
+    assert state.operation is None, (
+        "a malformed .git entry is treated as no operation rather than a fault"
+    )
+    assert not state.dirty, "and the unreadable state does not claim dirtiness"

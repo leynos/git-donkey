@@ -113,7 +113,24 @@ class WheresatGraph(typ.Protocol):
         """Return the tree object ID of a commit."""
 
     def commit_parents(self, commit: str) -> tuple[str, ...]:
-        """Return the parent object IDs recorded in a commit's own header."""
+        """Return a commit's header parents without traversing history.
+
+        Parameters
+        ----------
+        commit : str
+            Commit to read.
+
+        Returns
+        -------
+        tuple[str, ...]
+            Parent object IDs in header order; empty for a root.
+
+        Raises
+        ------
+        WheresatGraphError
+            If the metadata cannot be read; unreadable is not a root.
+
+        """
 
     def cumulative_patch_identifier(self, base: str, tip: str) -> str | None:
         """Return one stable patch identifier for the whole ``base..tip`` diff."""
@@ -623,15 +640,23 @@ class GitWheresatGraph:
         return wheresat_objects.tree_of(self.repo, rev, offline=self.offline)
 
     def commit_parents(self, commit: str) -> tuple[str, ...]:
-        """Return the parent object IDs recorded in ``commit``'s own header.
+        """Return the header parents recorded in ``commit``.
 
-        The read is in :mod:`git_donkey.wheresat_objects`; it is delegated so a
-        caller still asks the port rather than that module.
+        Parameters
+        ----------
+        commit : str
+            Commit whose parent metadata is read.
 
         Returns
         -------
         tuple[str, ...]
-            The parent object IDs in header order; empty for a root commit.
+            Parent object IDs in header order; empty for a root commit.
+
+        Raises
+        ------
+        WheresatGraphError
+            If the metadata cannot be read, rather than an empty tuple that
+            ``_introduced`` would read as a root.
 
         """
         return wheresat_objects.commit_parents(self.repo, commit, offline=self.offline)
