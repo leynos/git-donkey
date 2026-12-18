@@ -9993,10 +9993,10 @@ before delivery. What changed, and why:
   destroys the very evidence this command depends on. Revision 3 resequenced
   the milestones again and made the tombstones mandatory.
 
-Implementation is under way: EP-M1 through EP-M9 are complete, and EP-M10, the
-GitHub evidence and `--json` plateau, is in progress on the
-`git-wheresat-sub-command` branch. The milestone board above records what each
-plateau delivered.
+Implementation status at the time of writing: EP-M1 through EP-M9 were complete
+and EP-M10, the GitHub evidence and `--json` plateau, was in progress on the
+`git-wheresat-sub-command` branch. All ten milestones have since landed; the
+milestone board above records what each plateau delivered.
 
 ### Gate 7's prefix logic is model-checked (2026-12-17)
 
@@ -10434,3 +10434,14 @@ confirmed over all paths), all exit 0. Every changed scoreable Python file
 reports CodeScene 10.00 under local `cs check`. The repository layout and this
 plan are the last edited files; the Markdown gates are rerun on the final tree
 before commit.
+
+Post-push reconciliation confirmed both pre-merge rows in CodeRabbit's reply at
+`6ec910d`: Domain Architecture was marked addressed, and Developer
+Documentation asked that the earlier "Implementation is under way" note be
+phrased historically because the plan status is now `COMPLETE`. That paragraph
+now records that EP-M1 through EP-M9 were complete and EP-M10 was in progress
+at the time of writing, and that all ten milestones have since landed. The
+hosted `lint-test` dead-code gate then reported the redundant
+`wheresat_refs.validate_op_id` wrapper; `e69db1b` deletes the wrapper, calls
+`wheresat_records.validate_op_id` from the per-run namespace builder, and keeps
+the per-run ref surface the durability suite exercises.
