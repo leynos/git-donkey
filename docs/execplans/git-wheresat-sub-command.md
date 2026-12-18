@@ -6,7 +6,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: IN PROGRESS
+Status: COMPLETE
 
 ## Purpose / big picture
 
@@ -10366,3 +10366,71 @@ code tree passed: `make build`, `make check-fmt`, `make spelling`,
 ambrleaks, skylos), `make typecheck`, `make test` (1976 passed, 46 snapshots),
 and `make crosshair` (9 conditions confirmed over all paths), all exit 0, with
 `typos.toml` unchanged.
+
+### Review remediation, round eight (2026-12-18)
+
+The two remaining pre-merge check warnings on `274a48c` were addressed: the
+CrossHair target and the ExecPlan status were documented, and
+`git_donkey/wheresat_request.py` was moved fully into the pure domain.
+
+- **CrossHair documentation (Developer Documentation).**
+  `docs/developers-guide.md` now lists `crosshair-tool` among the development
+  dependencies and adds a "Model checking with CrossHair" section naming
+  `make crosshair`, `scripts/verify_wheresat_prefix.py`, the
+  `CROSSHAIR_TIMEOUT` variable (default 60 seconds), and when a contributor
+  runs the target; it also states that the target is deliberately outside
+  `make lint` and continuous integration.
+- **ExecPlan status (Developer Documentation).** The plan status is now
+  `COMPLETE`, matching EP-M1 through EP-M10 and the PR description.
+- **A pure request module and checkout port (Domain Architecture).**
+  `git_donkey/wheresat_request.py` no longer imports GitPython or
+  `git_donkey.wheresat_refs` at runtime and no longer reads `repo.head`,
+  `repo.active_branch`, or `repo.remotes`. It resolves through ports:
+  `WheresatGraph` for history and symbolic refs, and the new read-only
+  `git_donkey/wheresat_checkout.py` (`WheresatCheckout` protocol and
+  `GitWheresatCheckout` adapter) for the checked-out branch and configured
+  remotes. `wheresat._session` constructs the checkout adapter over the opened
+  repository.
+- **One pure operation-id rule.** `validate_op_id()` moved from
+  `git_donkey/wheresat_refs.py` to the pure `git_donkey/wheresat_records.py`,
+  where it applies the narrow op-id alphabet and then
+  `stack_record_git.ref_component_rejection()`;
+  `wheresat_refs.validate_op_id()` delegates to it, and
+  `wheresat_request.validate_op_id()` calls the pure rule directly.
+- **Shared ref prefixes.** `LOCAL_BRANCH_PREFIX`, `REMOTE_TRACKING_PREFIX`, and
+  `BACKUP_REF_PREFIX` now live in `git_donkey/stack_record_git.py`, and
+  `wheresat_records`, `wheresat_heads`, and `wheresat_request` import them
+  instead of spelling Git ref namespaces in domain modules.
+- **Architecture guard and tests.** `tests/unit/test_domain_imports.py` now
+  includes `wheresat_request` in `_PURE_MODULES` and
+  `git_donkey.wheresat_checkout` in `_FORBIDDEN_ROOTS`. New unit coverage in
+  `tests/unit/test_wheresat_request.py`,
+  `tests/unit/test_wheresat_checkout.py`, and
+  `tests/unit/test_wheresat_records.py` pins detached-HEAD refusal, the
+  principal-remote default, no-remote refusal, the checkout adapter over real
+  repositories, and the operation-id rules. `docs/repository-layout.md` names
+  the new port and the moved ref vocabulary.
+
+Focused validation passed before the full gate run: `151 passed` across the
+request, checkout, records, domain-import, stack-record vocabulary, and
+parent-head suites; pinned Ruff check and format check pass; ty passes on all
+changed Python files; both Pylint configurations rate the changed files
+10.00/10. The first `make lint` run then reported the two new checkout adapter
+methods as Skylos dead code because the static call graph does not follow the
+`WheresatCheckout` port, so narrow typed entry-point rules were added to
+`pyproject.toml` for `GitWheresatCheckout.checked_out_branch` and
+`GitWheresatCheckout.configured_remotes` with their port callers named. A
+`make typecheck` attempt also failed before checking types because `make`'s
+`.venv` rule cleared the environment and uv recreated it on its freethreaded
+3.15 default, where cffi cannot build; `.venv` was recreated on CPython 3.13.13
+and resynchronized, and `make typecheck` then passed.
+
+Full sequential commit gates on the final code tree passed: `make build`,
+`make check-fmt`, `make spelling`, `make markdownlint`, `make nixie`,
+`make test-workflow-contracts`, `make lint` (ruff, interrogate 100.0%, pyscn,
+pylint 10.00/10 in both configurations, ambrleaks, skylos), `make typecheck`,
+`make test` (1998 passed, 46 snapshots), and `make crosshair` (9 conditions
+confirmed over all paths), all exit 0. Every changed scoreable Python file
+reports CodeScene 10.00 under local `cs check`. The repository layout and this
+plan are the last edited files; the Markdown gates are rerun on the final tree
+before commit.

@@ -24,12 +24,11 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-from git_donkey import stack_record_git, stack_records, wheresat_records, wheresat_refs
+from git_donkey import stack_record_git, stack_records, wheresat_records
 from git_donkey.wheresat_errors import WheresatGraphError, WheresatUsageError
 
 if typ.TYPE_CHECKING:
-    from git import Repo
-
+    from git_donkey.wheresat_checkout import WheresatCheckout
     from git_donkey.wheresat_graph import WheresatGraph
 
 
@@ -96,7 +95,7 @@ def validate_op_id(options: WheresatOptions) -> None:
     if options.op_id is None:
         return
     try:
-        wheresat_refs.validate_op_id(options.op_id)
+        wheresat_records.validate_op_id(options.op_id)
     except ValueError as exc:
         raise WheresatUsageError(str(exc)) from exc
 
@@ -130,8 +129,8 @@ def validate_record_options(options: WheresatOptions) -> None:
 
 def resolve(
     options: WheresatOptions,
-    repository: Repo,
     graph: WheresatGraph,
+    checkout: WheresatCheckout,
 ) -> tuple[wheresat_records.BoundaryRequest, str | None]:
     """Resolve the branch, the target, and the tip into the run's question.
 
@@ -145,10 +144,11 @@ def resolve(
     options : WheresatOptions
         What the run was asked for, of which the parent, the depth, the window,
         and the offline flag are read here.
-    repository : git.Repo
-        Repository the branch and the target are resolved in.
     graph : WheresatGraph
-        Graph both resolution questions are put to.
+        Graph the branch, the target, and the remote's symbolic ref are read
+        through.
+    checkout : WheresatCheckout
+        Port the checked-out branch and configured remotes are read through.
 
     Returns
     -------
@@ -163,8 +163,8 @@ def resolve(
         branch of the remote cannot be named locally.
 
     """
-    branch = _branch(options, repository)
-    target, target_ref = _target(options, repository, graph)
+    branch = _branch(options, checkout)
+    target, target_ref = _target(options, graph, checkout)
     # The tip is read from the branch's own ref rather than from the bare name,
     # because a bare name is resolved by Git's precedence rules: a tag, or a
     # file, that happens to carry the branch's name would answer for it. The
@@ -173,7 +173,9 @@ def resolve(
         wheresat_records.BoundaryRequest(
             branch=branch,
             child_tip=object_id(
-                graph, f"refs/heads/{branch}", what=f"the branch {branch}"
+                graph,
+                f"{stack_record_git.LOCAL_BRANCH_PREFIX}{branch}",
+                what=f"the branch {branch}",
             ),
             target=target,
             parent=_named_parent(options),
@@ -185,15 +187,15 @@ def resolve(
     )
 
 
-def _branch(options: WheresatOptions, repo: Repo) -> str:
+def _branch(options: WheresatOptions, checkout: WheresatCheckout) -> str:
     """Return the child branch, defaulting to the branch checked out here.
 
     Parameters
     ----------
     options : WheresatOptions
         What the run was asked, of which ``--branch`` is read.
-    repo : git.Repo
-        Repository the checked-out branch is read from.
+    checkout : WheresatCheckout
+        Port the checked-out branch is read from.
 
     Returns
     -------
@@ -210,13 +212,14 @@ def _branch(options: WheresatOptions, repo: Repo) -> str:
     """
     if options.branch is not None:
         return _usable_branch(options.branch)
-    if repo.head.is_detached:
+    checked_out = checkout.checked_out_branch()
+    if checked_out is None:
         msg = (
             "HEAD is detached in the current directory, so no child branch can be "
             "read from it; name one with --branch"
         )
         raise WheresatUsageError(msg)
-    return repo.active_branch.name
+    return checked_out
 
 
 def _usable_branch(branch: str) -> str:
@@ -252,8 +255,8 @@ def _usable_branch(branch: str) -> str:
 
 def _target(
     options: WheresatOptions,
-    repo: Repo,
     graph: WheresatGraph,
+    checkout: WheresatCheckout,
 ) -> tuple[str, str | None]:
     """Return the replay target and the ref it was read from, if any.
 
@@ -267,10 +270,10 @@ def _target(
     ----------
     options : WheresatOptions
         What the run was asked, of which ``--onto`` and ``--remote`` are read.
-    repo : git.Repo
-        Repository the principal remote is read from when none was named.
     graph : WheresatGraph
         Graph the target and the remote's symbolic ref are resolved through.
+    checkout : WheresatCheckout
+        Port the principal remote is read through when none was named.
 
     Returns
     -------
@@ -291,19 +294,21 @@ def _target(
         what = f"the target {options.onto}"
         target = object_id(graph, options.onto, what=what)
         return target, _ref_name(graph, options.onto, what=what)
-    remote = options.remote if options.remote is not None else _principal_remote(repo)
+    remote = (
+        options.remote if options.remote is not None else _principal_remote(checkout)
+    )
     ref = _default_branch_ref(remote, graph)
     target = object_id(graph, ref, what=f"the default branch of {remote!r}")
     return target, ref
 
 
-def _principal_remote(repo: Repo) -> str:
+def _principal_remote(checkout: WheresatCheckout) -> str:
     """Return the first configured remote, which is the principal one.
 
     Parameters
     ----------
-    repo : git.Repo
-        Repository whose configured remotes are read.
+    checkout : WheresatCheckout
+        Port the configured remotes are read through.
 
     Returns
     -------
@@ -317,7 +322,7 @@ def _principal_remote(repo: Repo) -> str:
         target would default to cannot then be named at all.
 
     """
-    remotes = [remote.name for remote in repo.remotes]
+    remotes = checkout.configured_remotes()
     if not remotes:
         msg = (
             "this repository has no remote to name a default branch; pass --onto "
@@ -340,8 +345,9 @@ def _default_branch_ref(remote: str, graph: WheresatGraph) -> str:
     Returns
     -------
     str
-        ``refs/remotes/<remote>/<branch>``, as the remote's own symbolic
-        ``HEAD`` names it.
+        The remote-tracking ref under
+        :data:`git_donkey.stack_record_git.REMOTE_TRACKING_PREFIX` that the
+        remote's own symbolic ``HEAD`` names.
 
     Raises
     ------
@@ -355,7 +361,7 @@ def _default_branch_ref(remote: str, graph: WheresatGraph) -> str:
         abort the command without its report.
 
     """
-    alias = f"refs/remotes/{remote}/HEAD"
+    alias = f"{stack_record_git.REMOTE_TRACKING_PREFIX}{remote}/HEAD"
     try:
         ref = graph.symbolic_ref(alias)
     except WheresatGraphError as exc:

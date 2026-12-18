@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import re
 import types
 import typing as typ
 
@@ -193,15 +194,68 @@ def range_key(base: str, tip: str) -> str:
     return f"{base}..{tip}"
 
 
-BACKUP_REF_PREFIX: typ.Final = "refs/wheresat-backup/"
-"""Namespace the replay plan proposes keeping the child tip in.
+_OP_ID_PATTERN: typ.Final = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+r"""What an operation id's alphabet is, with nothing else permitted.
 
-Deliberately outside ``refs/wheresat/``, which is the evidence namespace a run
-writes fetched objects into: a plan that kept the child tip inside it would be
-naming a ref the next run could delete as its own, and the point of the backup
-is that nothing but the user's own recovery touches it. The branch name below
-the prefix is one encoded path component, so no two backups can collide.
+The pattern is anchored at both ends by construction rather than by the
+caller's use of :func:`re.match`, so an id is the whole of what it is matched
+against however it is applied: with ``\Z`` alone a search over ``a b`` would
+find ``b`` inside it and call that an id. It settles the character set, the
+length, and the first character between them: a nested namespace, a leading
+hyphen a command line could read as another option, a colon, and whitespace
+are all refused here. It does not settle how the dots may be arranged —
+``a..b`` and ``a.`` are named by this alphabet — so :func:`validate_op_id`
+applies Git's own ref rules as well.
 """
+
+
+def validate_op_id(op_id: str) -> str:
+    """Return ``op_id``, refusing one that may not name a run's namespace.
+
+    The operation id is the one command-line value that reaches a ref path, so
+    it is checked before anything is built from it: an id that could escape the
+    evidence namespace, nest one run inside another, or be read as an option
+    would have the run write refs a later release cannot recognize as its own.
+
+    Two rule sets apply, and an id must satisfy both. The narrower is this
+    module's: an id is one path component and holds no ``/``, so it cannot
+    nest a namespace inside another run's. The wider is Git's own rules for a
+    ref path component, which
+    :func:`git_donkey.stack_record_git.ref_component_rejection` states; an id
+    that is not a ref path component would reach ``git update-ref`` and be
+    refused there, later and less clearly than here.
+
+    Parameters
+    ----------
+    op_id : str
+        Operation id from ``--op-id``, or a generated identifier.
+
+    Returns
+    -------
+    str
+        The id, unchanged.
+
+    Raises
+    ------
+    ValueError
+        If the id is empty, longer than 64 characters, holds a character
+        outside letters, digits, dots, hyphens, and underscores, does not
+        start with a letter or digit, or is not a name Git accepts as a ref
+        path component.
+
+    """
+    if not _OP_ID_PATTERN.match(op_id):
+        msg = (
+            f"invalid operation id {op_id!r}: an op-id must start with a letter "
+            "or digit and hold only letters, digits, dots, hyphens, and "
+            "underscores, in at most 64 characters"
+        )
+        raise ValueError(msg)
+    reason = stack_record_git.ref_component_rejection(op_id)
+    if reason is not None:
+        msg = f"invalid operation id {op_id!r}: {reason}"
+        raise ValueError(msg)
+    return op_id
 
 
 def backup_ref(branch: str) -> str:
@@ -241,7 +295,10 @@ def backup_ref(branch: str) -> str:
     'refs/wheresat-backup/feature%2Fchild'
 
     """
-    return f"{BACKUP_REF_PREFIX}{stack_record_git.encode_ref_component(branch)}"
+    return (
+        f"{stack_record_git.BACKUP_REF_PREFIX}"
+        f"{stack_record_git.encode_ref_component(branch)}"
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

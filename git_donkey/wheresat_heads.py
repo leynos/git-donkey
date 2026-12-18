@@ -48,15 +48,12 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-from git_donkey import stack_record_ports, stack_records
+from git_donkey import stack_record_git, stack_record_ports, stack_records
 from git_donkey.wheresat_errors import WheresatGraphError
 from git_donkey.wheresat_records import Ancestry
 
 if typ.TYPE_CHECKING:
     from git_donkey.wheresat_graph import WheresatGraph
-
-_REMOTE_TRACKING_PREFIX: typ.Final = "refs/remotes/"
-"""What a record stores when its parent was named by a remote-tracking ref."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -188,7 +185,9 @@ def _local_candidates(
     ) as exc:
         return (), f"the live branch for {branch} could not be read: {exc}"
     if tip is not None:
-        candidates.append(ParentHead(tip, f"refs/heads/{branch}"))
+        candidates.append(
+            ParentHead(tip, f"{stack_record_git.LOCAL_BRANCH_PREFIX}{branch}")
+        )
     remote, reason = _remote_tracked_head(graph, branch)
     if reason is not None:
         return (), reason
@@ -466,8 +465,10 @@ def _parent_identity(record: stack_records.RecordResult) -> _ParentIdentity | No
             pass
         case _:
             return None
-    if branch.startswith(_REMOTE_TRACKING_PREFIX):
+    if branch.startswith(stack_record_git.REMOTE_TRACKING_PREFIX):
         return _ParentIdentity(branch, is_remote_tracking=True, base=base)
     return _ParentIdentity(
-        branch.removeprefix("refs/heads/"), is_remote_tracking=False, base=base
+        branch.removeprefix(stack_record_git.LOCAL_BRANCH_PREFIX),
+        is_remote_tracking=False,
+        base=base,
     )

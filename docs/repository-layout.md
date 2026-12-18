@@ -271,13 +271,16 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   candidate types a rung returns, `CommitRange` and `range_key()`, the eight
   `GateName` values with `GateOutcome` and `GateResult`, `GraphFacts`,
   `WorktreeState` and `GitOperation`, the three assessment arms, and the
-  collection rung outcomes the orchestrator records. It holds values only — no
-  Git, filesystem, network, or process — so a forensic path such as a
+  collection rung outcomes the orchestrator records. It also owns
+  `validate_op_id()`, the pure rule for an operation id naming a per-run ref
+  namespace, and `backup_ref()`, the replay plan's backup ref. It holds values
+  only — no Git, filesystem, network, or process — so a forensic path such as a
   superseded record, a gate that could not be answered, or a stored tip that no
   longer exists is a value a test builds without a repository. Its
   intra-package imports are `stack_records`, for the pull request identity the
   shared record carries, and `stack_record_git`, for the branch-name encoding
-  `backup_ref()` shares with a record's anchor and tombstone refs.
+  and ref prefixes the backup ref and operation-id rule share with the shared
+  record's anchor and tombstone refs.
 - `git_donkey.wheresat_errors` is the failure vocabulary, and holds nothing
   that reads anything: `WheresatGraphError` and its `ShallowHistoryError`
   subclass, `WheresatGitHubError`, `WheresatUsageError` and its
@@ -307,16 +310,23 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   from it. The worktree Git lists is read through its own `.git` entry and its
   own `status`, so the answer is about the worktree holding the branch rather
   than about the repository the run was started in.
+- `git_donkey.wheresat_checkout` is the other read-only port resolution uses:
+  it reads which branch `HEAD` has checked out, when `--branch` names none, and
+  which remotes the checkout configures, in configuration order, when `--onto`
+  names none. `WheresatCheckout` and `GitWheresatCheckout` keep those checkout
+  facts apart from the history graph in `wheresat_graph`, so the pure request
+  module depends on ports rather than on GitPython.
 - `git_donkey.wheresat_refs` is the only object that writes, and a run
   constructs it only when it has to write. It owns the three evidence
   namespaces — `refs/wheresat/op/<op-id>/` for one run's own fetches,
   `refs/wheresat/parent-head/<owner>/<repo>/<n>`, and
   `refs/wheresat/boundary/<branch>` for a boundary no other ref reaches — plus
-  `validate_op_id()`, the `WheresatRefWriter` protocol, and the
-  `GitWheresatRefWriter` adapter. `release()` deletes the per-run namespace and
-  nothing else, and the run calls it from a `finally` block; the namespace is
-  never swept wholesale, because refs live in the common ref store and every
-  worktree of a checkout shares `refs/wheresat/`.
+  the `WheresatRefWriter` protocol and the `GitWheresatRefWriter` adapter. Its
+  `validate_op_id()` delegates to `wheresat_records` so the ref builder and the
+  command-line check apply one pure rule. `release()` deletes the per-run
+  namespace and nothing else, and the run calls it from a `finally` block; the
+  namespace is never swept wholesale, because refs live in the common ref store
+  and every worktree of a checkout shares `refs/wheresat/`.
 - `git_donkey.wheresat_writes` is the command's complete writing surface: the
   three things a run can change — the parent head it fetched into the durable
   cache ref, the ref that keeps a reported boundary from being collected, and
@@ -485,10 +495,11 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   the shared stack record into domain, vocabulary and storage adapters.
   `stack_records` holds the typed record values and pure decisions, including
   the typed `RecordFields` that `reconcile()` reads. `stack_record_git` is the
-  Git storage vocabulary: ref namespaces and paths, the component encoding, the
-  configuration-key enum, and the stored parent spelling; it is the one module
-  that names a ref path or a configuration key. `stack_record_ports` is the
-  pure reader protocol and the bounded `StackRecordError` and
+  Git storage vocabulary: ref namespaces and paths, the local-branch,
+  remote-tracking, and wheresat backup ref prefixes, the component encoding,
+  the configuration-key enum, and the stored parent spelling; it is the one
+  module that names a ref path or a configuration key. `stack_record_ports` is
+  the pure reader protocol and the bounded `StackRecordError` and
   `StackRecordConflictError` classes, so domain modules can type a reader and
   catch a failed read without importing GitPython. `stack_store` is the read
   boundary: it lists anchors, primary tombstones, and retained tombstone
@@ -530,9 +541,12 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   resolved: the options as the command line spells them, the two checks that
   refuse an `--op-id` that could escape its namespace and an `--expected-old`
   no record write would consult, and the resolution of the branch, the target,
-  and a parent the run named into immutable object IDs. Resolution is where a
-  run can fail before it has anything to report, so a name that does not
-  resolve is a usage error rather than an indeterminate result.
+  and a parent the run named into immutable object IDs. It is a pure domain
+  module: it reaches Git only through the `WheresatGraph` and
+  `WheresatCheckout` ports, and its op-id check calls
+  `wheresat_records.validate_op_id()`. Resolution is where a run can fail
+  before it has anything to report, so a name that does not resolve is a usage
+  error rather than an indeterminate result.
 - `git_donkey.wheresat` keeps the run itself: the exit status and the bounded
   observations. `run_git_wheresat()` resolves what the run was asked to
   something immutable, calls the modules above in the procedure's order, and

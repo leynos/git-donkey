@@ -709,8 +709,9 @@ placeholder instead.
 
 The `[dependency-groups] dev` table in `pyproject.toml` provides `pylint`
 (constrained to `>=4.0,<5`), `df12-python-lints` (pinned to the `v0.2.0` git
-tag), `interrogate`, and `ruff`. The command `uv sync --group dev` installs
-them into `.venv`, and `make build` runs exactly that.
+tag), `interrogate`, `crosshair-tool` (constrained to `>=0.0.118,<0.1`), and
+`ruff`. The command `uv sync --group dev` installs them into `.venv`, and
+`make build` runs exactly that.
 
 `ambrleaks` is not a separate distribution. It is a console script entry point
 of `df12-python-lints`, which is why `uv run` finds it once the development
@@ -722,6 +723,32 @@ integration runs `make build` as an explicit setup step, and every command in
 synchronizes the project environment on demand. Continuous integration
 therefore synchronizes exactly once, and `make lint` still works from a clean
 checkout with no `.venv`.
+
+### Model checking with CrossHair
+
+`make crosshair` runs the CrossHair symbolic model checker over
+`scripts/verify_wheresat_prefix.py`, the models for gate 7's per-prefix patch
+and path comparisons. The models call the production
+`wheresat_gates._prefix_clause` rather than restating it, so a change to that
+clause is exercised rather than modelled twice. Each model states its claim as
+a leading assertion (the precondition) and a final assertion (the obligation).
+
+`crosshair-tool` (constrained to `>=0.0.118,<0.1`) is a development dependency,
+so `make build` installs it into `.venv`. The target passes
+`--analysis_kind=asserts` because the models use assertions rather than PEP 316
+contracts, and `--report_all` so every model's outcome is reported. The
+per-condition time limit is `CROSSHAIR_TIMEOUT`, which defaults to 60 seconds
+and can be overridden on the command line:
+
+```sh
+make crosshair CROSSHAIR_TIMEOUT=120
+```
+
+Run it when you change gate 7's prefix clause, its inputs, or the models, and
+before a milestone commit. It is not part of `make lint` or continuous
+integration: the symbolic search is slower and more sensitive to the host than
+the rest of the gate suite, and the routine gate that exercises the same
+behaviour over real repositories is `make test`.
 
 ### Why two Pylint passes
 

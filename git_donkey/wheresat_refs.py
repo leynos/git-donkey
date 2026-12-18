@@ -42,10 +42,9 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import re
 import typing as typ
 
-from git_donkey import stack_record_git, stack_records, stack_writes
+from git_donkey import stack_record_git, stack_records, stack_writes, wheresat_records
 from git_donkey._constants import (
     GIT_ANSWERED_YES,
     REF_NAME_FORMAT,
@@ -69,20 +68,6 @@ run wrote has to name it too.
 
 _SLUG_COMPONENTS: typ.Final = 2
 """Number of components an ``owner/name`` repository slug is made of."""
-
-_OP_ID_PATTERN: typ.Final = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
-r"""What an operation id's alphabet is, with nothing else permitted.
-
-The pattern is anchored at both ends by construction rather than by the
-caller's use of :func:`re.match`, so an id is the whole of what it is matched
-against however it is applied: with ``\Z`` alone a search over ``a b`` would
-find ``b`` inside it and call that an id. It settles the character set, the
-length, and the first character between them: a nested namespace, a leading
-hyphen a command line could read as another option, a colon, and whitespace
-are all refused here. It does not settle how the dots may be arranged —
-``a..b`` and ``a.`` are named by this alphabet — so :func:`validate_op_id`
-applies Git's own ref rules as well.
-"""
 
 
 class WheresatRefError(RuntimeError):
@@ -164,18 +149,9 @@ def parent_head_ref(identity: stack_records.PullRequestIdentity) -> EvidenceRef:
 def validate_op_id(op_id: str) -> str:
     """Return ``op_id``, refusing one that may not name a run's namespace.
 
-    The operation id is the one command-line value that reaches a ref path, so
-    it is checked before anything is built from it: an id that could escape the
-    evidence namespace, nest one run inside another, or be read as an option
-    would have the run write refs a later release cannot recognize as its own.
-
-    Two rule sets apply, and an id must satisfy both. The narrower is this
-    module's: an id is one path component and holds no ``/``, so it cannot
-    nest a namespace inside another run's. The wider is Git's own rules for a
-    ref path component, which
-    :func:`git_donkey.stack_record_git.ref_component_rejection` states; an id
-    that is not a ref path component would reach ``git update-ref`` and be
-    refused there, later and less clearly than here.
+    Delegates to :func:`git_donkey.wheresat_records.validate_op_id`, which
+    states the rule the run's request check shares, so the ref builder and the
+    command-line check cannot disagree about which ids are refused.
 
     Parameters
     ----------
@@ -196,18 +172,7 @@ def validate_op_id(op_id: str) -> str:
         path component.
 
     """
-    if not _OP_ID_PATTERN.match(op_id):
-        msg = (
-            f"invalid operation id {op_id!r}: an op-id must start with a letter "
-            "or digit and hold only letters, digits, dots, hyphens, and "
-            "underscores, in at most 64 characters"
-        )
-        raise ValueError(msg)
-    reason = stack_record_git.ref_component_rejection(op_id)
-    if reason is not None:
-        msg = f"invalid operation id {op_id!r}: {reason}"
-        raise ValueError(msg)
-    return op_id
+    return wheresat_records.validate_op_id(op_id)
 
 
 def _per_run_namespace(op_id: str) -> str:

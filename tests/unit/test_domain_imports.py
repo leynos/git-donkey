@@ -5,7 +5,8 @@ a repository: a value type or a decision module may read only the standard
 library's pure modules and other pure ``git_donkey`` modules. A module that
 reaches for GitPython, a filesystem, a socket, a subprocess, or the recorder has
 crossed into the adapter layer and belongs in ``stack_store``,
-``stack_writes``, ``wheresat_graph``, ``wheresat_github``, or ``wheresat``.
+``stack_writes``, ``wheresat_checkout``, ``wheresat_graph``,
+``wheresat_github``, or ``wheresat``.
 
 The check reads each module's source with ``ast`` and considers only imports
 that run at import time — a ``TYPE_CHECKING`` block may name an adapter because
@@ -40,6 +41,7 @@ _FORBIDDEN_ROOTS: typ.Final = frozenset({
     "git_donkey.stack_store",
     "git_donkey.stack_writes",
     "git_donkey.wheresat_graph",
+    "git_donkey.wheresat_checkout",
     "git_donkey.wheresat_github",
     "git_donkey.wheresat_writes",
     "git_donkey.wheresat_refs",
@@ -70,6 +72,7 @@ _PURE_MODULES: typ.Final = (
     "wheresat_patches",
     "wheresat_facts",
     "wheresat_report",
+    "wheresat_request",
 )
 
 
@@ -212,6 +215,9 @@ def test_the_git_adapter_module_holds_the_ref_vocabulary() -> None:
     for name in (
         "BASE_NAMESPACE",
         "TOMBSTONE_NAMESPACE",
+        "LOCAL_BRANCH_PREFIX",
+        "REMOTE_TRACKING_PREFIX",
+        "BACKUP_REF_PREFIX",
         "base_ref_path",
         "tombstone_ref_path",
         "encode_ref_component",

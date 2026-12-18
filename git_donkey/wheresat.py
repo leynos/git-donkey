@@ -81,6 +81,7 @@ from git_donkey import (
     helpers,
     observability,
     stack_store,
+    wheresat_checkout,
     wheresat_collect,
     wheresat_facts,
     wheresat_github,
@@ -262,7 +263,9 @@ def _session(
         if graph is not None
         else GitWheresatGraph(repository, offline=options.offline)
     )
-    request, target_ref = wheresat_request.resolve(options, repository, questions)
+    request, target_ref = wheresat_request.resolve(
+        options, questions, wheresat_checkout.GitWheresatCheckout(repository)
+    )
     records = stack_store.GitStackRecordReader(repository)
     identified = wheresat_parents.identify_parent(
         request,

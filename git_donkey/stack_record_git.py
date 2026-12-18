@@ -41,6 +41,27 @@ earlier tip is moved here under a ref keyed by the branch and the tip, so the
 evidence of both incarnations survives until its own retention window ends.
 """
 
+LOCAL_BRANCH_PREFIX: typ.Final = "refs/heads/"
+"""Prefix under which a local branch's own ref is kept."""
+
+REMOTE_TRACKING_PREFIX: typ.Final = "refs/remotes/"
+"""Prefix under which a remote-tracking ref is kept.
+
+A record may store a fully qualified remote-tracking ref as its parent, and a
+branch is resolved against the remote-tracking refs its configured remotes
+name.
+"""
+
+BACKUP_REF_PREFIX: typ.Final = "refs/wheresat-backup/"
+"""Namespace the ``git wheresat`` replay plan proposes keeping the child tip in.
+
+Deliberately outside ``refs/wheresat/``, which is the evidence namespace a run
+writes fetched objects into: a plan that kept the child tip inside it would be
+naming a ref the next run could delete as its own, and the point of the backup
+is that nothing but the user's own recovery touches it. The branch name below
+the prefix is one encoded path component, so no two backups can collide.
+"""
+
 
 class RecordKey(enum.StrEnum):
     """The per-branch configuration keys, without the ``branch.<name>.`` prefix.
