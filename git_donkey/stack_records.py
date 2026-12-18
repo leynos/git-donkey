@@ -29,6 +29,7 @@ than a private format per command.
 from __future__ import annotations
 
 import dataclasses
+import enum
 import re
 import typing as typ
 
@@ -36,7 +37,7 @@ EVIDENCE_BIRTH: typ.Final = "stack-record-birth"
 """Evidence kind written when the record is created at branch birth."""
 
 EVIDENCE_REFRESHED: typ.Final = "stack-record-refreshed"
-"""Evidence kind written when ``git wheresat --record`` moves a record.
+"""Evidence kind written when a record is refreshed in place.
 
 The value is what distinguishes a record that still says what was true at
 branch birth from one a later run deliberately re-stated, and it is read back
@@ -89,11 +90,37 @@ def identity_text(identity: PullRequestIdentity) -> str:
     return f"{identity.repository}#{identity.number}"
 
 
+class ParentRefKind(enum.StrEnum):
+    """Which namespace a stack parent's branch spelling names."""
+
+    LOCAL_BRANCH = "local-branch"
+    REMOTE_TRACKING = "remote-tracking"
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ParentRef:
+    """A parent branch spelling with the ref kind the Git adapter classified.
+
+    Parameters
+    ----------
+    name : str
+        For a local branch, the branch's own name; for a remote-tracking ref,
+        the full ref path.
+    kind : ParentRefKind
+        Whether the spelling names a local branch or a remote-tracking ref.
+
+    """
+
+    name: str
+    kind: ParentRefKind
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class StackParent:
     """Who a branch is stacked on: a branch at birth, a pull request later.
 
-    Exactly one field is populated for any parent the parser produces.
+    Exactly one of ``branch`` and ``pull_request`` is populated for any parent
+    the parser produces.
 
     Parameters
     ----------
@@ -101,11 +128,18 @@ class StackParent:
         Parent branch name, for a record written at birth.
     pull_request : PullRequestIdentity | None
         Parent pull request, for a record written after the parent was opened.
+    branch_ref : ParentRef | None
+        The classified ref ``branch`` names, set by the Git adapter when it
+        parses the stored parent. ``None`` when the parent is a pull request or
+        the record was built in memory without parsing.
 
     """
 
     branch: str | None
     pull_request: PullRequestIdentity | None
+    branch_ref: ParentRef | None = dataclasses.field(
+        default=None, compare=False, repr=False
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

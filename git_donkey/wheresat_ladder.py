@@ -114,7 +114,7 @@ class SearchBounds:
     Attributes
     ----------
     limit : int
-        Commits the search may examine, from ``--limit``.
+        Commits the search may examine, from the search limit.
     repository : str | None
         ``OWNER/REPOSITORY`` slug of the repository to ask about those commits,
         or ``None`` when the checkout names no GitHub repository at all. A run

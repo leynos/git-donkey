@@ -439,11 +439,15 @@ output, not rules about this one command's keys:
   diagnostic on standard error, and exits with the usage status just as the run
   that did ask for one does.
 
-`git_donkey.wheresat_report` owns both renderers and the exit-code map
-(`EXIT_CODES` and `EXIT_USAGE`), and neither renderer reads anything: the text
-report and the envelope are projections of one assessment and one request, so
-they cannot disagree about what a run found, and a snapshot test can pin every
-forensic path without a repository.
+`git_donkey.wheresat_report` is the presentation edge: it owns both renderers,
+JSON serialization, shell quoting, and the exit-code map (`EXIT_CODES` and
+`EXIT_USAGE`), and neither renderer reads anything. The text report and the
+envelope are projections of one assessment and one request, so they cannot
+disagree about what a run found, and a snapshot test can pin every forensic
+path without a repository. The command adapter in `git_donkey.wheresat` owns
+`WheresatOptions` and maps domain request errors to option wording, while pure
+modules name no command-line option and import no Git adapter; see
+`tests/unit/test_domain_imports.py`.
 
 ## Shared stack-record internal API
 
@@ -744,7 +748,7 @@ and can be overridden on the command line:
 make crosshair CROSSHAIR_TIMEOUT=120
 ```
 
-Run it when you change gate 7's prefix clause, its inputs, or the models, and
+Run it after changes to gate 7's prefix clause, its inputs, or the models, and
 before a milestone commit. It is not part of `make lint` or continuous
 integration: the symbolic search is slower and more sensitive to the host than
 the rest of the gate suite, and the routine gate that exercises the same

@@ -350,10 +350,15 @@ command can establish.
 Fork-point recovery is fragile by nature. `git merge-base --fork-point`
 consults the reflog of the named ref, so its answer changes as that reflog
 expires and disappears entirely when the ref is deleted. A tombstone written by
-`git plonk` preserves the deleted branch's tip but not its reflog, so it
-rescues the parent-identity and intactness checks and does not rescue
-fork-point. This is why fork-point output is a derived candidate requiring
-corroboration, never an answer.
+`git plonk` preserves the deleted branch's tip but not its reflog. That tip
+still rescues fork-point recovery when it equals the child's fork point: it
+supplies the same commit the reflog lookup would have named, so the candidate
+is recoverable without the reflog. Deleting the branch remains lossy, because
+the original branch reflog history is gone; a fork point that can only be
+established from an earlier reflog entry, rather than from the preserved tip,
+is not recovered. This is why fork-point output is a derived candidate
+requiring corroboration, never an answer, and why the preserved tip supplies
+one such candidate when it is the fork point the child actually used.
 
 Fork-point and merge-base evidence can describe different target states. The
 collector resolves the target commit for merge-base evidence when the request

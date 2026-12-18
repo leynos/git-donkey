@@ -18,13 +18,13 @@ that need a parent head, which is exactly the role the recovery procedure gives
 it.
 
 Two rungs are the deep comparison, and they are the only ones a run can leave
-out: ``--deep`` asks whether the work a child commit carries already landed on
+out: a deep comparison asks whether the work a child commit carries already landed on
 the target, and that is a cost the user chooses to pay, so a run without the
 flag does not put the question at all rather than answering it emptily (see
 :mod:`git_donkey.wheresat_deep`). What the comparison finds is inferred
 evidence, so a comparison that could not be taken is carried in the run's
 warnings rather than among the faults: a fault forces the verdict
-indeterminate, and ``--deep`` may not turn a refusal into a question nobody
+indeterminate, and a deep comparison may not turn a refusal into a question nobody
 could answer.
 
 The candidate set is bounded by :data:`MAX_CANDIDATES`, because a set that
@@ -46,7 +46,6 @@ import functools
 import typing as typ
 
 from git_donkey import (
-    stack_record_git,
     stack_record_ports,
     stack_records,
     wheresat_deep,
@@ -126,7 +125,7 @@ class CollectionContext:
         reading it is what gives the parent-history gate a head to ask its
         ancestry question about rather than leaving it inapplicable.
     scan : wheresat_deep.Scan, optional
-        What a ``--deep`` run compared the child against, taken once by
+        What a deep run compared the child against, taken once by
         :func:`collect_evidence` and read by both rungs of the comparison. It
         is a value rather than a port because the two rungs read one window:
         the target's newest commits are read once, for both passes, in the
@@ -476,7 +475,7 @@ than the forge, so it can answer with the forge out of reach — offline, or rat
 limited — and it is silent for a head the ladder recovered by a ref, which the
 rungs below answer for under their own kinds.
 
-The two comparisons of a ``--deep`` run are here because they need nothing but
+The two comparisons of a deep run are here because they need nothing but
 the graph, and they are last because what content comparison finds is inferred
 evidence and the ladder is ordered by the authority of what it reads. The
 ladder's remaining rungs arrive with the evidence they read rather than early
@@ -501,7 +500,7 @@ def collect_evidence(
         Rungs to run with the kind each is labelled by, in order. Overridden by
         tests that need a rung the repository cannot supply, such as one that
         produces more candidates than the bound allows. A rung only a
-        ``--deep`` run reads is dropped from a run that did not ask for the
+        deep run reads is dropped from a run that did not ask for the
         comparison whichever list it arrived in, so the choice is the run's and
         not the caller's.
 
@@ -538,7 +537,7 @@ def _asked_for(
 ) -> cabc.Sequence[tuple[EvidenceKind, EvidenceSource]]:
     """Return the rungs this run asked for, in the order it was given them.
 
-    A rung whose evidence only ``--deep`` reads is dropped from a run that did
+    A rung whose evidence only a deep run reads is dropped from a run that did
     not ask for the comparison, so such a rung is *absent* rather than inert:
     the question is not put, no observation is recorded for a kind the run never
     asked about, and nothing can render a comparison the user declined as one
@@ -599,10 +598,10 @@ def _capped(
 
     The bound counts only the candidates that could establish a boundary.
     Inferred evidence cannot: the policy reads it as support for a boundary
-    another source names, so a ``--deep`` comparison's candidates are never what
+    another source names, so a deep comparison's candidates are never what
     a cut set could have established from, and counting them would let an
     opt-in cost control change a verdict the run had already reached. That is
-    exactly what the ADR's "``--deep`` can never change the verdict" rules out.
+    exactly what the ADR's "a deep comparison can never change the verdict" rules out.
     A cut is therefore measured over the establishing candidates, and the
     inferred ones are carried whole beside them.
 
@@ -715,7 +714,7 @@ def _record_candidate(
             faults=(record_fault(reason),),
             error_kind="stack_record_malformed",
         )
-    source = stack_record_git.base_ref_path(context.request.branch)
+    source = context.records.anchor_ref(context.request.branch)
     return CollectionResult((candidate_for(base, kind, source=source),))
 
 

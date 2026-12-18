@@ -48,7 +48,7 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-from git_donkey import stack_record_git, stack_record_ports, stack_records
+from git_donkey import stack_record_ports, stack_records
 from git_donkey.wheresat_errors import WheresatGraphError
 from git_donkey.wheresat_records import Ancestry
 
@@ -185,9 +185,7 @@ def _local_candidates(
     ) as exc:
         return (), f"the live branch for {branch} could not be read: {exc}"
     if tip is not None:
-        candidates.append(
-            ParentHead(tip, f"{stack_record_git.LOCAL_BRANCH_PREFIX}{branch}")
-        )
+        candidates.append(ParentHead(tip, graph.local_branch_ref(branch)))
     remote, reason = _remote_tracked_head(graph, branch)
     if reason is not None:
         return (), reason
@@ -436,14 +434,11 @@ def _parent_identity(record: stack_records.RecordResult) -> _ParentIdentity | No
     was, so such a run has no parent head to offer the gates.
 
     A record written from a qualified base stores that ref spelling, because the
-    value is the base **as it resolved**. The tombstone and the remote-tracking
-    ref are both keyed by the branch's own name, so the ``refs/heads/`` prefix
-    is stripped before either is looked up: without it, a parent recorded as
-    ``refs/heads/topic`` would look under
-    ``refs/stack-tombstones/refs/heads/topic`` and miss the tip ``git plonk``
-    preserved for ``topic``. A ``refs/remotes/`` value keeps its full spelling,
-    because it is the ref the parent's tip is read from rather than a local
-    branch's name.
+    value is the base **as it resolved**. The Git adapter parses the stored
+    value into a :class:`~git_donkey.stack_records.ParentRef`, whose ``name``
+    is already the branch's own name for a local branch and the full ref path
+    for a remote-tracking ref, so this module never classifies a prefix. A
+    parent built in memory without the adapter is read as a local branch.
 
     Parameters
     ----------
@@ -459,16 +454,16 @@ def _parent_identity(record: stack_records.RecordResult) -> _ParentIdentity | No
     """
     match record:
         case stack_records.StackRecord(
-            parent=stack_records.StackParent(branch=str() as branch),
+            parent=stack_records.StackParent(branch=str() as branch, branch_ref=ref),
             base=str() as base,
         ):
             pass
         case _:
             return None
-    if branch.startswith(stack_record_git.REMOTE_TRACKING_PREFIX):
-        return _ParentIdentity(branch, is_remote_tracking=True, base=base)
+    if ref is None:
+        return _ParentIdentity(branch, is_remote_tracking=False, base=base)
     return _ParentIdentity(
-        branch.removeprefix(stack_record_git.LOCAL_BRANCH_PREFIX),
-        is_remote_tracking=False,
+        ref.name,
+        is_remote_tracking=(ref.kind is stack_records.ParentRefKind.REMOTE_TRACKING),
         base=base,
     )

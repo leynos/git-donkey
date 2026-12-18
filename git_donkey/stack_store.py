@@ -128,6 +128,28 @@ class GitStackRecordReader:
                 branch_exists=self._branch_exists(branch),
             )
 
+    @staticmethod
+    def anchor_ref(branch: str) -> str:
+        """Return the ref path of ``branch``'s anchor.
+
+        Parameters
+        ----------
+        branch : str
+            Branch whose anchor ref path is wanted.
+
+        Returns
+        -------
+        str
+            The anchor ref path.
+
+        Raises
+        ------
+        ValueError
+            If the branch name would be unsafe in a ref path.
+
+        """
+        return stack_record_git.base_ref_path(branch)
+
     def anchor(self, branch: str) -> str | None:
         """Return the commit ``branch``'s anchor ref names, if it has one.
 

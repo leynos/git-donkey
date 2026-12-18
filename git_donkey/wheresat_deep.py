@@ -1,6 +1,6 @@
 """The deep comparison: the child's commits against the target's newest ones.
 
-``--deep`` puts a question the ladder's own rungs cannot: has the work a child
+A deep comparison puts a question the ladder's own rungs cannot: has the work a child
 commit carries already landed on the target, and as which commit? It is
 answered by comparing content rather than by reading a record or a forge, and
 that is what makes its answer inferred evidence — two commits carrying one tree
@@ -26,7 +26,7 @@ So is a pass that could not run at all: the tree pass answers without the
 change pass, so a change pass that fails is reported beside the twins the tree
 pass found rather than in place of them. What the scan would have found is
 inferred evidence, so a question it could not answer is one no verdict rested
-on, and a fault would make ``--deep`` change the verdict it is documented never
+on, and a fault would make a deep comparison change the verdict it is documented never
 to change.
 """
 
@@ -71,9 +71,9 @@ KINDS: typ.Final[tuple[EvidenceKind, ...]] = (
     EvidenceKind.TREE_IDENTITY,
     EvidenceKind.PATCH_IDENTITY,
 )
-"""The evidence kinds only a ``--deep`` run asks for.
+"""The evidence kinds only a deep run asks for.
 
-The pipeline reads this to decide which rungs a run without ``--deep`` leaves
+The pipeline reads this to decide which rungs a run without a deep comparison leaves
 out altogether, so a run that did not ask for the comparison asks no question
 about one and records no observation for it.
 """
@@ -115,7 +115,7 @@ class Scan:
 def scan_for(graph: WheresatGraph, request: BoundaryRequest) -> Scan:
     """Return the comparison the request asked for, and nothing for one that did not.
 
-    A run without ``--deep`` compares nothing: its two rungs are absent from
+    A run without a deep comparison compares nothing: its two rungs are absent from
     the ladder rather than left in place to answer nothing, so taking the scan
     anyway would read the target's history for an answer no one reads. The
     request states the target, the child tip, and the window, which is why the
@@ -225,7 +225,7 @@ def scan(graph: WheresatGraph, *, target: str, child_tip: str, window: int) -> S
         The twins each pass found, and a caveat for every question the scan
         could not put. What the scan cannot answer is a caveat rather than a
         fault, because inferred evidence never establishes a boundary and a
-        fault would turn ``--deep`` into the semantics switch it must not be.
+        fault would turn a deep comparison into the semantics switch it must not be.
         A change pass that could not be taken keeps the twins the tree pass
         found and adds a caveat of its own, because the tree pass answers
         without it and discarding that answer would lose evidence the scan had
@@ -233,7 +233,7 @@ def scan(graph: WheresatGraph, *, target: str, child_tip: str, window: int) -> S
 
     """
     if window < 1:
-        caveat = f"the deep scan compared nothing: --heuristic-window is {window}"
+        caveat = f"the deep scan compared nothing: the heuristic window is {window}"
         return Scan(warnings=(caveat,))
     try:
         listing = graph.history(target, limit=window + 1)

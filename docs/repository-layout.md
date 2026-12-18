@@ -272,32 +272,38 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   `GateName` values with `GateOutcome` and `GateResult`, `GraphFacts`,
   `WorktreeState` and `GitOperation`, the three assessment arms, and the
   collection rung outcomes the orchestrator records. It also owns
-  `validate_op_id()`, the pure rule for an operation id naming a per-run ref
-  namespace, and `backup_ref()`, the replay plan's backup ref. It holds values
-  only — no Git, filesystem, network, or process — so a forensic path such as a
-  superseded record, a gate that could not be answered, or a stored tip that no
-  longer exists is a value a test builds without a repository. Its
-  intra-package imports are `stack_records`, for the pull request identity the
-  shared record carries, and `stack_record_git`, for the branch-name encoding
-  and ref prefixes the backup ref and operation-id rule share with the shared
-  record's anchor and tombstone refs.
+  `validate_op_id()`, the pure alphabet rule for an operation id naming a
+  per-run ref namespace. It holds values only — no Git, filesystem, network, or
+  process — so a forensic path such as a superseded record, a gate that could
+  not be answered, or a stored tip that no longer exists is a value a test
+  builds without a repository. Its only intra-package import is
+  `stack_records`, for the pull request identity the shared record carries; the
+  Git adapter layers Git's ref-path rule on top of `validate_op_id()` and owns
+  `backup_ref()`.
 - `git_donkey.wheresat_errors` is the failure vocabulary, and holds nothing
   that reads anything: `WheresatGraphError` and its `ShallowHistoryError`
   subclass, `WheresatGitHubError`, `WheresatUsageError` and its
-  `WheresatCredentialError` subclass, the bounded `FailureClass` labels the
-  domain modules report (which the orchestrator maps to the recorder's error
-  kinds), and `failure_line()`, which turns one failed command into the single
-  line a message can carry. The graph failures live below both halves of the
-  read-only port rather than in the reader that history questions happen to be
-  asked through, so the refusal a shallow clone produces is one class whichever
-  half asked the question.
+  `WheresatCredentialError` subclass, the `WheresatRequestError` subclasses the
+  domain resolver raises (`DetachedHeadError`, `InvalidBranchNameError`,
+  `NoRemoteError`, `DefaultBranchError`, `ParentSyntaxError`,
+  `RevisionUnresolvedError`, and `RevisionUnnameableError`), the bounded
+  `FailureClass` labels the domain modules report (which the orchestrator maps
+  to the recorder's error kinds), and `failure_line()`, which turns one failed
+  command into the single line a message can carry. The graph failures live
+  below both halves of the read-only port rather than in the reader that
+  history questions happen to be asked through, so the refusal a shallow clone
+  produces is one class whichever half asked the question.
 - `git_donkey.wheresat_graph` is the read-only Git port. It owns the
   `WheresatGraph` protocol and the `GitWheresatGraph` adapter over GitPython.
   Nothing here can write: it resolves revisions, asks ancestry questions, lists
   ranges, compares trees and patches, and reads what the worktree holding the
-  child branch is in the middle of. The two diff reads it delegates — the
-  cumulative patch identifier and the per-path before-and-after states — are in
-  `wheresat_diffs`. A worktree stopped mid-rebase is left behind by its branch
+  child branch is in the middle of. It also exposes the adapter-owned ref
+  helpers `local_branch_ref()` and `remote_head_ref()`, so request resolution
+  names no ref prefix. The two diff reads it delegates — the cumulative patch
+  identifier and the per-path before-and-after states — are in
+  `wheresat_diffs`. The remote-tracking candidate search lives in
+  `wheresat_remote_tracking`, which is the only place that enumerates remote
+  ref spellings. A worktree stopped mid-rebase is left behind by its branch
   rather than holding it, so the port reads both the worktree listing and the
   operation's own state directory before naming the worktree a branch belongs
   to.
@@ -322,12 +328,12 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   `refs/wheresat/parent-head/<owner>/<repo>/<n>`, and
   `refs/wheresat/boundary/<branch>` for a boundary no other ref reaches — plus
   the `WheresatRefWriter` protocol and the `GitWheresatRefWriter` adapter. The
-  ref builder validates operation ids through
-  `wheresat_records.validate_op_id()` so the ref builder and the command-line
-  check apply one pure rule. `release()` deletes the per-run namespace and
-  nothing else, and the run calls it from a `finally` block; the namespace is
-  never swept wholesale, because refs live in the common ref store and every
-  worktree of a checkout shares `refs/wheresat/`.
+  ref builder validates operation ids through `validate_operation_id()`, which
+  combines `wheresat_records.validate_op_id()`'s pure alphabet with Git's
+  ref-path rule; the command-line check calls the same function. `release()`
+  deletes the per-run namespace and nothing else, and the run calls it from a
+  `finally` block; the namespace is never swept wholesale, because refs live in
+  the common ref store and every worktree of a checkout shares `refs/wheresat/`.
 - `git_donkey.wheresat_writes` is the command's complete writing surface: the
   three things a run can change — the parent head it fetched into the durable
   cache ref, the ref that keeps a reported boundary from being collected, and
@@ -531,28 +537,31 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   a tie broken by source order. A record whose attested claim gate 8 refused is
   demoted to derived evidence rather than discarded, so it can still support
   the commit it names once another source agrees with it.
-- `git_donkey.wheresat_report` renders an assessment as text or as the
-  versioned JSON envelope, and owns the `EXIT_CODES` map with `EXIT_USAGE`: the
-  exit status belongs to the command-line and report layer, not to the value
-  vocabulary. Nothing in it reads anything: both renderers are projections of
-  the assessment and the request, so they cannot disagree about what a run
-  found, and a snapshot test can pin an established boundary, a refusal, and an
-  environment that could not answer without a repository.
-- `git_donkey.wheresat_request` is what the run was asked and how it is
-  resolved: the options as the command line spells them, the two checks that
-  refuse an `--op-id` that could escape its namespace and an `--expected-old`
-  no record write would consult, and the resolution of the branch, the target,
-  and a parent the run named into immutable object IDs. It is a pure domain
-  module: it reaches Git only through the `WheresatGraph` and
-  `WheresatCheckout` ports, and its op-id check calls
-  `wheresat_records.validate_op_id()`. Resolution is where a run can fail
-  before it has anything to report, so a name that does not resolve is a usage
-  error rather than an indeterminate result.
-- `git_donkey.wheresat` keeps the run itself: the exit status and the bounded
-  observations. `run_git_wheresat()` resolves what the run was asked to
-  something immutable, calls the modules above in the procedure's order, and
-  returns the exit code; `git_donkey.cli` exposes it as the `git-wheresat`
-  console script, from which Git discovers `git wheresat`.
+- `git_donkey.wheresat_report` is the presentation module: it renders an
+  assessment as text or as the versioned JSON envelope, shell-quotes replay and
+  undo commands, and owns the `EXIT_CODES` map with `EXIT_USAGE`: the exit
+  status belongs to the command-line and report layer, not to the value
+  vocabulary. It is deliberately not in the pure-domain guard, because JSON
+  serialization and shell quoting belong at the output edge; it still reads no
+  Git and no forge. The backup-ref path it prints comes from the Git adapter's
+  `backup_ref()`.
+- `git_donkey.wheresat_request` is the neutral domain request and its
+  resolution: `ResolutionRequest` carries the branch, target, parent, remote,
+  depth, window, and offline choice without command-line spelling, and
+  `resolve()` turns it into immutable object IDs. It is a pure domain module:
+  it reaches Git only through the `WheresatGraph` and `WheresatCheckout` ports,
+  and it raises domain-named `WheresatRequestError` subclasses with no option
+  names. Resolution is where a run can fail before it has anything to report,
+  so a name that does not resolve is a request failure rather than an
+  indeterminate result.
+- `git_donkey.wheresat` is the command adapter and the run itself: it owns
+  `WheresatOptions` with the command-line option names, the option checks for
+  an operation id and an unpaired expectation, the mapping from domain request
+  errors to flag wording, the exit status, and the bounded observations.
+  `run_git_wheresat()` resolves what the run was asked to something immutable,
+  calls the modules above in the procedure's order, and returns the exit code;
+  `git_donkey.cli` exposes it as the `git-wheresat` console script, from which
+  Git discovers `git wheresat`.
 
 The report is deliberately wider than the verdict. A boundary that no durable
 ref reaches is retained under `refs/wheresat/boundary/<branch>` before it is

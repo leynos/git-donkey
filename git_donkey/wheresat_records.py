@@ -9,11 +9,10 @@ than behaviour: a boundary that came from a rewritten parent, a gate that could
 not be answered, and a record a later integration superseded are all values a
 test can build without a repository.
 
-Its intra-package imports are :mod:`git_donkey.stack_records`, for the
-identity type the command shares with ``git donkey`` and ``git plonk``, and
-:mod:`git_donkey.stack_record_git`, for the branch-name encoding the backup ref
-shares with a record's anchor and tombstone refs. The dependency runs one way,
-from this command's types towards the shared contract, never back.
+Its intra-package import is :mod:`git_donkey.stack_records`, for the identity
+type the command shares with ``git donkey`` and ``git plonk``. The dependency
+runs one way, from this command's types towards the shared contract, never
+back.
 """
 
 from __future__ import annotations
@@ -24,11 +23,10 @@ import re
 import types
 import typing as typ
 
-from git_donkey import stack_record_git, stack_records
-
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from git_donkey import stack_records
     from git_donkey.wheresat_errors import FailureClass
 
 
@@ -135,7 +133,7 @@ class CommitRange:
     """Commits one question returned, and whether the answer was cut short.
 
     ``truncated`` is carried rather than inferred from a count, because a range
-    cut short by ``--heuristic-window`` must never read as a complete one: the
+    cut short by the heuristic window must never read as a complete one: the
     report says how much of the history it saw.
     """
 
@@ -203,9 +201,8 @@ against however it is applied: with ``\Z`` alone a search over ``a b`` would
 find ``b`` inside it and call that an id. It settles the character set, the
 length, and the first character between them: a nested namespace, a leading
 hyphen a command line could read as another option, a colon, and whitespace
-are all refused here. It does not settle how the dots may be arranged —
-``a..b`` and ``a.`` are named by this alphabet — so :func:`validate_op_id`
-applies Git's own ref rules as well.
+are all refused here. The Git adapter applies Git's own ref rules on top of this
+alphabet when an operation id names a ref path.
 """
 
 
@@ -217,18 +214,15 @@ def validate_op_id(op_id: str) -> str:
     evidence namespace, nest one run inside another, or be read as an option
     would have the run write refs a later release cannot recognize as its own.
 
-    Two rule sets apply, and an id must satisfy both. The narrower is this
-    module's: an id is one path component and holds no ``/``, so it cannot
-    nest a namespace inside another run's. The wider is Git's own rules for a
-    ref path component, which
-    :func:`git_donkey.stack_record_git.ref_component_rejection` states; an id
-    that is not a ref path component would reach ``git update-ref`` and be
-    refused there, later and less clearly than here.
+    The rule here is this module's pure one: an id is one path component and
+    holds no ``/``, so it cannot nest a namespace inside another run's. Git's
+    own rules for a ref path component are applied by the Git adapter when the
+    id is used to build a ref namespace.
 
     Parameters
     ----------
     op_id : str
-        Operation id from ``--op-id``, or a generated identifier.
+        Operation id, or a generated identifier.
 
     Returns
     -------
@@ -239,9 +233,8 @@ def validate_op_id(op_id: str) -> str:
     ------
     ValueError
         If the id is empty, longer than 64 characters, holds a character
-        outside letters, digits, dots, hyphens, and underscores, does not
-        start with a letter or digit, or is not a name Git accepts as a ref
-        path component.
+        outside letters, digits, dots, hyphens, and underscores, or does not
+        start with a letter or digit.
 
     """
     if not _OP_ID_PATTERN.match(op_id):
@@ -251,54 +244,7 @@ def validate_op_id(op_id: str) -> str:
             "underscores, in at most 64 characters"
         )
         raise ValueError(msg)
-    reason = stack_record_git.ref_component_rejection(op_id)
-    if reason is not None:
-        msg = f"invalid operation id {op_id!r}: {reason}"
-        raise ValueError(msg)
     return op_id
-
-
-def backup_ref(branch: str) -> str:
-    """Return the ref the replay plan proposes for ``branch``'s child tip.
-
-    Nothing here creates it. A run writes no ref outside the evidence namespace,
-    so the ref belongs to the user, who is told to create it before the rebase
-    the plan prints — which is what makes that rebase reversible.
-
-    The branch name is encoded to one path component, because a hierarchical
-    name would otherwise make the ref a directory: ``issue-123-fix`` names one
-    ref, but a name such as ``release/fix`` would sit below a directory a
-    backup for ``release`` also needs. The encoding is the stack record's own,
-    so a branch's backup and its record refs share one rule.
-
-    Parameters
-    ----------
-    branch : str
-        Child branch the run is about.
-
-    Returns
-    -------
-    str
-        The fully qualified ref name, which the text report prints and the
-        envelope carries.
-
-    Raises
-    ------
-    ValueError
-        If the branch name would be unsafe in a ref path.
-
-    Examples
-    --------
-    >>> backup_ref("issue-123-fix")
-    'refs/wheresat-backup/issue-123-fix'
-    >>> backup_ref("feature/child")
-    'refs/wheresat-backup/feature%2Fchild'
-
-    """
-    return (
-        f"{stack_record_git.BACKUP_REF_PREFIX}"
-        f"{stack_record_git.encode_ref_component(branch)}"
-    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -475,7 +421,7 @@ class BoundaryRequest:
     boundary no gate examined.
 
     ``heuristic_window`` is how many of the target's newest commits a
-    ``--deep`` run compares the child against. It is the run's own bound rather
+    deep run compares the child against. It is the run's own bound rather
     than a rung's, because it is what the user asked for and what the scan's
     cost is linear in, and it has no default: a construction site that forgot it
     would be a run that silently scanned someone else's idea of a window.

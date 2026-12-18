@@ -39,7 +39,6 @@ from git_donkey import (
     track,
     wheresat,
     wheresat_report,
-    wheresat_request,
 )
 
 if typ.TYPE_CHECKING:
@@ -432,7 +431,7 @@ def _wheresat_cli(
     options: typ.Annotated[
         wheresat.WheresatOptions,
         Parameter(name="*"),
-    ] = wheresat_request.DEFAULT_OPTIONS,
+    ] = wheresat.DEFAULT_OPTIONS,
 ) -> None:
     """CLI wrapper for git-wheresat."""
     raise SystemExit(wheresat.run_git_wheresat(options))

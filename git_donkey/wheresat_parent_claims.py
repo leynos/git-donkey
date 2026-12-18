@@ -145,6 +145,6 @@ def _ambiguous_claim(
     return (
         f"the shared record in the body of {identity_text(child.identity)} names "
         f"more than one reading, and this run will not choose among them: "
-        f"{readings}; leave one reading in the body, or name the parent with "
-        "--parent"
+        f"{readings}; leave one reading in the body, or name the parent pull "
+        "request explicitly"
     )

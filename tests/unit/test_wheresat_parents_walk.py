@@ -90,7 +90,7 @@ def test_a_history_longer_than_the_window_refuses_the_search() -> None:
     assert f"more commits than the {limit}" in identified.faults[0], (
         "the refusal should name the bound the history exceeded"
     )
-    assert "--parent" in identified.faults[0], (
+    assert "name the parent pull request explicitly" in identified.faults[0], (
         "the refusal should name the way out of the search"
     )
     assert history.limits == [limit + 1], (
@@ -398,7 +398,7 @@ def test_a_search_that_stopped_short_refuses() -> None:
     assert "stopped after 1" in identified.faults[0], (
         "the refusal should name how much of the history the search saw"
     )
-    assert "--parent" in identified.faults[0], (
+    assert "name the parent pull request explicitly" in identified.faults[0], (
         "the refusal should name the way out of the search"
     )
     assert identified.error_kind == "search_incomplete", (

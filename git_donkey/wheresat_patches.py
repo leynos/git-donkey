@@ -10,7 +10,7 @@ path with the changes the landing makes. Both are diffs Git must compute, so
 they are collected here rather than beside the cheap graph reads, and only when
 gate 7 can apply.
 
-The prefix scan is bounded by the run's own ``--heuristic-window``: a prefix
+The prefix scan is bounded by the run's own heuristic window: a prefix
 costs a diff, an identifier and a raw diff, and a range past the window is left
 unscanned. An unscanned range is recorded by absence, which the gate reads as
 indeterminate — a question never put is not a negative answer.

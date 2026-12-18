@@ -45,7 +45,7 @@ import typing as typ
 
 from git import GitCommandError, Repo
 
-from git_donkey import wheresat_diffs, wheresat_objects
+from git_donkey import stack_record_git, wheresat_diffs, wheresat_objects
 from git_donkey._constants import (
     GIT_ANSWERED_NO,
     GIT_ANSWERED_YES,
@@ -60,6 +60,7 @@ from git_donkey.wheresat_errors import (
 )
 from git_donkey.wheresat_merges import merge_commits_in_range
 from git_donkey.wheresat_records import Ancestry, PathChange, WorktreeState
+from git_donkey.wheresat_remote_tracking import remote_tracking_ref
 from git_donkey.wheresat_shallowness import is_shallow, shallow_refusal
 from git_donkey.wheresat_worktrees import worktree_state
 
@@ -94,6 +95,12 @@ class WheresatGraph(typ.Protocol):
 
     def symbolic_ref(self, name: str) -> str | None:
         """Return what a symbolic ref points at, or None when it is not one."""
+
+    def local_branch_ref(self, branch: str) -> str:
+        """Return the full local ref path for a branch name."""
+
+    def remote_head_ref(self, remote: str) -> str:
+        """Return the symbolic default-branch alias for a remote."""
 
     def remote_tracking_ref(self, branch: str) -> str | None:
         """Return the remote-tracking ref a branch names, or None when none does."""
@@ -445,60 +452,19 @@ class GitWheresatGraph:
             raise WheresatGraphError(msg)
         return str(output).strip() or None
 
+    @staticmethod
+    def local_branch_ref(branch: str) -> str:
+        """Return ``refs/heads/<branch>`` after validating ``branch``."""
+        return stack_record_git.local_branch_ref(branch)
+
+    @staticmethod
+    def remote_head_ref(remote: str) -> str:
+        """Return ``refs/remotes/<remote>/HEAD`` after validating ``remote``."""
+        return stack_record_git.remote_head_ref(remote)
+
     def remote_tracking_ref(self, branch: str) -> str | None:
-        """Return the remote-tracking ref a branch names, or ``None`` when none does.
-
-        A branch reaches the remote's copy of itself through a ref the last
-        fetch left behind, and that ref's name is not the branch's: the branch
-        is ``refs/heads/<branch>`` while the ref that tracks its remote is
-        ``refs/remotes/<remote>/<branch>``, and a caller that guessed the
-        remote could name the wrong one. So every name the branch could be
-        known by is tried and the first that resolves to a commit is the
-        answer: the name itself when it is already a full ref path, because a
-        record that kept one names its own ref; ``refs/remotes/<branch>``, the
-        short form a record may have written; and
-        ``refs/remotes/<remote>/<branch>`` for each remote the repository
-        configures, in Git's own configuration order.
-
-        Parameters
-        ----------
-        branch : str
-            Branch name, or the full ref path a record wrote in its place.
-
-        Returns
-        -------
-        str | None
-            The first candidate that resolves to a commit, as the ref *name*
-            and never the object ID it names: a caller that wants the commit
-            resolves the name itself, and the name is what says where the head
-            was read from. ``None`` says no candidate names a commit, which is
-            an answer and not a fault — a branch nobody ever fetched has no
-            remote-tracking ref, and that is a fact about the repository rather
-            than a question Git could not put.
-
-        Raises
-        ------
-        WheresatGraphError
-            If Git cannot put the question about one of the candidates.
-
-        """
-        for candidate in self._remote_tracking_candidates(branch):
-            status, _, stderr = self.repo.git.rev_parse(
-                "--verify",
-                "--quiet",
-                "--end-of-options",
-                f"{candidate}^{{commit}}",
-                with_extended_output=True,
-                with_exceptions=False,
-                env=self._git_env(),
-            )
-            if status == GIT_ANSWERED_YES:
-                return candidate
-            if status != GIT_ANSWERED_NO:
-                reported = failure_line(stderr, status)
-                msg = f"cannot tell whether {candidate!r} is a ref: {reported}"
-                raise WheresatGraphError(msg)
-        return None
+        """Return the remote-tracking ref a branch names, or ``None`` when none does."""
+        return remote_tracking_ref(self.repo, branch, offline=self.offline)
 
     def history(self, rev: str, *, limit: int | None = None) -> tuple[str, ...]:
         """Return the commits reachable from ``rev``, oldest first.
@@ -768,33 +734,3 @@ class GitWheresatGraph:
 
         """
         return worktree_state(self.repo, branch, offline=self.offline)
-
-    def _remote_tracking_candidates(self, branch: str) -> tuple[str, ...]:
-        """Return the ref names ``branch`` could be known by, in the order tried.
-
-        Parameters
-        ----------
-        branch : str
-            Branch name, or the full ref path a record wrote in its place.
-
-        Returns
-        -------
-        tuple[str, ...]
-            One candidate per spelling, most specific first: a full ref path is
-            asked as itself only, because it already names its ref; a bare name
-            is asked as the short ``refs/remotes/<branch>`` form and then as one
-            candidate per configured remote in the order the repository
-            configures them.
-
-        """
-        # A full ref path is a ref in its own right: appending it to a remote
-        # prefix would ask about a different, invented ref such as
-        # ``refs/remotes/origin/refs/heads/topic``. A bare name is not asked as
-        # itself because Git resolves that against ``refs/heads``, not remotes.
-        if branch.startswith("refs/"):
-            return (branch,)
-        candidates = [f"refs/remotes/{branch}"]
-        candidates.extend(
-            f"refs/remotes/{remote.name}/{branch}" for remote in self.repo.remotes
-        )
-        return tuple(candidates)

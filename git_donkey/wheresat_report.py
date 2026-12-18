@@ -1,10 +1,13 @@
 """Render a ``git wheresat`` assessment as text or as a JSON envelope.
 
-Nothing here reads anything. The report is a projection of the assessment and
-the request, so a snapshot test can pin every forensic path — an established
-boundary, a refusal, and an environment that could not answer — without a
-repository, and so the two renderers cannot disagree about what a run found:
-they read the same values, and neither goes back to Git.
+This is the command's presentation module: it serialises to JSON and shell
+quotes the replay and undo commands, which belong at the output edge rather
+than in the domain value vocabulary. Nothing here reads Git or the forge. The
+report is a projection of the assessment and the request, so a snapshot test
+can pin every forensic path — an established boundary, a refusal, and an
+environment that could not answer — without a repository, and so the two
+renderers cannot disagree about what a run found: they read the same values,
+and neither goes back to Git.
 
 The JSON envelope is spelled out key by key rather than produced by
 ``dataclasses.asdict``. Renaming a field of the assessment is then a private
@@ -22,6 +25,7 @@ import shlex
 import types
 import typing as typ
 
+from git_donkey.stack_record_git import backup_ref
 from git_donkey.wheresat_records import (
     COMMIT_ABBREVIATION,
     TIERS,
@@ -33,7 +37,6 @@ from git_donkey.wheresat_records import (
     Indeterminate,
     Unresolved,
     WorktreeState,
-    backup_ref,
 )
 
 if typ.TYPE_CHECKING:

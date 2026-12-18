@@ -236,6 +236,90 @@ def _ref_path(namespace: str, branch: str) -> str:
     return f"{namespace}/{encode_ref_component(branch)}"
 
 
+def local_branch_ref(branch: str) -> str:
+    """Return ``refs/heads/<branch>`` after validating ``branch``.
+
+    Parameters
+    ----------
+    branch : str
+        Local branch name.
+
+    Returns
+    -------
+    str
+        The branch's full local ref path.
+
+    Raises
+    ------
+    ValueError
+        If the branch name would be unsafe in a ref path.
+
+    """
+    return f"{LOCAL_BRANCH_PREFIX}{validate_ref_component(branch)}"
+
+
+def remote_head_ref(remote: str) -> str:
+    """Return ``refs/remotes/<remote>/HEAD`` after validating ``remote``.
+
+    Parameters
+    ----------
+    remote : str
+        Remote name.
+
+    Returns
+    -------
+    str
+        The remote-tracking symbolic HEAD alias.
+
+    Raises
+    ------
+    ValueError
+        If the remote name would be unsafe in a ref path.
+
+    """
+    return f"{REMOTE_TRACKING_PREFIX}{validate_ref_component(remote)}/HEAD"
+
+
+def backup_ref(branch: str) -> str:
+    """Return the ref the replay plan proposes for ``branch``'s child tip.
+
+    Nothing here creates it. A run writes no ref outside the evidence namespace,
+    so the ref belongs to the user, who is told to create it before the rebase
+    the plan prints — which is what makes that rebase reversible.
+
+    The branch name is encoded to one path component, because a hierarchical
+    name would otherwise make the ref a directory: ``issue-123-fix`` names one
+    ref, but a name such as ``release/fix`` would sit below a directory a
+    backup for ``release`` also needs. The encoding is the stack record's own,
+    so a branch's backup and its record refs share one rule.
+
+    Parameters
+    ----------
+    branch : str
+        Child branch the run is about.
+
+    Returns
+    -------
+    str
+        The fully qualified ref name, which the text report prints and the
+        envelope carries.
+
+    Raises
+    ------
+    ValueError
+        If the branch name would be unsafe in a ref path.
+
+    Examples
+    --------
+    >>> backup_ref("issue-123-fix")
+    'refs/wheresat-backup/issue-123-fix'
+    >>> backup_ref("feature/child")
+    'refs/wheresat-backup/feature%2Fchild'
+
+    """
+    return f"{BACKUP_REF_PREFIX}{encode_ref_component(branch)}"
+
+
 def base_ref_path(branch: str) -> str:
     """Return ``refs/stack-bases/<encoded-branch>`` for ``branch``.
 
@@ -357,13 +441,40 @@ def parse_parent(value: str) -> stack_records.StackParent | None:
         return None
     kind, _, body = remainder.partition(":")
     if kind == "branch" and ref_component_rejection(body) is None:
-        return stack_records.StackParent(branch=body, pull_request=None)
+        return stack_records.StackParent(
+            branch=body, pull_request=None, branch_ref=classify_parent_ref(body)
+        )
     if kind != "pr":
         return None
     identity = stack_records.parse_pull_request_identity(body)
     if identity is None:
         return None
     return stack_records.StackParent(branch=None, pull_request=identity)
+
+
+def classify_parent_ref(branch: str) -> stack_records.ParentRef:
+    """Classify a stored parent branch spelling as local or remote-tracking.
+
+    Parameters
+    ----------
+    branch : str
+        Parent branch spelling as stored in the record.
+
+    Returns
+    -------
+    stack_records.ParentRef
+        The branch's own name for a local branch, or the full ref path for a
+        remote-tracking ref.
+
+    """
+    if branch.startswith(REMOTE_TRACKING_PREFIX):
+        return stack_records.ParentRef(
+            name=branch, kind=stack_records.ParentRefKind.REMOTE_TRACKING
+        )
+    return stack_records.ParentRef(
+        name=branch.removeprefix(LOCAL_BRANCH_PREFIX),
+        kind=stack_records.ParentRefKind.LOCAL_BRANCH,
+    )
 
 
 def render_parent(parent: stack_records.StackParent) -> str:

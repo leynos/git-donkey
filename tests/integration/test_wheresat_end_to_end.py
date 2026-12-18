@@ -248,7 +248,7 @@ def _exact_report(plonked: WheresatScenario) -> str:
             "--reverse", "--end-of-options", plonked.tip
         ).split()
     excluded = [commit for commit in history if commit not in set(included)]
-    backup = wheresat_records.backup_ref(CHILD)
+    backup = stack_record_git.backup_ref(CHILD)
     return stream(
         f"git wheresat: boundary for {CHILD}",
         f"  child tip   {plonked.tip[:width]}",
@@ -302,7 +302,7 @@ def _assert_the_plan_is_pasteable(
     width = wheresat_records.COMMIT_ABBREVIATION
     with plonked.repo() as repo:
         full_target = repo.heads["main"].commit.hexsha
-    backup = wheresat_records.backup_ref(CHILD)
+    backup = stack_record_git.backup_ref(CHILD)
 
     assert (
         "git",

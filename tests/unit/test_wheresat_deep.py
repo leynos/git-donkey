@@ -496,9 +496,9 @@ def test_a_window_of_nothing_compares_nothing_and_reads_nothing() -> None:
     )
     assert not graph.ranges, "and the child's own commits are not listed either"
     assert len(found.warnings) == 1, "the empty window is stated once"
-    assert "--heuristic-window is 0" in found.warnings[0], (
-        "the caveat names the option and the window it was given, so the "
-        "operator is told which bound to raise"
+    assert "the heuristic window is 0" in found.warnings[0], (
+        "the caveat names the window it was given, so the operator is told "
+        "which bound to raise"
     )
 
 

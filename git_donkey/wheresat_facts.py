@@ -168,7 +168,7 @@ def _merge_answers(
 ) -> _MergeAnswers:
     """Return the merge commits in every replay range the run listed.
 
-    A replay range holding a merge cannot be replayed by ``git rebase --onto``,
+    A replay range holding a merge cannot be replayed by a plain rebase,
     which drops merges under its default settings, so the report reads this
     before printing an executable plan. It is asked once per candidate, over
     the range that candidate would replay.

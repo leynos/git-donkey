@@ -27,7 +27,26 @@ from tests.unit.test_wheresat_github_faults import (
 _STACKS_URL = "https://api.github.com/repos/leynos/git-donkey/stacks"
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from syrupy.assertion import SnapshotAssertion
+
+
+def _stack_session(
+    members: cabc.Sequence[object], *, position: int = 3
+) -> _RoutedSession:
+    """Return a session whose payload places the child at ``position``."""
+    return _RoutedSession({
+        _URL: _StubResponse(200, body={"stack": {"position": position}}),
+        _STACKS_URL: _StubResponse(200, body=[{"pull_requests": list(members)}]),
+    })
+
+
+def _refusal(session: _RoutedSession) -> WheresatGitHubError:
+    """Return the refusal raised while reading a parent from ``session``."""
+    with pytest.raises(WheresatGitHubError) as raised:
+        _client(session).stack_parent(_IDENTITY)
+    return raised.value
 
 
 def test_a_stack_member_this_version_cannot_read_refuses() -> None:
@@ -39,33 +58,22 @@ def test_a_stack_member_this_version_cannot_read_refuses() -> None:
     every pull request above the gap; the listing must be refused rather than
     read as if it still placed the child where the payload reported.
     """
-    session = _RoutedSession({
-        _URL: _StubResponse(200, body={"stack": {"position": 3}}),
-        _STACKS_URL: _StubResponse(
-            200,
-            body=[
-                {
-                    "pull_requests": [
-                        "a member this version cannot read",
-                        {"number": 79},
-                        {"number": 80},
-                        {"number": 81},
-                    ]
-                }
-            ],
-        ),
-    })
+    session = _stack_session([
+        "a member this version cannot read",
+        {"number": 79},
+        {"number": 80},
+        {"number": 81},
+    ])
 
-    with pytest.raises(WheresatGitHubError) as raised:
-        _client(session).stack_parent(_IDENTITY)
+    raised = _refusal(session)
 
     assert session.calls == [_URL, _STACKS_URL], (
         "the refusal should come from the stack the pull request names; "
         f"the adapter asked for {session.calls!r}"
     )
-    assert "does not understand" in str(raised.value), (
+    assert "does not understand" in str(raised), (
         "the refusal should say the body could not be read rather than name a "
-        f"parent; it says {raised.value!r}"
+        f"parent; it says {raised!r}"
     )
 
 
@@ -79,26 +87,9 @@ def test_a_stack_listing_that_moves_the_child_refuses_its_position(
     the child at a different position is inconsistent with the payload that
     named the slot, so the answer is refused rather than read as a parent.
     """
-    session = _RoutedSession({
-        _URL: _StubResponse(200, body={"stack": {"position": 3}}),
-        _STACKS_URL: _StubResponse(
-            200,
-            body=[
-                {
-                    "pull_requests": [
-                        {"number": 79},
-                        {"number": 80},
-                        {"number": 81},
-                    ]
-                }
-            ],
-        ),
-    })
+    session = _stack_session([{"number": 79}, {"number": 80}, {"number": 81}])
 
-    with pytest.raises(WheresatGitHubError) as raised:
-        _client(session).stack_parent(_IDENTITY)
-
-    assert str(raised.value) == snapshot, (
+    assert str(_refusal(session)) == snapshot, (
         "the refusal names both the reported and listed positions and says the "
         "stack changed while it was read"
     )
@@ -115,31 +106,20 @@ def test_a_shifted_stack_listing_refuses_instead_of_naming_a_wrong_parent(
     the child itself — so the adapter must refuse the inconsistent listing
     rather than answer with that pull request.
     """
-    session = _RoutedSession({
-        _URL: _StubResponse(200, body={"stack": {"position": 3}}),
-        _STACKS_URL: _StubResponse(
-            200,
-            body=[
-                {
-                    "pull_requests": [
-                        {"number": 90},
-                        {"number": 79},
-                        {"number": 81},
-                        {"number": 80},
-                    ]
-                }
-            ],
-        ),
-    })
+    session = _stack_session([
+        {"number": 90},
+        {"number": 79},
+        {"number": 81},
+        {"number": 80},
+    ])
 
-    with pytest.raises(WheresatGitHubError) as raised:
-        _client(session).stack_parent(_IDENTITY)
+    raised = _refusal(session)
 
     assert session.calls == [_URL, _STACKS_URL], (
         "the refusal should come from the stack the pull request names; "
         f"the adapter asked for {session.calls!r}"
     )
-    assert str(raised.value) == snapshot, (
+    assert str(raised) == snapshot, (
         "the refusal names both the reported and listed positions and says the "
         "stack changed while it was read"
     )
@@ -147,75 +127,39 @@ def test_a_shifted_stack_listing_refuses_instead_of_naming_a_wrong_parent(
 
 def test_a_stack_listing_without_the_child_refuses() -> None:
     """A listing that omits the child cannot say which pull request is below it."""
-    session = _RoutedSession({
-        _URL: _StubResponse(200, body={"stack": {"position": 3}}),
-        _STACKS_URL: _StubResponse(
-            200,
-            body=[
-                {
-                    "pull_requests": [
-                        {"number": 90},
-                        {"number": 79},
-                        {"number": 81},
-                    ]
-                }
-            ],
-        ),
-    })
+    session = _stack_session([{"number": 90}, {"number": 79}, {"number": 81}])
 
-    with pytest.raises(WheresatGitHubError) as raised:
-        _client(session).stack_parent(_IDENTITY)
+    raised = _refusal(session)
 
-    assert "does not list" in str(raised.value), (
-        f"the refusal should say the listing omits the child; it says {raised.value!r}"
+    assert "does not list" in str(raised), (
+        f"the refusal should say the listing omits the child; it says {raised!r}"
     )
 
 
 def test_a_stack_listing_naming_the_child_twice_refuses() -> None:
     """A listing that names the child twice cannot say which position is its own."""
-    session = _RoutedSession({
-        _URL: _StubResponse(200, body={"stack": {"position": 3}}),
-        _STACKS_URL: _StubResponse(
-            200,
-            body=[
-                {
-                    "pull_requests": [
-                        {"number": 80},
-                        {"number": 79},
-                        {"number": 80},
-                        {"number": 81},
-                    ]
-                }
-            ],
-        ),
-    })
+    session = _stack_session([
+        {"number": 80},
+        {"number": 79},
+        {"number": 80},
+        {"number": 81},
+    ])
 
-    with pytest.raises(WheresatGitHubError) as raised:
-        _client(session).stack_parent(_IDENTITY)
+    raised = _refusal(session)
 
-    assert "more than one position" in str(raised.value), (
-        f"the refusal should say the child appears twice; it says {raised.value!r}"
+    assert "more than one position" in str(raised), (
+        f"the refusal should say the child appears twice; it says {raised!r}"
     )
 
 
 def test_an_unchanged_stack_listing_names_the_predecessor() -> None:
     """A listing that still places the child at its reported position answers."""
-    session = _RoutedSession({
-        _URL: _StubResponse(200, body={"stack": {"position": 3}}),
-        _STACKS_URL: _StubResponse(
-            200,
-            body=[
-                {
-                    "pull_requests": [
-                        {"number": 90},
-                        {"number": 79},
-                        {"number": 80},
-                        {"number": 81},
-                    ]
-                }
-            ],
-        ),
-    })
+    session = _stack_session([
+        {"number": 90},
+        {"number": 79},
+        {"number": 80},
+        {"number": 81},
+    ])
 
     parent = _client(session).stack_parent(_IDENTITY)
 
@@ -237,31 +181,20 @@ def test_a_stack_member_that_names_no_number_refuses() -> None:
     found, and name a different pull request than the one below, so the member
     is refused where it is resolved rather than answered.
     """
-    session = _RoutedSession({
-        _URL: _StubResponse(200, body={"stack": {"position": 3}}),
-        _STACKS_URL: _StubResponse(
-            200,
-            body=[
-                {
-                    "pull_requests": [
-                        {"number": 79},
-                        {"title": "a member that names no pull request"},
-                        {"number": 80},
-                        {"number": 82},
-                    ]
-                }
-            ],
-        ),
-    })
+    session = _stack_session([
+        {"number": 79},
+        {"title": "a member that names no pull request"},
+        {"number": 80},
+        {"number": 82},
+    ])
 
-    with pytest.raises(WheresatGitHubError) as raised:
-        _client(session).stack_parent(_IDENTITY)
+    raised = _refusal(session)
 
     assert session.calls == [_URL, _STACKS_URL], (
         "the refusal should come from the stack the pull request names; "
         f"the adapter asked for {session.calls!r}"
     )
-    assert "position 2" in str(raised.value), (
+    assert "position 2" in str(raised), (
         "the refusal should name the position that answered nothing; "
-        f"it says {raised.value!r}"
+        f"it says {raised!r}"
     )

@@ -66,6 +66,11 @@ class _Graph:
     unknown: frozenset[tuple[str, str]] = frozenset()
     ancestry_fault: str | None = None
 
+    @staticmethod
+    def local_branch_ref(branch: str) -> str:
+        """Return the full local ref path for ``branch``."""
+        return f"refs/heads/{branch}"
+
     def remote_tracking_ref(self, branch: str) -> str | None:
         """Return ``branch`` when it names one of the configured refs."""
         if self.fault is not None:
@@ -167,9 +172,13 @@ class _Records:
 
 def _record(parent: str, base: str = "0" * 40) -> stack_records.StackRecord:
     """Return a child's record naming ``parent`` as its stack parent."""
+    parsed = stack_record_git.parse_parent(f"v1:branch:{parent}")
+    if parsed is None:
+        msg = f"the test record's parent spelling must parse: {parent!r}"
+        raise ValueError(msg)
     return stack_records.StackRecord(
         branch="child",
-        parent=stack_records.StackParent(branch=parent, pull_request=None),
+        parent=parsed,
         base=base,
         recorded_from="0" * 40,
         evidence=stack_records.EVIDENCE_BIRTH,

@@ -7051,19 +7051,28 @@ New upstream artefacts this plan creates, in EP-M1:
 Trace links:
 
 ```plaintext
-REQ-record-format  -> DES-stack-record  -> EP-M2  -> test_stack_record_git.py::test_parent_values_round_trip_through_render_and_parse
+REQ-record-format  -> DES-stack-record  -> EP-M2  ->
+    test_stack_record_git.py::test_parent_values_round_trip_through_render_and_parse
 REQ-record-birth   -> DES-lifecycle     -> EP-M3  -> git_donkey_stack.feature::"A stacked branch records its parent"
 REQ-record-trunk   -> DES-lifecycle     -> EP-M3  -> git_donkey_stack.feature::"A trunk branch records nothing"
 REQ-record-death   -> DES-lifecycle     -> EP-M4  -> git_plonk_stack.feature::"Deleting a branch leaves a tombstone"
 REQ-record-sweep   -> DES-namespace     -> EP-M4  -> git_plonk_stack.feature::"An orphaned record is swept"
-REQ-record-refresh -> DES-lifecycle     -> EP-M9  -> test_wheresat_record_writes.py::test_a_matching_expectation_refreshes_the_record_in_place
-REQ-identities     -> DES-evidence-model-> EP-M6  -> test_wheresat_reporting.py::test_assess_reports_the_boundary_the_evidence_names
-REQ-record-read    -> DES-stack-record  -> EP-M6  -> test_wheresat_policy_precedence.py::test_a_record_outranks_computed_evidence_naming_another_commit
-REQ-integration    -> DES-gates         -> EP-M6  -> test_wheresat_gates.py::test_one_gate_failing_alone_refuses_the_boundary
-REQ-patch-caveat   -> DES-gates         -> EP-M6  -> test_wheresat_properties.py::test_inferred_evidence_never_changes_the_verdict
-REQ-read-only      -> DES-safety        -> EP-M7  -> test_wheresat_read_only.py::TestTheMatrix::test_every_vector_leaves_the_repository_alone
-REQ-fork-point     -> DES-evidence-model-> EP-M8  -> test_wheresat_policy_establish.py::test_two_independent_derived_sources_may_establish
-REQ-refusal        -> DES-gates         -> EP-M8  -> test_wheresat_read_only.py::TestThePathsTheVectorsReach::test_a_refused_run_names_its_gate_and_prints_no_replay_command
+REQ-record-refresh -> DES-lifecycle     -> EP-M9  ->
+    test_wheresat_record_writes.py::test_a_matching_expectation_refreshes_the_record_in_place
+REQ-identities     -> DES-evidence-model-> EP-M6  ->
+    test_wheresat_reporting.py::test_assess_reports_the_boundary_the_evidence_names
+REQ-record-read    -> DES-stack-record  -> EP-M6  ->
+    test_wheresat_policy_precedence.py::test_a_record_outranks_computed_evidence_naming_another_commit
+REQ-integration    -> DES-gates         -> EP-M6  ->
+    test_wheresat_gates.py::test_one_gate_failing_alone_refuses_the_boundary
+REQ-patch-caveat   -> DES-gates         -> EP-M6  ->
+    test_wheresat_properties.py::test_inferred_evidence_never_changes_the_verdict
+REQ-read-only      -> DES-safety        -> EP-M7  ->
+    test_wheresat_read_only.py::TestTheMatrix::test_every_vector_leaves_the_repository_alone
+REQ-fork-point     -> DES-evidence-model-> EP-M8  ->
+    test_wheresat_policy_establish.py::test_two_independent_derived_sources_may_establish
+REQ-refusal        -> DES-gates         -> EP-M8  ->
+ test_wheresat_read_only.py::TestThePathsTheVectorsReach::test_a_refused_run_names_its_gate_and_prints_no_replay_command
 REQ-parent-pr      -> DES-github-adapter-> EP-M10 -> test_wheresat_github.py::test_parent_metadata_contract
 REQ-pr-head        -> DES-evidence-model-> EP-M10 -> git_wheresat.feature::"Established by pull request head"
 ```
@@ -8768,7 +8777,9 @@ Its only intra-package import is `git_donkey.stack_records`, for
 `PullRequestIdentity` and `StackRecord`; the dependency runs one way, from the
 command's types towards the shared contract, never back. Every type any other
 wheresat module exchanges is defined here, so no adapter's types leak into the
-policy.
+policy. `validate_op_id()` here applies the pure alphabet only; the Git
+adapter's `wheresat_refs.validate_operation_id()` layers Git's ref-path rule on
+top, and `backup_ref()` lives in `stack_record_git`.
 
 ```python
 class Ancestry(enum.StrEnum):
@@ -9178,6 +9189,12 @@ class WheresatGraph(typ.Protocol):
     def symbolic_ref(self, name: str) -> str | None:
         """Return what a symbolic ref points at, or None when it is not one."""
 
+    def local_branch_ref(self, branch: str) -> str:
+        """Return the full local ref path for a branch name."""
+
+    def remote_head_ref(self, remote: str) -> str:
+        """Return the symbolic default-branch alias for a remote."""
+
     def remote_tracking_ref(self, branch: str) -> str | None:
         """Return the remote-tracking ref a branch names, or None when none does."""
 
@@ -9232,9 +9249,37 @@ class ShallowHistoryError(WheresatGraphError):
     """A history question a graft makes unanswerable."""
 
 
-def _reported(stderr: str, status: object) -> str:
+class WheresatRequestError(RuntimeError):
+    """A request name could not be resolved to immutable IDs."""
+
+
+class DetachedHeadError(WheresatRequestError): ...
+
+
+class InvalidBranchNameError(WheresatRequestError): ...
+
+
+class NoRemoteError(WheresatRequestError): ...
+
+
+class DefaultBranchError(WheresatRequestError): ...
+
+
+class ParentSyntaxError(WheresatRequestError): ...
+
+
+class RevisionUnresolvedError(WheresatRequestError): ...
+
+
+class RevisionUnnameableError(WheresatRequestError): ...
+
+
+def failure_line(stderr: str, status: object) -> str:
     """Return the most specific line Git reported for a failed command."""
 ```
+
+`WheresatRequestError` and its subclasses carry domain wording only; the
+command adapter in `git_donkey.wheresat` maps them to option-facing messages.
 
 The leaf placement is forced rather than chosen. `wheresat_worktrees` reports
 its listing failures in the same words `wheresat_graph` reports a refused
@@ -9537,9 +9582,18 @@ including `2`, so a consumer never receives unparsable output. When `--json` is
 set, the command must not route failures through `helpers._die`, which prints
 prose.
 
+### `git_donkey/wheresat_request.py`
+
+The neutral domain request and its resolution. `ResolutionRequest` carries the
+branch, target, parent, remote, deep, heuristic window, and offline choice
+without command-line spelling. `resolve()` returns a `BoundaryRequest` and the
+target ref, using `WheresatGraph.local_branch_ref()` and
+`WheresatGraph.remote_head_ref()`, and raises `WheresatRequestError` subclasses
+rather than usage errors. The command adapter maps those to flag wording.
+
 ### `git_donkey/wheresat.py`
 
-Orchestration, observability, and the exit-code contract.
+Orchestration, the command adapter, observability, and the exit-code contract.
 
 ```python
 def run_git_wheresat(
@@ -9585,9 +9639,12 @@ class WheresatOptions:
     expected_old: str | None = None
 ```
 
-`WheresatOptions` is a frozen dataclass flattened onto the command line with
+`WheresatOptions` lives in `git_donkey.wheresat` and is a frozen dataclass
+flattened onto the command line with
 `typ.Annotated[WheresatOptions, Parameter(name="*")]`, following the
-`_PullOptions` precedent at `git_donkey/cli.py:32-63`. Injecting the two ports
+`_PullOptions` precedent at `git_donkey/cli.py:32-63`. This module is the
+command adapter: it owns the option-named validators and maps domain request
+errors to `--branch`, `--onto`, and `--parent` wording. Injecting the two ports
 keeps the argument count within the Ruff limit of four and lets tests
 substitute faulting or recording doubles.
 
@@ -10540,3 +10597,72 @@ commit gates pass on the final tree: `make build`, `check-fmt`, `spelling`,
 `markdownlint`, `nixie`, `test-workflow-contracts`, `lint`, `typecheck`, `test`
 (2002 passed, 48 snapshots), and `crosshair` (9 conditions confirmed over all
 paths).
+
+### Formal-review remediation, round three (2026-12-19)
+
+Formal review `6419313386` at `7c4de91` requested changes on the documentation
+trace rows, the Gate 7 window limitation, the fork-point recovery exception,
+the native-stack parent validation, and the Domain Architecture pre-merge
+check. The native-stack validation and Gate 7 policy text landed in `8975bb0`;
+the remaining findings were addressed on top of that head.
+
+- **Developer guide and trace rows.** `docs/developers-guide.md` now says "Run
+  it after changes to gate 7's prefix clause, its inputs, or the models" and
+  keeps the milestone requirement. The trace block in this ExecPlan wraps every
+  row longer than 120 columns onto an indented continuation line, preserving
+  all test identifiers and the left-to-right requirement/design/milestone/test
+  reading order.
+- **Fork-point recovery.** `docs/squash-restack-boundary-recovery.md` now says
+  a `git plonk` tombstone preserves the deleted branch's tip but not its
+  reflog; the preserved tip rescues fork-point only when it is the commit the
+  child forked from, where the tip itself supplies the answer, while deletion
+  still loses the original reflog history.
+- **Domain Architecture, request and errors.** `WheresatOptions`,
+  `DEFAULT_OPTIONS`, `validate_op_id()`, and `validate_record_options()` moved
+  from `wheresat_request.py` to the command adapter `wheresat.py`.
+  `wheresat_request.py` now defines the neutral `ResolutionRequest` and raises
+  domain-named `WheresatRequestError` subclasses (`DetachedHeadError`,
+  `InvalidBranchNameError`, `NoRemoteError`, `DefaultBranchError`,
+  `ParentSyntaxError`, `RevisionUnresolvedError`, `RevisionUnnameableError`);
+  `wheresat.py` maps those to the existing option-facing wording. The CLI
+  wrapper now spreads `wheresat.DEFAULT_OPTIONS`.
+- **Domain Architecture, refs through ports.** `WheresatGraph` and
+  `GitWheresatGraph` gained `local_branch_ref()` and `remote_head_ref()`;
+  `wheresat_request.py` no longer constructs `refs/heads/` or `refs/remotes/`
+  paths. `wheresat_heads.py` removes prefix classification: the Git adapter
+  classifies a stored parent branch into a typed `ParentRef` / `ParentRefKind`
+  on `StackParent`, and the ladder uses that value and
+  `graph.local_branch_ref()`. The remote-tracking candidate search moved to
+  `wheresat_remote_tracking.py`, an adapter module.
+- **Domain Architecture, operation ids and backup refs.** `wheresat_records.py`
+  no longer imports `stack_record_git` and keeps only the pure alphabet rule in
+  `validate_op_id()`; `backup_ref()` moved to `stack_record_git.py` and
+  `wheresat_refs.validate_operation_id()` layers Git's ref-path rule on top of
+  the pure alphabet for both the per-run namespace builder and the adapter's
+  `validate_op_id()`. `wheresat_collect.py` reads the anchor ref through the new
+  `StackRecordReader.anchor_ref()` port method.
+- **Domain Architecture, presentation and guard.** `wheresat_report.py` is
+  removed from `_PURE_MODULES` and documented as the presentation edge (JSON
+  serialization and shell quoting); it imports `backup_ref()` from the Git
+  adapter. `tests/unit/test_domain_imports.py` forbids
+  `git_donkey.stack_record_git` and `git_donkey.wheresat_remote_tracking` in
+  pure modules, checks that pure modules name no `--option` token in strings,
+  docstrings, or comments, and adds `backup_ref`, `local_branch_ref`,
+  `remote_head_ref`, and `classify_parent_ref` to the adapter vocabulary check.
+  Pure domains' runtime messages no longer mention CLI flags: the parent-search
+  refusals say "name the parent pull request explicitly", the shared-record
+  ambiguity refusal says the same, and the deep-scan caveat names the heuristic
+  window; the affected snapshot and tests were updated.
+- **Documentation.** `docs/repository-layout.md` records the neutral request,
+  request errors, adapter-owned ref methods, remote-tracking module, moved
+  backup ref, and presentation status of `wheresat_report`;
+  `docs/developers-guide.md` repeats the presentation boundary and guard.
+- **Validation.** Focused wheresat unit tests (451 passed, 19 snapshots) and
+  wheresat integration tests (161 passed, 20 snapshots) passed after the
+  refactor. All ten local commit gates then passed sequentially on CPython
+  3.13.13 (`UV_PYTHON=3.13`, matching CI): `make build`, `check-fmt`,
+  `spelling`, `markdownlint`, `nixie`, `test-workflow-contracts`, `lint`
+  (interrogate 100.0%, pylint 10.00/10 on both configs, pyscn clean, skylos
+  passed), `typecheck` (`ty` 0.0.79), `test` (2018 passed, 48 snapshots), and
+  `crosshair` (9 conditions confirmed over all paths). The fresh review follows
+  on the new head.

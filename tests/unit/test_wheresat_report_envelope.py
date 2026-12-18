@@ -24,13 +24,13 @@ import pytest
 
 from git_donkey import stack_records
 from git_donkey import wheresat_report as report
+from git_donkey.stack_record_git import backup_ref
 from git_donkey.wheresat_records import (
     AttestedCandidate,
     Established,
     EvidenceKind,
     Indeterminate,
     Unresolved,
-    backup_ref,
 )
 from git_donkey.wheresat_report import EXIT_CODES, EXIT_USAGE
 from tests.unit.test_wheresat_report import (

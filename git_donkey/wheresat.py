@@ -6,7 +6,7 @@ asked to something immutable, ask the evidence rungs
 read (:mod:`git_donkey.wheresat_facts`), weigh the answers
 (:mod:`git_donkey.wheresat_policy`), and render what that made of them
 (:mod:`git_donkey.wheresat_report`). Nothing here decides anything about a
-boundary: the names a run was asked for are resolved by
+boundary: the neutral names a run was asked for are resolved by
 :mod:`git_donkey.wheresat_request`, and what is left here is the run itself —
 the ladder, the assessment, the exit status, and the bounded observations — with
 every judgement between them belonging to the piece that owns it.
@@ -89,6 +89,7 @@ from git_donkey import (
     wheresat_parents,
     wheresat_policy,
     wheresat_records,
+    wheresat_refs,
     wheresat_remotes,
     wheresat_report,
     wheresat_request,
@@ -96,24 +97,120 @@ from git_donkey import (
 )
 from git_donkey._constants import GIT_WHERESAT_PREFIX
 from git_donkey.wheresat_errors import (
+    DefaultBranchError,
+    DetachedHeadError,
     FailureClass,
+    InvalidBranchNameError,
+    NoRemoteError,
+    ParentSyntaxError,
+    RevisionUnresolvedError,
     WheresatGraphError,
+    WheresatRequestError,
     WheresatUsageError,
 )
 from git_donkey.wheresat_graph import GitWheresatGraph, WheresatGraph
-from git_donkey.wheresat_request import WheresatOptions
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-__all__ = ["WheresatOptions", "run_git_wheresat"]
-"""What this module's callers reach for: the run, and what it was asked.
+__all__ = ["DEFAULT_OPTIONS", "WheresatOptions", "run_git_wheresat"]
+"""What this module's callers reach for: the run, and what it was asked."""
 
-``WheresatOptions`` is re-exported rather than defined here. The options are
-what a run was asked, so they live beside the module that resolves them
-(:mod:`git_donkey.wheresat_request`); naming them here keeps this module the one
-a caller states a run through.
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class WheresatOptions:
+    """Every command-line input, before resolution to object IDs.
+
+    ``--op-id`` is checked as it is read, ``--json`` prints the versioned
+    envelope, and ``--record`` with ``--expected-old`` write the one record this
+    command owns. ``--offline`` keeps the run from consulting any forge,
+    ``--no-fetch`` keeps it from fetching the parent's head, and ``--limit``
+    bounds the association search. ``--deep`` asks the comparison of the child
+    against the target's content, and ``--heuristic-window`` is how many of the
+    target's newest commits that comparison is bounded to: the flag is the
+    cost control and the window is what the report states it scanned.
+
+    """
+
+    branch: str | None = None
+    onto: str | None = None
+    parent: str | None = None
+    remote: str | None = None
+    limit: int = 20
+    heuristic_window: int = 200
+    no_fetch: bool = False
+    offline: bool = False
+    deep: bool = False
+    explain: bool = False
+    json: bool = False
+    op_id: str | None = None
+    record: bool = False
+    expected_old: str | None = None
+
+
+DEFAULT_OPTIONS = WheresatOptions()
+"""What every option defaults to, for the command line to spread.
+
+Cyclopts reads the fields of :class:`WheresatOptions` off the signature of the
+command-line wrapper, so the wrapper needs an instance to default to. It is
+built here, beside the class, so a field added to one is visible in the other.
 """
+
+
+def validate_op_id(options: WheresatOptions) -> None:
+    """Refuse ``--op-id`` before anything is built from it.
+
+    The id names a ref namespace, so a value that could escape it, nest inside
+    another run's, or be read as another option is a usage error rather than
+    something to discover while writing refs. Checking it here means the
+    refusal happens before the run reads anything, and is reported the same way
+    whether or not this milestone writes any ref at all.
+
+    Parameters
+    ----------
+    options : WheresatOptions
+        What the run was asked, of which ``--op-id`` is checked.
+
+    Raises
+    ------
+    WheresatUsageError
+        If ``--op-id`` was given and may not name a run's namespace.
+
+    """
+    if options.op_id is None:
+        return
+    try:
+        wheresat_refs.validate_operation_id(options.op_id)
+    except ValueError as exc:
+        raise WheresatUsageError(str(exc)) from exc
+
+
+def validate_record_options(options: WheresatOptions) -> None:
+    """Refuse an expectation that no record write would consult.
+
+    ``--expected-old`` names the value the anchor ref must still hold for the
+    record to be replaced, so it is meaningless without ``--record``. Accepting
+    it silently would let a user believe a record that this run never touches
+    was protected by it, which is the one thing the option is for.
+
+    Parameters
+    ----------
+    options : WheresatOptions
+        What the run was asked, of which the record options are checked.
+
+    Raises
+    ------
+    WheresatUsageError
+        If ``--expected-old`` was given without ``--record``.
+
+    """
+    if options.expected_old is not None and not options.record:
+        msg = (
+            "--expected-old has no meaning without --record: it names the value "
+            "the stack record must still hold for --record to replace it"
+        )
+        raise WheresatUsageError(msg)
+
 
 _ASSESSMENT: typ.Final[observability.Operation] = "boundary_assessment"
 """Operation a completed assessment is recorded under."""
@@ -222,6 +319,8 @@ def run_git_wheresat(
             requested=options.record,
             expected=_expectation(session),
         )
+    except WheresatRequestError as exc:
+        return _failed(options, _usage_message(exc))
     except WheresatUsageError as exc:
         return _failed(options, str(exc))
     assessment = writes.retain(assessment)
@@ -255,8 +354,8 @@ def _session(
         context the collection phase reads.
 
     """
-    wheresat_request.validate_op_id(options)
-    wheresat_request.validate_record_options(options)
+    validate_op_id(options)
+    validate_record_options(options)
     repository = repo if repo is not None else _open_repo()
     questions = (
         graph
@@ -264,7 +363,9 @@ def _session(
         else GitWheresatGraph(repository, offline=options.offline)
     )
     request, target_ref = wheresat_request.resolve(
-        options, questions, wheresat_checkout.GitWheresatCheckout(repository)
+        _resolution_request(options),
+        questions,
+        wheresat_checkout.GitWheresatCheckout(repository),
     )
     records = stack_store.GitStackRecordReader(repository)
     identified = wheresat_parents.identify_parent(
@@ -415,6 +516,36 @@ def _open_repo() -> Repo:
         raise WheresatUsageError(msg) from exc
 
 
+def _resolution_request(
+    options: WheresatOptions,
+) -> wheresat_request.ResolutionRequest:
+    """Return the neutral domain request the command-line options describe."""
+    return wheresat_request.ResolutionRequest(
+        branch=options.branch,
+        target=options.onto,
+        parent=options.parent,
+        remote=options.remote,
+        deep=options.deep,
+        heuristic_window=options.heuristic_window,
+        offline=options.offline,
+    )
+
+
+def _usage_message(error: WheresatRequestError) -> str:
+    """Return the command-line wording for a domain request error."""
+    match error:
+        case DetachedHeadError():
+            return f"{error}; name one with --branch"
+        case InvalidBranchNameError():
+            return f"--branch cannot name a branch: {error.reason}"
+        case NoRemoteError() | DefaultBranchError():
+            return f"{error}; pass --onto to name the replay target"
+        case ParentSyntaxError():
+            return f"--parent must be OWNER/REPOSITORY#NUMBER, not {error.value!r}"
+        case _:
+            return str(error)
+
+
 def _expectation(session: _Session) -> str | None:
     """Return ``--expected-old`` resolved, or ``None`` when none was given.
 
@@ -438,9 +569,13 @@ def _expectation(session: _Session) -> str | None:
     expected = session.options.expected_old
     if expected is None:
         return None
-    return wheresat_request.object_id(
-        session.graph, expected, what=f"--expected-old {expected!r}"
-    )
+    try:
+        return wheresat_request.object_id(
+            session.graph, expected, what=f"the expected old commit {expected!r}"
+        )
+    except RevisionUnresolvedError as exc:
+        msg = f"--expected-old {expected!r} could not be resolved: {exc.detail}"
+        raise WheresatUsageError(msg) from exc
 
 
 def _assess(

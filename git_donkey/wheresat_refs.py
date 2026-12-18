@@ -28,10 +28,11 @@ semantics are written once for all three commands rather than re-derived here.
 
 Every value that reaches a ref path is validated first. A branch name and both
 components of a repository slug pass through
-:func:`git_donkey.stack_record_git.validate_ref_component`, and an operation id
-through :func:`git_donkey.wheresat_records.validate_op_id`, which is stricter
-because an id that nested a namespace inside another run's would be deleted
-mid-fetch when the outer run released its own.
+:func:`git_donkey.stack_record_git.validate_ref_component`. An operation id
+must satisfy both :func:`git_donkey.wheresat_records.validate_op_id`'s alphabet
+and Git's ref rules, as :func:`validate_operation_id` applies them: an id that
+nested a namespace inside another run's would be deleted mid-fetch when the
+outer run released its own.
 
 See ``docs/execplans/git-wheresat-sub-command.md`` for the idempotence and
 recovery rules these namespaces implement.
@@ -146,6 +147,34 @@ def parent_head_ref(identity: stack_records.PullRequestIdentity) -> EvidenceRef:
     return EvidenceRef(f"{_CACHE_NAMESPACE}/{owner}/{name}/{identity.number}")
 
 
+def validate_operation_id(op_id: str) -> str:
+    """Return an operation id that satisfies the pure and Git rules.
+
+    Parameters
+    ----------
+    op_id : str
+        Operation id or generated identifier.
+
+    Returns
+    -------
+    str
+        The id, unchanged.
+
+    Raises
+    ------
+    ValueError
+        If the id fails the pure alphabet rule or Git's rule for a ref path
+        component.
+
+    """
+    validated = wheresat_records.validate_op_id(op_id)
+    reason = stack_record_git.ref_component_rejection(validated)
+    if reason is not None:
+        msg = f"invalid operation id {op_id!r}: {reason}"
+        raise ValueError(msg)
+    return validated
+
+
 def _per_run_namespace(op_id: str) -> str:
     """Return ``refs/wheresat/op/<op-id>``, refusing an op-id that nests.
 
@@ -166,7 +195,7 @@ def _per_run_namespace(op_id: str) -> str:
         could escape the namespace or nest another run inside it.
 
     """
-    return f"{WHERESAT_OPERATION_NAMESPACE}/{wheresat_records.validate_op_id(op_id)}"
+    return f"{WHERESAT_OPERATION_NAMESPACE}/{validate_operation_id(op_id)}"
 
 
 def _slug_parts(repository: str) -> tuple[str, str]:

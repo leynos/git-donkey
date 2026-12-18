@@ -97,6 +97,97 @@ class WheresatUsageError(RuntimeError):
     """
 
 
+class WheresatRequestError(RuntimeError):
+    """A name or choice in a request could not be resolved to immutable IDs.
+
+    Raised by the domain resolution of a run's names. The command adapter maps
+    each subclass to the wording an operator sees, including any command-line
+    option names, so this module's messages stay in domain terms.
+
+    """
+
+
+class DetachedHeadError(WheresatRequestError):
+    """No branch is checked out and the request named none."""
+
+    def __init__(self) -> None:
+        """Record that HEAD is detached and no child branch was named."""
+        super().__init__(
+            "HEAD is detached in the current directory, so no child branch can "
+            "be read from it"
+        )
+
+
+class InvalidBranchNameError(WheresatRequestError):
+    """A requested branch name cannot be carried in a ref path."""
+
+    def __init__(self, branch: str, reason: str) -> None:
+        """Record the refused branch and the reason Git refused it."""
+        self.branch = branch
+        self.reason = reason
+        super().__init__(f"the branch {branch!r} cannot name a branch: {reason}")
+
+
+class NoRemoteError(WheresatRequestError):
+    """No configured remote can name the default branch."""
+
+    def __init__(self) -> None:
+        """Record that the repository configures no remote."""
+        super().__init__("this repository has no remote to name a default branch")
+
+
+class DefaultBranchError(WheresatRequestError):
+    """A remote's default branch could not be named locally."""
+
+    def __init__(self, alias: str, remote: str, detail: str | None = None) -> None:
+        """Record the unreadable or non-symbolic alias and its remote."""
+        self.alias = alias
+        self.remote = remote
+        self.detail = detail
+        if detail is None:
+            message = (
+                f"{alias} is not a symbolic ref, so the default branch of "
+                f"{remote!r} cannot be named locally"
+            )
+        else:
+            message = (
+                f"{alias} could not be read, so the default branch of "
+                f"{remote!r} cannot be named locally: {detail}"
+            )
+        super().__init__(message)
+
+
+class ParentSyntaxError(WheresatRequestError):
+    """A parent pull request is not spelled OWNER/REPOSITORY#NUMBER."""
+
+    def __init__(self, value: str) -> None:
+        """Record the malformed parent spelling."""
+        self.value = value
+        super().__init__(
+            f"a parent pull request must be OWNER/REPOSITORY#NUMBER, not {value!r}"
+        )
+
+
+class RevisionUnresolvedError(WheresatRequestError):
+    """A revision the request named could not be resolved to a commit."""
+
+    def __init__(self, what: str, detail: str) -> None:
+        """Record what was being resolved and the graph's reason."""
+        self.what = what
+        self.detail = detail
+        super().__init__(f"{what} could not be resolved: {detail}")
+
+
+class RevisionUnnameableError(WheresatRequestError):
+    """A revision could not be asked which ref it names."""
+
+    def __init__(self, what: str, detail: str) -> None:
+        """Record what was being named and the graph's reason."""
+        self.what = what
+        self.detail = detail
+        super().__init__(f"{what} could not be named: {detail}")
+
+
 class WheresatCredentialError(WheresatUsageError):
     """No usable GitHub credential, and no way to obtain one without a terminal.
 

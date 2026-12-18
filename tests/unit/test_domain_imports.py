@@ -5,24 +5,33 @@ a repository: a value type or a decision module may read only the standard
 library's pure modules and other pure ``git_donkey`` modules. A module that
 reaches for GitPython, a filesystem, a socket, a subprocess, or the recorder has
 crossed into the adapter layer and belongs in ``stack_store``,
-``stack_writes``, ``wheresat_checkout``, ``wheresat_graph``,
-``wheresat_github``, or ``wheresat``.
+``stack_writes``, ``stack_record_git``, ``wheresat_checkout``,
+``wheresat_graph``, ``wheresat_remote_tracking``, ``wheresat_github``, or
+``wheresat``. ``wheresat_report`` is presentation, deliberately outside the
+pure-module list because JSON serialization and shell quoting sit at the output
+edge.
 
 The check reads each module's source with ``ast`` and considers only imports
 that run at import time — a ``TYPE_CHECKING`` block may name an adapter because
 it is erased before execution. The module list is explicit, so adding a new
 pure module is a deliberate edit here rather than a silent exception.
+``stack_record_git`` is also forbidden for pure modules: it is the Git adapter
+that owns ref paths, encoding, and config-key spelling, so a domain module may
+name its values only through ``stack_records`` or a port. Pure modules also
+name no command-line option: a flag such as ``--parent`` belongs to the command
+adapter, which maps domain errors to option wording.
 """
 
 from __future__ import annotations
 
 import ast
+import re
 import typing as typ
 from pathlib import Path
 
 import pytest
 
-from git_donkey import stack_record_git, stack_records
+from git_donkey import stack_record_git, stack_records, wheresat_records
 
 _PACKAGE = Path(__file__).resolve().parents[2] / "git_donkey"
 
@@ -40,6 +49,8 @@ _FORBIDDEN_ROOTS: typ.Final = frozenset({
     "git_donkey.observability",
     "git_donkey.stack_store",
     "git_donkey.stack_writes",
+    "git_donkey.stack_record_git",
+    "git_donkey.wheresat_remote_tracking",
     "git_donkey.wheresat_graph",
     "git_donkey.wheresat_checkout",
     "git_donkey.wheresat_github",
@@ -54,7 +65,6 @@ _FORBIDDEN_ROOTS: typ.Final = frozenset({
 
 _PURE_MODULES: typ.Final = (
     "stack_records",
-    "stack_record_git",
     "stack_record_ports",
     "wheresat_records",
     "wheresat_errors",
@@ -71,7 +81,6 @@ _PURE_MODULES: typ.Final = (
     "wheresat_deep",
     "wheresat_patches",
     "wheresat_facts",
-    "wheresat_report",
     "wheresat_request",
 )
 
@@ -218,6 +227,10 @@ def test_the_git_adapter_module_holds_the_ref_vocabulary() -> None:
         "LOCAL_BRANCH_PREFIX",
         "REMOTE_TRACKING_PREFIX",
         "BACKUP_REF_PREFIX",
+        "backup_ref",
+        "local_branch_ref",
+        "remote_head_ref",
+        "classify_parent_ref",
         "base_ref_path",
         "tombstone_ref_path",
         "encode_ref_component",
@@ -231,3 +244,34 @@ def test_the_git_adapter_module_holds_the_ref_vocabulary() -> None:
         assert not hasattr(stack_records, name), (
             f"the domain should no longer name {name}"
         )
+    assert not hasattr(wheresat_records, "backup_ref"), (
+        "backup_ref belongs to the Git adapter, not the pure value vocabulary"
+    )
+
+
+_CLI_OPTION: typ.Final = re.compile(r"--[A-Za-z][A-Za-z0-9-]*")
+"""A command-line option spelling, such as ``--record`` or ``--deep``."""
+
+
+def _string_constants(source: str) -> list[str]:
+    """Return every string constant in ``source``, docstrings included."""
+    return [
+        node.value
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ]
+
+
+@pytest.mark.parametrize("module", _PURE_MODULES)
+def test_a_pure_domain_module_names_no_command_line_option(module: str) -> None:
+    """A pure module names no CLI option in code, prose, or comments."""
+    source = (_PACKAGE / f"{module}.py").read_text(encoding="utf-8")
+    strings = _string_constants(source)
+    strings.extend(line.split("#", 1)[1] for line in source.splitlines() if "#" in line)
+
+    found = sorted({option for text in strings for option in _CLI_OPTION.findall(text)})
+
+    assert not found, (
+        f"{module} names command-line option(s) {found}: keep option spelling in "
+        "the command adapter and describe the domain choice neutrally"
+    )

@@ -561,7 +561,7 @@ def _twinned_commits(checked: cabc.Sequence[_Checked]) -> tuple[str, ...]:
     """Return the commits only content comparison names, when it names more than one.
 
     Each of these commits cleared every applicable gate, and every candidate
-    naming one is inferred: a ``--deep`` run matched the commit's content
+    naming one is inferred: a deep run matched the commit's content
     against the target's, which is evidence a report has to state and cannot
     decide on. A commit whose evidence is derived is left out even when the same
     gate set leaves it unable to serve, because one corroborating kind would be

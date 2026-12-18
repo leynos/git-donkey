@@ -1,9 +1,10 @@
-"""The pure wheresat vocabulary owns the operation-id rule.
+"""The pure wheresat vocabulary owns the operation-id alphabet.
 
-An operation id names the per-run evidence namespace, so the rule that decides
-which ids are usable is pure domain logic shared by the command-line check and
-the ref builder. The checks here pin the accepted alphabet and the refusal
-reasons, including the Git ref rules applied below the narrower alphabet.
+An operation id names the per-run evidence namespace, so the pure alphabet rule
+is domain logic shared by the command-line check and the ref builder. The Git
+ref-path rule layered on top is tested with the adapter in
+``test_wheresat_refs.py``. The checks here pin the accepted alphabet and the
+refusal reasons.
 
 Usage
 -----
@@ -39,9 +40,6 @@ def test_a_well_formed_operation_id_is_returned(op_id: str) -> None:
         ("colon:name", "an op-id must start with a letter or digit"),
         ("line\nbreak", "an op-id must start with a letter or digit"),
         ("a" * 65, "in at most 64 characters"),
-        ("a..b", "it holds '..'"),
-        ("a.", "it ends with '.'"),
-        ("a.lock", "a path component ends with '.lock'"),
     ],
 )
 def test_an_operation_id_that_could_escape_a_namespace_is_refused(

@@ -2,7 +2,7 @@
 
 A run may be told its parent, may have one written down, or may have to find
 one, and the order in which it asks is the whole of this module's policy: an
-explicit ``--parent`` first, then the pull request the child's own stack record
+explicitly named parent first, then the pull request the child's own stack record
 names, then the pull request GitHub's own stack records, then the one the
 child's pull request body claims in prose, and last the pull requests
 associated with the child's commits. The rungs are asked in that order because
@@ -17,7 +17,7 @@ questions and answers with what the questions produced, so one walk serves the
 live API and a recorded one, and a suite can drive every rung without a
 network. The port is opened by an opener this module is handed and never by the
 ladder itself, which is what lets a run that was told not to touch the network
-have nothing to open: ``--offline`` and a caller that offered no opener are the
+have nothing to open: an offline request and a caller that offered no opener are the
 two reasons this module reports that it asked no forge anything. The child's
 own record is read through a reader the run hands in the same way, because two
 phases read that record — this ladder, for a parent it may name, and the
@@ -34,7 +34,7 @@ be read, and one whose record supports several readings, are faults of that
 same kind: the claim was made and this run cannot take it up, so walking on
 would report the weakest rung's answer as the one the body's author was after.
 And the association search
-is bounded — by ``--limit`` commits of the child's history and by the ceiling
+is bounded — by the requested limit on the child's history and by the ceiling
 the adapter will ask about — with the bound reported rather than applied
 silently, because "nothing names a boundary" is only an answer from a search
 that saw the whole history (INV-5).
@@ -78,7 +78,7 @@ from git_donkey.wheresat_parent_claims import claimed_parent
 SEARCH_CEILING: typ.Final = 20
 """How many of the child's commits one search may examine.
 
-A ceiling, not a default: ``--limit`` may ask for fewer and not for more. The
+A ceiling, not a default: the search limit may ask for fewer and not for more. The
 adapter carries its own endpoint limit and a test keeps the two equal, so the
 domain clamps its own number and a transport change is not a rule here.
 """
@@ -94,14 +94,14 @@ _TOO_LONG: typ.Final = (
     "the child's history holds more commits than the {window} this run was "
     "willing to examine, so the commit-to-pull-request search did not run: a "
     "search that stopped short cannot say that nothing names a boundary; name "
-    "the parent with --parent"
+    "the parent pull request explicitly"
 )
-"""Refusal for a history longer than ``--limit`` allows the search to walk."""
+"""Refusal for a history longer than the search limit allows the search to walk."""
 
 _TRUNCATED: typ.Final = (
     "the commit-to-pull-request search stopped after {examined} of the child's "
     "commits, so it did not see the whole history: a search that stopped short "
-    "cannot say that nothing names a boundary; name the parent with --parent"
+    "cannot say that nothing names a boundary; name the parent pull request explicitly"
 )
 """Refusal for a search the adapter's own budget stopped."""
 
@@ -135,14 +135,14 @@ def identify_parent(
     """
     opener = reads.opener
     if opener is None or request.offline:
-        # A run offered no opener has nothing to ask through, and one told
-        # ``--offline`` may not ask. Both are decided before any rung is walked,
-        # which includes the strongest rung of all: a parent the user named is
-        # still read from the forge, so a run that may not ask must not answer
-        # ``--parent`` either. The same decision comes before the child's own
-        # record is read, because a question the run never put is not one the
-        # forge failed to answer and a record this run may not act on can name
-        # no parent to it.
+        # A run offered no opener has nothing to ask through, and an offline
+        # request may not ask. Both are decided before any rung is walked,
+        # which includes the strongest rung of all: a named parent is still
+        # read from the forge, so a run that may not ask must not answer an
+        # explicitly named parent either. The same decision comes before the
+        # child's own record is read, because a question the run never put is
+        # not one the forge failed to answer and a record this run may not act
+        # on can name no parent to it.
         return answered(None, "skipped")
     if request.parent is not None:
         return _named(request.parent, opener)
@@ -159,14 +159,14 @@ def _named(
     association search would have run in with them: a run whose checkout names
     no GitHub repository can still answer a question about a pull request the
     user named, because the address was given rather than discovered. It does
-    not override ``--offline``, which is decided above this rung: the pull
+    not override an offline request, which is decided above this rung: the pull
     request is read from the forge like any other, so a run that may not ask
     the forge may not answer this either.
 
     Parameters
     ----------
     identity : stack_records.PullRequestIdentity
-        The pull request ``--parent`` named, or the one the child's record
+        The pull request named by the request, or the one the child's record
         named.
     opener : collections.abc.Callable[[], WheresatGitHub]
         Callable that returns a forge port, which the caller has already
@@ -292,7 +292,8 @@ def _written(
     """Return the parent the child's own record names, if it names one.
 
     A record written after the parent was opened names a pull request, and that
-    address is read exactly as ``--parent`` is: the record is an address the
+    address is read exactly as an explicitly named parent is: the record is an
+    address the
     run's own repository supplied, so a checkout that names no GitHub
     repository of its own can still answer it. A record written at birth names
     a branch instead, and a branch is not a pull request — nothing local says
@@ -330,7 +331,7 @@ def _forge(
     A credential this command cannot find is not an answer about a boundary but
     a question left unasked, so it is reported as a fault with the reasons the
     refusal already names — the two environment variables, the cache, and
-    ``--offline`` — rather than as a usage failure that would put the run's
+    an offline request — rather than as a usage failure that would put the run's
     environment above its evidence: the refusal is Table 3's row, and the exit
     status is the one an unanswered question carries. Catching the credential
     failure here is also what keeps it off the usage path, because the class is
@@ -369,7 +370,7 @@ def _window(
     One commit beyond the bound is asked for, because a window that came back
     exactly full cannot be told from a history that is exactly as long as the
     bound; asking for one more is what makes "the search saw the whole history"
-    a fact rather than an assumption. A ``--limit`` below one is read as one:
+    a fact rather than an assumption. A search limit below one is read as one:
     the option bounds the search, and a search allowed no commits has nothing
     to report but that it examined none.
 
@@ -378,7 +379,7 @@ def _window(
     request : BoundaryRequest
         What the run set out to answer, for the tip the history is read from.
     limit : int
-        Commits the search may examine, from ``--limit``.
+        Commits the search may examine, from the search limit.
     graph : WheresatGraph
         Read-only history questions.
 

@@ -70,7 +70,7 @@ pytestmark = [
 ]
 
 
-_BACKUP_REF: typ.Final = wheresat_records.backup_ref(CHILD)
+_BACKUP_REF: typ.Final = stack_record_git.backup_ref(CHILD)
 """Ref a run advises creating before it replays the child's work."""
 
 _REBASE: typ.Final = ("git", "rebase", "--onto")

@@ -39,6 +39,9 @@ class StackRecordReader(typ.Protocol):
     def read(self, branch: str) -> stack_records.RecordResult:
         """Return the reconciled record for one branch."""
 
+    def anchor_ref(self, branch: str) -> str:
+        """Return the ref path of ``branch``'s anchor, whether or not it exists."""
+
     def anchor(self, branch: str) -> str | None:
         """Return the commit ``branch``'s anchor ref names, if it has one.
 

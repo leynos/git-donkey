@@ -25,7 +25,8 @@ import dataclasses
 import json
 
 from git_donkey import wheresat_report as report
-from git_donkey.wheresat_records import COMMIT_ABBREVIATION, backup_ref
+from git_donkey.stack_record_git import backup_ref
+from git_donkey.wheresat_records import COMMIT_ABBREVIATION
 from tests.unit.test_wheresat_report import (
     _HOSTILE_NAME,
     _established,
