@@ -294,14 +294,21 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         # bypasses the store's own errors — takes back what this call wrote.
         # A conflict from the create-only anchor CAS left nothing of ours to
         # undo, so it is re-raised without touching a concurrent writer's ref.
+        old_tip: str | None = None
         try:
             self._write_anchor(record, expected_old="")
             self._write_configuration(record, values)
-            self._retire_tombstone(record.branch, record.base)
+            old_tip = self._tombstone_tip(record.branch)
+            if old_tip is not None:
+                self._retire_tombstone(record.branch, record.base, old_tip)
         except stack_record_ports.StackRecordConflictError:
             raise
         except (stack_record_ports.StackRecordError, KeyboardInterrupt):
             self._undo_write(record, expected_old="", previous={})
+            if old_tip is not None:
+                # Restore the tombstone only if no writer has replaced it.
+                with contextlib.suppress(stack_record_ports.StackRecordError):
+                    self._preserve_tip(record.branch, old_tip, expected_old="")
             raise
 
     def refresh(self, record: stack_records.StackRecord, expected_old: str) -> None:
@@ -599,11 +606,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         """
         ref = stack_record_git.tombstone_ref_path(branch)
         if expected_old is None:
-            try:
-                previous = self._ref_value(ref)
-            except GitCommandError as exc:
-                msg = f"cannot read the tombstone for {branch!r}: {_git_failure(exc)}"
-                raise stack_record_ports.StackRecordError(msg) from exc
+            previous = self._tombstone_tip(branch)
             if previous is not None and not _is_ancestor(self.repo, previous, tip):
                 self._archive_tombstone(branch, previous)
         arguments = (
@@ -715,33 +718,41 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             self.clear_record(branch)
             return True
 
-    def _retire_tombstone(self, branch: str, base: str) -> None:
-        """Retire the primary tombstone of a branch that now has a live record.
+    def _tombstone_tip(self, branch: str) -> str | None:
+        """Return the primary tombstone's tip, or ``None`` when none exists.
 
-        Deleting happens only after the record has been written, so a create
-        that fails part way through leaves the tombstone in place rather than
-        destroying the only evidence of the previous incarnation. When the old
-        tip is not an ancestor of the new record's base, the create is a new
-        incarnation of the name rather than a continuation of the old one, so
-        the old tip is retained under its generation-qualified ref first and
-        only the primary ref is retired. A deletion Git refuses is raised as
-        the write's own failure, which the create answers by taking its record
-        back: the tombstone is the statement the branch cannot keep both of.
+        Returns
+        -------
+        str | None
+            The tip, or ``None`` when the branch has no tombstone.
 
         Raises
         ------
         stack_record_ports.StackRecordError
-            If Git cannot read, archive, or delete the tombstone.
+            If Git cannot read the tombstone.
 
         """
         ref = stack_record_git.tombstone_ref_path(branch)
         try:
-            old_tip = self._ref_value(ref)
+            return self._ref_value(ref)
         except GitCommandError as exc:
             msg = f"cannot read the tombstone for {branch!r}: {_git_failure(exc)}"
             raise stack_record_ports.StackRecordError(msg) from exc
-        if old_tip is None:
-            return
+
+    def _retire_tombstone(self, branch: str, base: str, old_tip: str) -> None:
+        """Retire the primary tombstone after its create's record is written.
+
+        ``old_tip`` was read under the record lock. A tombstone that is not an
+        ancestor of ``base`` is archived first. A Git refusal is the create's
+        own failure, which takes its record back.
+
+        Raises
+        ------
+        stack_record_ports.StackRecordError
+            If Git cannot archive or delete the tombstone.
+
+        """
+        ref = stack_record_git.tombstone_ref_path(branch)
         if not _is_ancestor(self.repo, old_tip, base):
             self._archive_tombstone(branch, old_tip)
         self._delete_ref(ref, expected_old=old_tip)

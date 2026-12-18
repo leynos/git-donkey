@@ -10268,3 +10268,29 @@ pylint 10.00/10 in both configurations, ambrleaks, skylos), `make typecheck`,
 confirmed over all paths), all exit 0; every touched scoreable Python file
 reports CodeScene 10.00. The replies on the remaining review threads, hosted
 review reconciliation, and PR merge follow after this commit.
+
+### Review remediation, round six (2026-12-18)
+
+CodeRabbit's follow-up on the round-five anchor-rollback thread found that an
+interrupt after `_delete_ref` removes the primary tombstone could leave the
+branch with its new record undone and its tombstone gone. `create` now reads
+the primary tombstone tip under the record lock before retirement and, in its
+rollback path, restores that tip through the same create-only `_preserve_tip`
+write the sweep uses; a competing tombstone is left untouched. The regression
+`test_a_create_interrupted_after_deleting_a_tombstone_restores_it` interrupts
+inside the real deletion and verifies the anchor and values are removed, the
+tombstone is restored, and the branch reads back as absent. The tombstone read
+helper is shared with `_preserve_tip`, keeping `stack_writes.py` at the
+800-line module limit.
+
+Focused validation has passed for the stack-store unit suites, both pylint
+configurations, ruff, and CodeScene 10.00 on both changed files. Full
+sequential commit gates on the final code tree passed: `make build`,
+`make check-fmt`, `make spelling`, `make markdownlint`, `make nixie`,
+`make test-workflow-contracts`, `make lint` (ruff, interrogate 100.0% with
+3903/3903 definitions, pyscn, pylint 10.00/10 in both configurations,
+ambrleaks, skylos), `make typecheck`, `make test` (1970 passed, 46 snapshots),
+and `make crosshair` (9 conditions confirmed over all paths), all exit 0, with
+`typos.toml` unchanged. The code did not change after that run; only this plan
+note's Markdown was updated, and the Markdown gates were rerun on the final
+tree.

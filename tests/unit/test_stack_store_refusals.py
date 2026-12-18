@@ -547,7 +547,10 @@ def test_a_create_interrupted_while_retiring_a_tombstone_removes_what_it_wrote(
     store.preserve_tip(CHILD, base)
 
     def interrupt_retirement(
-        _writer: stack_writes.GitStackRecordWriter, _branch: str, _base: str
+        _writer: stack_writes.GitStackRecordWriter,
+        _branch: str,
+        _base: str,
+        _old_tip: str,
     ) -> None:
         """Stand in for a Ctrl-C during the tombstone's retirement."""
         raise KeyboardInterrupt
@@ -566,6 +569,53 @@ def test_a_create_interrupted_while_retiring_a_tombstone_removes_what_it_wrote(
     assert store.tombstone(CHILD) == base, (
         "the tombstone the interrupted create could not retire still describes it"
     )
+
+
+def test_a_create_interrupted_after_deleting_a_tombstone_restores_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ctrl-C just after the tombstone is deleted must put the tombstone back.
+
+    The create's commit boundary includes retiring the tombstone. If Git has
+    already deleted the primary ref when Ctrl-C arrives, undoing the anchor and
+    values alone would leave the branch unrecorded with its tombstone gone.
+    """
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.preserve_tip(CHILD, base)
+    tombstone_ref = stack_record_git.tombstone_ref_path(CHILD)
+    real_delete = stack_writes.GitStackRecordWriter._delete_ref
+
+    def delete_then_interrupt(
+        writer: stack_writes.GitStackRecordWriter,
+        ref: str,
+        *,
+        expected_old: str | None = None,
+    ) -> None:
+        """Delete ``ref`` for real, then interrupt before retirement returns."""
+        real_delete(writer, ref, expected_old=expected_old)
+        if ref == tombstone_ref:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        stack_writes.GitStackRecordWriter, "_delete_ref", delete_then_interrupt
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        store.create(make_record(CHILD, base))
+
+    assert anchor(repo, CHILD) is None, "the anchor this call created is gone"
+    assert not config_section(repo, CHILD), "and so are the values it wrote"
+    assert store.tombstone(CHILD) == base, (
+        "the tombstone deleted by the interrupted create is restored"
+    )
+    assert isinstance(
+        stack_store.GitStackRecordReader(repo).read(CHILD),
+        stack_records.RecordAbsent,
+    ), "and the branch reads back as having no record at all"
 
 
 def test_a_create_that_cannot_retire_a_tombstone_removes_what_it_wrote(
