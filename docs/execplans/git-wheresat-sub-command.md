@@ -6751,8 +6751,8 @@ record of how. This section is what a later reader cannot recover from the code.
 
 Every discovery in `## Surprises & discoveries` was read against
 `docs/squash-restack-boundary-recovery.md`, `docs/stack-records.md`,
-`docs/adr-004-shared-stack-records.md`, and
-`docs/adr-005-squash-restack-evidence-precedence.md`. Four statements the
+`docs/adrs/adr-0005-shared-stack-records.md`, and
+`docs/adrs/adr-0006-squash-restack-evidence-precedence.md`. Four statements the
 implementation falsified are corrected in the documents themselves — the
 contract, the decision record, the design, and the users' guide — rather than
 amended here:
@@ -6784,8 +6784,9 @@ amended here:
   remedy names the rebase instead.
 
 The trace links under `## Conformance basis` were re-checked row by row against
-the tree at the same time: fourteen of fifteen resolve as written, and
-`REQ-record-refresh` now names the refresh test that exists.
+the tree at the same time: all fifteen rows now resolve after four module
+references were repointed to the modules their tests moved into, and
+`REQ-record-refresh` names the refresh test that exists.
 
 ### What the shape of the work turned out to be
 
@@ -7019,7 +7020,7 @@ quality gates, commit discipline), `docs/documentation-style-guide.md` (prose,
 headings, ADR format, Mermaid), `docs/developers-guide.md` (module boundaries,
 test infrastructure, cassette policy, observability, manual pages),
 `docs/manpages-design.md` (manual-page build contract), and
-`docs/adr-003-python-lint-architecture.md` (lint tiering).
+`docs/adrs/adr-0003-python-lint-architecture.md` (lint tiering).
 
 New upstream artefacts this plan creates, in EP-M1:
 
@@ -7036,13 +7037,13 @@ New upstream artefacts this plan creates, in EP-M1:
   format, the degraded-mode table, and the limits of fork-point and of content
   comparison. It references `docs/stack-records.md` for the record rather than
   restating it.
-- `docs/adr-004-shared-stack-records.md` — the decision record for the
+- `docs/adrs/adr-0005-shared-stack-records.md` — the decision record for the
   contract: why one artefact across three commands, why configuration is
   authoritative and the ref is an anchor, why `git plonk` owns the end of the
   lifecycle, why the flat namespace was kept, and why tombstones preserve the
   tip only.
-- `docs/adr-005-squash-restack-evidence-precedence.md` — the decision record
-  for the evidence model: why evidence is tiered rather than merged, why
+- `docs/adrs/adr-0006-squash-restack-evidence-precedence.md` — the decision
+  record for the evidence model: why evidence is tiered rather than merged, why
   inferred evidence can never establish a boundary, why a lone derived
   candidate cannot either, why refusal is an outcome rather than an error, why
   four exit codes, and why commit-message trailers were rejected.
@@ -7050,18 +7051,18 @@ New upstream artefacts this plan creates, in EP-M1:
 Trace links:
 
 ```plaintext
-REQ-record-format  -> DES-stack-record  -> EP-M2  -> test_stack_records.py::test_parent_values_round_trip_through_render_and_parse
+REQ-record-format  -> DES-stack-record  -> EP-M2  -> test_stack_record_git.py::test_parent_values_round_trip_through_render_and_parse
 REQ-record-birth   -> DES-lifecycle     -> EP-M3  -> git_donkey_stack.feature::"A stacked branch records its parent"
 REQ-record-trunk   -> DES-lifecycle     -> EP-M3  -> git_donkey_stack.feature::"A trunk branch records nothing"
 REQ-record-death   -> DES-lifecycle     -> EP-M4  -> git_plonk_stack.feature::"Deleting a branch leaves a tombstone"
 REQ-record-sweep   -> DES-namespace     -> EP-M4  -> git_plonk_stack.feature::"An orphaned record is swept"
 REQ-record-refresh -> DES-lifecycle     -> EP-M9  -> test_wheresat_record_writes.py::test_a_matching_expectation_refreshes_the_record_in_place
-REQ-identities     -> DES-evidence-model-> EP-M6  -> test_wheresat_policy.py::test_assess_reports_the_boundary_the_evidence_names
-REQ-record-read    -> DES-stack-record  -> EP-M6  -> test_wheresat_policy.py::test_a_record_outranks_computed_evidence_naming_another_commit
+REQ-identities     -> DES-evidence-model-> EP-M6  -> test_wheresat_reporting.py::test_assess_reports_the_boundary_the_evidence_names
+REQ-record-read    -> DES-stack-record  -> EP-M6  -> test_wheresat_policy_precedence.py::test_a_record_outranks_computed_evidence_naming_another_commit
 REQ-integration    -> DES-gates         -> EP-M6  -> test_wheresat_gates.py::test_one_gate_failing_alone_refuses_the_boundary
 REQ-patch-caveat   -> DES-gates         -> EP-M6  -> test_wheresat_properties.py::test_inferred_evidence_never_changes_the_verdict
 REQ-read-only      -> DES-safety        -> EP-M7  -> test_wheresat_read_only.py::TestTheMatrix::test_every_vector_leaves_the_repository_alone
-REQ-fork-point     -> DES-evidence-model-> EP-M8  -> test_wheresat_policy.py::test_two_independent_derived_sources_may_establish
+REQ-fork-point     -> DES-evidence-model-> EP-M8  -> test_wheresat_policy_establish.py::test_two_independent_derived_sources_may_establish
 REQ-refusal        -> DES-gates         -> EP-M8  -> test_wheresat_read_only.py::TestThePathsTheVectorsReach::test_a_refused_run_names_its_gate_and_prints_no_replay_command
 REQ-parent-pr      -> DES-github-adapter-> EP-M10 -> test_wheresat_github.py::test_parent_metadata_contract
 REQ-pr-head        -> DES-evidence-model-> EP-M10 -> git_wheresat.feature::"Established by pull request head"
@@ -7087,12 +7088,14 @@ other document in the repository defines or uses them — so a row reads left to
 right as the requirement, the design section that explains it, the milestone
 that lands it, and a test that would fail if it regressed. The last three rows
 named artefacts EP-M9 and EP-M10 then owed. They are checkable now, and all
-fifteen rows have been checked against the tree rather than read: fourteen
-resolve as written, including both EP-M10 rows, and one needed repointing —
-`REQ-record-refresh`, the EP-M9 row, cited a `test_expected_old` the refresh
-suite never defined, and names the matching-expectation test that pins the
-refresh instead. The reconciliation recorded under Outcomes is what forced that
-pass.
+fifteen rows have been checked against the tree rather than read: all fifteen
+resolve after the four module references were repointed to
+`test_stack_record_git.py`, `test_wheresat_reporting.py`,
+`test_wheresat_policy_precedence.py`, and `test_wheresat_policy_establish.py`,
+including both EP-M10 rows, and `REQ-record-refresh`, the EP-M9 row, was
+corrected from a `test_expected_old` the refresh suite never defined to the
+matching-expectation test that pins the refresh instead. The reconciliation
+recorded under Outcomes is what forced that pass.
 
 ## Verification plan
 
@@ -7658,12 +7661,12 @@ required", with one genuine exception recorded at EP-M3.
 
 **EP-M1 — the specification.** Outcome: `docs/stack-records.md`,
 `docs/squash-restack-boundary-recovery.md`,
-`docs/adr-004-shared-stack-records.md`, and
-`docs/adr-005-squash-restack-evidence-precedence.md` exist and are linked from
-`docs/contents.md`. No code. Requirements: establishes every `REQ-*` identifier
-this plan traces to. Acceptance evidence: `make markdownlint` and `make nixie`
-pass; each design document's `## Verification contract` section names every
-test this plan will create; both ADRs follow the template at
+`docs/adrs/adr-0005-shared-stack-records.md`, and
+`docs/adrs/adr-0006-squash-restack-evidence-precedence.md` exist and are linked
+from `docs/contents.md`. No code. Requirements: establishes every `REQ-*`
+identifier this plan traces to. Acceptance evidence: `make markdownlint` and
+`make nixie` pass; each design document's `## Verification contract` section
+names every test this plan will create; both ADRs follow the template at
 `docs/documentation-style-guide.md:267-316`. Conformance check: the record
 format, the lifecycle, the eight gates, the three tiers, and the four exit
 codes in the documents match this plan exactly. Any divergence is resolved
@@ -9813,8 +9816,8 @@ automatically.
   `OPTIONS`, `EXAMPLES`, and `SEE ALSO`. Every Cyclopts parameter must appear,
   because `tests/unit/test_manpage_sources.py` cross-checks them.
 - `docs/stack-records.md`, `docs/squash-restack-boundary-recovery.md`,
-  `docs/adr-004-shared-stack-records.md`, and
-  `docs/adr-005-squash-restack-evidence-precedence.md`, as described in
+  `docs/adrs/adr-0005-shared-stack-records.md`, and
+  `docs/adrs/adr-0006-squash-restack-evidence-precedence.md`, as described in
   `Conformance basis`.
 
 ## Signposts
@@ -10481,3 +10484,18 @@ Full sequential commit gates passed on the final tree: `make build`,
 all paths), all exit 0, with `typos.toml` unchanged. The first run found only
 Markdown formatting failures in the two changed documents; formatting fixes
 were applied and those two gates were rerun green before commit.
+
+### Assessment remediation (2026-12-18)
+
+The ExecPlan completeness assessment at `ce86585` found two documentation
+traceability omissions: obsolete ADR paths and four stale test-module
+references in the conformance basis. All affected references now name the
+current files: `docs/adrs/adr-0003-python-lint-architecture.md`,
+`docs/adrs/adr-0005-shared-stack-records.md`, and
+`docs/adrs/adr-0006-squash-restack-evidence-precedence.md`, and the four trace
+rows point at `test_stack_record_git.py`, `test_wheresat_reporting.py`,
+`test_wheresat_policy_precedence.py`, and `test_wheresat_policy_establish.py`.
+The reconciliation prose records that all fifteen trace rows resolve after the
+repoints. The proof assessment called the eight CrossHair models substantive
+for their stated finite domains, and the original-issue assessment found the
+reproduced case for issue #216 satisfied.
