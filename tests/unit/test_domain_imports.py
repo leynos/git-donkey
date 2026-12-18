@@ -105,19 +105,20 @@ class _RuntimeImports(ast.NodeVisitor):
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         """Record a from-import as both module and member paths."""
-        if node.level:
-            module = self._resolve_relative(node)
-            if module is None:
-                return
-        elif node.module is not None:
-            module = node.module
-        else:
+        module = self._imported_module(node)
+        if module is None:
             return
         if module:
             self.names.add(module)
             self.names.update(f"{module}.{alias.name}" for alias in node.names)
         else:
             self.names.update(alias.name for alias in node.names)
+
+    def _imported_module(self, node: ast.ImportFrom) -> str | None:
+        """Return the module a from-import names, or ``None`` if it is invalid."""
+        if node.level:
+            return self._resolve_relative(node)
+        return node.module
 
     def _resolve_relative(self, node: ast.ImportFrom) -> str | None:
         """Resolve a relative from-import against this module's package."""

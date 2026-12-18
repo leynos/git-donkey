@@ -7,8 +7,10 @@ workflow with readable examples — the skip that keeps one dirty worktree from
 abandoning the batch, the hard-mode branch rule, dry runs that plan without
 mutating, and the failures that are reported rather than fatal. The record
 lifecycle each finished branch leaves behind is pinned in
-``test_plonk_record_lifecycle.py``. The doubles and builders these tests share
-with the generated batches in ``test_plonk_cleanup_properties.py`` live in
+``test_plonk_record_lifecycle.py``, and the sweep's orphan and tombstone
+housekeeping in ``test_plonk_record_sweep.py``. The doubles and builders these
+tests share with the generated batches in
+``test_plonk_cleanup_properties.py`` live in
 ``plonk_cleanup_helpers``; the adapter's own contract against Git is covered in
 ``test_plonk_worktree_adapter.py``, and the soft pass in
 ``test_plonk_soft_mode.py``.

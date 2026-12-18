@@ -8,9 +8,10 @@ against that checkout and measures what the repository looks like afterwards;
 ``test_wheresat_end_to_end.py`` plonks the parent first, so the same boundary has
 to come back from the tombstone the sweep left behind.
 
-``test_wheresat_record.py`` asks the command to refresh that record instead, and
-so builds a checkout of its own per test rather than sharing one: a record write
-is a change no later test could read the same repository past. The readers here
+``test_wheresat_record.py`` and ``test_wheresat_record_writes.py`` ask the
+command to refresh that record instead, and so build a checkout of its own per
+test rather than sharing one: a record write is a change no later test could
+read the same repository past. The readers here
 and in the record suite's binder take the artefacts back out of Git — the anchor
 ref with ``rev-parse``, the record's values with ``config --list`` — so what the
 suites assert on is the repository, not the run's account of it.

@@ -2,9 +2,10 @@
 
 The cleanup workflow is exercised three ways over: ``test_plonk_cleanup.py``
 pins the contract with readable one- and two-candidate examples,
-``test_plonk_record_lifecycle.py`` pins what the writes around a finished
-branch owe each other, and ``test_plonk_cleanup_properties.py`` generalises the
-same rules over generated batches. All three compose one Git double and, where
+``test_plonk_record_lifecycle.py`` and ``test_plonk_record_sweep.py`` pin what
+the writes and housekeeping around a finished branch owe each other, and
+``test_plonk_cleanup_properties.py`` generalises the same rules over generated
+batches. All three compose one Git double and, where
 a record write is asserted, one stack record double, so the rules the doubles
 enforce — hard mode deletes a branch only once its worktree is gone and only
 after its tip has been preserved — hold for every example and every generated

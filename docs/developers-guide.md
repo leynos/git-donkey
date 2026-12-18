@@ -986,11 +986,13 @@ and adds only what a record and a tombstone need. On the unit side,
 `tests/unit/test_plonk_selection.py` covers selection,
 `tests/unit/test_plonk_cleanup.py` the completed cleanup workflow,
 `tests/unit/test_plonk_record_lifecycle.py` the record lifecycle each finished
-branch leaves behind, and `tests/unit/test_plonk_worktree_adapter.py` the
-worktree adapter against real Git; `tests/unit/test_plonk_soft_mode.py` covers
-the soft pass and `tests/unit/test_cli_plonk.py` the CLI flags. The split
-exists because it runs along the production boundaries each module verifies and
-keeps every module below CodeScene's Low Cohesion threshold of four.
+branch leaves behind, `tests/unit/test_plonk_record_sweep.py` the sweep's
+orphan and tombstone housekeeping, and
+`tests/unit/test_plonk_worktree_adapter.py` the worktree adapter against real
+Git; `tests/unit/test_plonk_soft_mode.py` covers the soft pass and
+`tests/unit/test_cli_plonk.py` the CLI flags. The split exists because it runs
+along the production boundaries each module verifies and keeps every module
+below CodeScene's Low Cohesion threshold of four.
 
 ## Manual pages
 

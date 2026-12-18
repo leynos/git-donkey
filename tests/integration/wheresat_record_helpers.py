@@ -1,8 +1,10 @@
-"""Trace the stack-record write one ``git wheresat --record`` run performed.
+"""Shared helpers for the ``git wheresat --record`` integration suites.
 
 Each checkout these tests build was itself stacked with ``git donkey``, which
 writes a birth record and records that write under the same operation, so a
-run's trace is sliced out of the recorder rather than read whole.
+run's trace is sliced out of the recorder rather than read whole. The record
+suites also share the command invocation and the read-back of the record it
+writes, so both suites name the same operation rather than restating it.
 """
 
 from __future__ import annotations
@@ -10,11 +12,20 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
+import pytest
+
+from git_donkey import stack_records, stack_store, wheresat
+from tests.integration.wheresat_helpers import CHILD, run_wheresat_in
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from git_donkey import observability
-    from tests.integration.wheresat_helpers import WheresatRun
+    from tests.integration.wheresat_helpers import (
+        Where,
+        WheresatRun,
+        WheresatScenario,
+    )
     from tests.observability_helpers import RecordingRecorder
 
 _RECORD_OPERATION: typ.Final[observability.Operation] = "stack_record_write"
@@ -83,3 +94,60 @@ def traced(
         ),
     )
     return reported, trace
+
+
+def run_record(
+    scenario: WheresatScenario,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    expected: str | None = None,
+    where: Where = "worktree",
+) -> WheresatRun:
+    """Run ``--record`` with an optional expectation, and return what it reported.
+
+    Parameters
+    ----------
+    scenario : WheresatScenario
+        Checkout the command is run in.
+    capsys : pytest.CaptureFixture[str]
+        Capture fixture the command's streams are read from.
+    expected : str | None, optional
+        Commit expected to be at the anchor ref, if any.
+    where : Where, optional
+        Which checkout the command is run from.
+
+    Returns
+    -------
+    WheresatRun
+        The run's streams, status, and machine-readable envelope.
+
+    """
+    return run_wheresat_in(
+        scenario,
+        wheresat.WheresatOptions(record=True, expected_old=expected),
+        capsys,
+        where=where,
+    )
+
+
+def stored_record(scenario: WheresatScenario) -> stack_records.StackRecord:
+    """Return the child's record as the store reads it back.
+
+    Parameters
+    ----------
+    scenario : WheresatScenario
+        Checkout whose child record is read.
+
+    Returns
+    -------
+    stack_records.StackRecord
+        The record stored for the scenario's child branch.
+
+    """
+    with scenario.repo() as repo:
+        result = stack_store.GitStackRecordReader(repo).read(CHILD)
+    match result:
+        case stack_records.StackRecord() as record:
+            return record
+        case other:
+            pytest.fail(f"expected {CHILD!r} to hold a record, got {other!r}")

@@ -10,7 +10,8 @@ the state the refused call left, and which of the two errors it reported.
 The writer's ordinary behaviour is in ``test_stack_store.py``, the answers a
 read gives in ``test_stack_store_reads.py``, and the sweep and the prune — the
 other two calls that clear what a deleted branch left behind — in
-``test_stack_store_clearing.py``.
+``test_stack_store_clearing.py``, with their tombstone guards in
+``test_stack_store_tombstones.py``.
 """
 
 from __future__ import annotations

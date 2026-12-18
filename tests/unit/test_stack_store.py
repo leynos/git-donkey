@@ -14,8 +14,9 @@ The pure format and its reconciliation rules are covered in
 ``test_stack_records.py``, and the interleavings of these operations in
 ``tests/integration/test_stack_record_lifecycle.py``. The answers a read gives
 are in ``test_stack_store_reads.py``, what Git leaves behind when it refuses a
-write in ``test_stack_store_refusals.py``, and the sweep and the prune — which
-clear what a deleted branch left behind — in ``test_stack_store_clearing.py``.
+write in ``test_stack_store_refusals.py``, the sweep and the prune — which
+clear what a deleted branch left behind — in ``test_stack_store_clearing.py``,
+and the guards around a tombstone write in ``test_stack_store_tombstones.py``.
 """
 
 from __future__ import annotations

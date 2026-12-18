@@ -715,9 +715,11 @@ Stop and escalate rather than improvising when any of these is reached.
     brought `wheresat.py` back under the 800-line module cap, and the two writes
     are one subject rather than two branches of the workflow.
   - Acceptance evidence, written after the production files and green over them:
-    `tests/integration/test_wheresat_record.py`, thirteen tests — the five cases
-    of INV-7 as one test each (anchor absent and re-created; anchor present with
-    no expectation; present with a matching one; present with a mismatched one;
+    `tests/integration/test_wheresat_record.py` and its split companion
+    `tests/integration/test_wheresat_record_writes.py`, thirteen tests — the
+    five cases of INV-7 as one test each (anchor absent and re-created; anchor
+    present with no expectation; present with a matching one; present with a
+    mismatched one;
     and a run whose result was unresolved), the property that generalizes those
     five rather than resting on them, and four that keep them from passing
     vacuously: a boundary no record attests is never written back, a record the
@@ -7046,7 +7048,7 @@ REQ-record-birth   -> DES-lifecycle     -> EP-M3  -> git_donkey_stack.feature::"
 REQ-record-trunk   -> DES-lifecycle     -> EP-M3  -> git_donkey_stack.feature::"A trunk branch records nothing"
 REQ-record-death   -> DES-lifecycle     -> EP-M4  -> git_plonk_stack.feature::"Deleting a branch leaves a tombstone"
 REQ-record-sweep   -> DES-namespace     -> EP-M4  -> git_plonk_stack.feature::"An orphaned record is swept"
-REQ-record-refresh -> DES-lifecycle     -> EP-M9  -> test_wheresat_record.py::test_a_matching_expectation_refreshes_the_record_in_place
+REQ-record-refresh -> DES-lifecycle     -> EP-M9  -> test_wheresat_record_writes.py::test_a_matching_expectation_refreshes_the_record_in_place
 REQ-identities     -> DES-evidence-model-> EP-M6  -> test_wheresat_policy.py::test_assess_reports_the_boundary_the_evidence_names
 REQ-record-read    -> DES-stack-record  -> EP-M6  -> test_wheresat_policy.py::test_a_record_outranks_computed_evidence_naming_another_commit
 REQ-integration    -> DES-gates         -> EP-M6  -> test_wheresat_gates.py::test_one_gate_failing_alone_refuses_the_boundary
@@ -7415,11 +7417,12 @@ with an expected-old object ID, never silently overwritten. All three commands
 write through `stack_store`, so this is checked once for all of them. Domain:
 ref absent; present with matching expectation; present with mismatched
 expectation; present with no expectation; and a run whose result was
-`Unresolved`. Artefact: `tests/integration/test_wheresat_record.py`. Evidence:
-the ref value after each case, read with `git rev-parse`. Non-vacuity: include
-the case that legitimately updates the ref, so the test distinguishes "always
-refuses" from "refuses correctly". The negative control is a mutant that omits
-the expected-old argument.
+`Unresolved`. Artefact: `tests/integration/test_wheresat_record.py` and
+`tests/integration/test_wheresat_record_writes.py`. Evidence: the ref value
+after each case, read with `git rev-parse`. Non-vacuity: include the case that
+legitimately updates the ref, so the test distinguishes "always refuses" from
+"refuses correctly". The negative control is a mutant that omits the
+expected-old argument.
 
 **INV-8 — a reported boundary is durable.** Obligation: when the result is
 `Established`, the boundary commit is reachable from at least one ref that
@@ -7846,7 +7849,8 @@ refresh the shared record through `stack_store`, with the create-only and
 expected-old semantics of INV-7, and write nothing else. The users' guide
 explains when to refresh, and why a birth record goes stale after a later
 parent integration. Requirements: REQ-record-refresh. Acceptance evidence:
-`tests/integration/test_wheresat_record.py` passes all thirteen tests that
+`tests/integration/test_wheresat_record.py` and
+`tests/integration/test_wheresat_record_writes.py` pass all thirteen tests that
 state INV-7 — the five cases, the property over the space of pairs those cases
 are examples of, and four that keep the five from passing vacuously. What each
 one holds is under the Progress entry; that the suite states the invariant as a
@@ -7877,10 +7881,11 @@ anchor carries it rather than the configuration. The command's writing surface
 moved to `git_donkey/wheresat_writes.py`, and the usage error to
 `git_donkey/wheresat_errors.py`, so `wheresat.py` stays under the 800-line
 module cap and the writer is built inside the method that needs it (see the
-Decision log). Delivered: `tests/integration/test_wheresat_record.py`, the
-amended `tests/integration/features/git_wheresat_record.feature` with its
-binder, the `anchor` read pinned in `tests/unit/test_stack_store_reads.py`, and
-the users'-guide and developers'-guide entries. See the Progress entry for the
+Decision log). Delivered: `tests/integration/test_wheresat_record.py` and
+`tests/integration/test_wheresat_record_writes.py`, the amended
+`tests/integration/features/git_wheresat_record.feature` with its binder, the
+`anchor` read pinned in `tests/unit/test_stack_store_reads.py`, and the
+users'-guide and developers'-guide entries. See the Progress entry for the
 counts and the Surprises for the two findings that shaped it.
 
 **EP-M10 — GitHub evidence, machine-readable output, and the behavioural
@@ -10167,7 +10172,15 @@ ADR-0005 texts were updated for the generation namespace and selection rule.
   comparison, fixed commit dates, namespace selection, and record trace helpers
   moved into shared test helpers. `wheresat_parent_claims` joins the
   pure-module architecture check, and `docs/repository-layout.md` names both
-  new modules.
+  new modules. The hosted CodeScene gate then flagged three test modules for
+  Low Cohesion and one helper for a Complex Method: the record, clearing, and
+  plonk-lifecycle suites split along their existing seams into
+  `tests/integration/test_wheresat_record_writes.py`,
+  `tests/unit/test_stack_store_tombstones.py`, and
+  `tests/unit/test_plonk_record_sweep.py`, while `_RuntimeImports` gained
+  `_imported_module` so its from-import visitor stays below the complexity
+  threshold. All six test modules and their shared record helper score 10.00
+  under local `cs check`, with snapshot names unchanged.
 
 Gate evidence on the working tree before commit: `make build`, `check-fmt`,
 `markdownlint`, `spelling`, `nixie`, `test-workflow-contracts`, `lint` (ruff,

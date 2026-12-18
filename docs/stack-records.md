@@ -321,13 +321,13 @@ record, or a primary tombstone — that the records whose branch has gone are
 exactly the orphans the store reports, and that the subset invariant still
 holds. Retained generation tombstones are archived evidence outside that
 exclusivity check and may coexist with either state; the generation retention
-tests in `test_stack_store.py` and `test_stack_store_clearing.py` cover their
-creation and expiry. Its `start` rule reaches a tombstone, a refresh, and an
-orphan before the first step is generated, because the generator does not reach
-them reliably: a generated step draws one of a subset of the enabled rules, and
-over twenty runs a refresh was reached in fifteen of them. The negative control
-is a record written beside a tombstone by hand, which the exclusivity check
-must reject.
+tests in `test_stack_store.py`, `test_stack_store_clearing.py`, and
+`test_stack_store_tombstones.py` cover their creation and expiry. Its `start`
+rule reaches a tombstone, a refresh, and an orphan before the first step is
+generated, because the generator does not reach them reliably: a generated step
+draws one of a subset of the enabled rules, and over twenty runs a refresh was
+reached in fifteen of them. The negative control is a record written beside a
+tombstone by hand, which the exclusivity check must reject.
 
 The four ways a record write is refused — the store's conflict class, its base
 error, the ``ValueError`` its ref-path validation raises, and an unwrapped
