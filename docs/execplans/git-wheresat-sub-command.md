@@ -10394,9 +10394,9 @@ CrossHair target and the ExecPlan status were documented, and
 - **One pure operation-id rule.** `validate_op_id()` moved from
   `git_donkey/wheresat_refs.py` to the pure `git_donkey/wheresat_records.py`,
   where it applies the narrow op-id alphabet and then
-  `stack_record_git.ref_component_rejection()`;
-  `wheresat_refs.validate_op_id()` delegates to it, and
-  `wheresat_request.validate_op_id()` calls the pure rule directly.
+  `stack_record_git.ref_component_rejection()`. The per-run namespace builder in
+  `wheresat_refs` and `wheresat_request.validate_op_id()` call the pure rule
+  directly, so no wrapper remains in the adapter.
 - **Shared ref prefixes.** `LOCAL_BRANCH_PREFIX`, `REMOTE_TRACKING_PREFIX`, and
   `BACKUP_REF_PREFIX` now live in `git_donkey/stack_record_git.py`, and
   `wheresat_records`, `wheresat_heads`, and `wheresat_request` import them

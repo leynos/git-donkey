@@ -29,9 +29,9 @@ semantics are written once for all three commands rather than re-derived here.
 Every value that reaches a ref path is validated first. A branch name and both
 components of a repository slug pass through
 :func:`git_donkey.stack_record_git.validate_ref_component`, and an operation id
-through :func:`validate_op_id`, which is stricter because an id that nested a
-namespace inside another run's would be deleted mid-fetch when the outer run
-released its own.
+through :func:`git_donkey.wheresat_records.validate_op_id`, which is stricter
+because an id that nested a namespace inside another run's would be deleted
+mid-fetch when the outer run released its own.
 
 See ``docs/execplans/git-wheresat-sub-command.md`` for the idempotence and
 recovery rules these namespaces implement.
@@ -146,35 +146,6 @@ def parent_head_ref(identity: stack_records.PullRequestIdentity) -> EvidenceRef:
     return EvidenceRef(f"{_CACHE_NAMESPACE}/{owner}/{name}/{identity.number}")
 
 
-def validate_op_id(op_id: str) -> str:
-    """Return ``op_id``, refusing one that may not name a run's namespace.
-
-    Delegates to :func:`git_donkey.wheresat_records.validate_op_id`, which
-    states the rule the run's request check shares, so the ref builder and the
-    command-line check cannot disagree about which ids are refused.
-
-    Parameters
-    ----------
-    op_id : str
-        Operation id from ``--op-id``, or a generated identifier.
-
-    Returns
-    -------
-    str
-        The id, unchanged.
-
-    Raises
-    ------
-    ValueError
-        If the id is empty, longer than 64 characters, holds a character
-        outside letters, digits, dots, hyphens, and underscores, does not
-        start with a letter or digit, or is not a name Git accepts as a ref
-        path component.
-
-    """
-    return wheresat_records.validate_op_id(op_id)
-
-
 def _per_run_namespace(op_id: str) -> str:
     """Return ``refs/wheresat/op/<op-id>``, refusing an op-id that nests.
 
@@ -195,7 +166,7 @@ def _per_run_namespace(op_id: str) -> str:
         could escape the namespace or nest another run inside it.
 
     """
-    return f"{WHERESAT_OPERATION_NAMESPACE}/{validate_op_id(op_id)}"
+    return f"{WHERESAT_OPERATION_NAMESPACE}/{wheresat_records.validate_op_id(op_id)}"
 
 
 def _slug_parts(repository: str) -> tuple[str, str]:

@@ -321,12 +321,13 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   namespaces — `refs/wheresat/op/<op-id>/` for one run's own fetches,
   `refs/wheresat/parent-head/<owner>/<repo>/<n>`, and
   `refs/wheresat/boundary/<branch>` for a boundary no other ref reaches — plus
-  the `WheresatRefWriter` protocol and the `GitWheresatRefWriter` adapter. Its
-  `validate_op_id()` delegates to `wheresat_records` so the ref builder and the
-  command-line check apply one pure rule. `release()` deletes the per-run
-  namespace and nothing else, and the run calls it from a `finally` block; the
-  namespace is never swept wholesale, because refs live in the common ref store
-  and every worktree of a checkout shares `refs/wheresat/`.
+  the `WheresatRefWriter` protocol and the `GitWheresatRefWriter` adapter. The
+  ref builder validates operation ids through
+  `wheresat_records.validate_op_id()` so the ref builder and the command-line
+  check apply one pure rule. `release()` deletes the per-run namespace and
+  nothing else, and the run calls it from a `finally` block; the namespace is
+  never swept wholesale, because refs live in the common ref store and every
+  worktree of a checkout shares `refs/wheresat/`.
 - `git_donkey.wheresat_writes` is the command's complete writing surface: the
   three things a run can change — the parent head it fetched into the durable
   cache ref, the ref that keeps a reported boundary from being collected, and
