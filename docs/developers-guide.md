@@ -474,12 +474,13 @@ the behavioural contracts callers rely on are:
   the fetch after a cache miss, an accepted `--record` refresh, or boundary
   retention. An unresolved refresh or an already durable boundary needs no
   writer for that step.
-- `git plonk`'s hard cleanup is the only entry point that sweeps orphaned
-  records and prunes expired tombstones, through
+- Every completed `git plonk` cleanup run other than `--soft` (the default and
+  hard modes) sweeps orphaned records and prunes expired tombstones, through
   `StackRecordWriter.sweep_outcome` (and its `preview_outcome` dry-run
-  counterpart) and `prune`; `sweep` remains the rescued-name projection. The
-  sweep revalidates a branch at its mutation boundary, while the dry run uses
-  the same read-only disposition check without writing.
+  counterpart) and `prune`; `sweep` remains the rescued-name projection. A dry
+  run uses the same read-only disposition check and expiry listing without
+  writing, while `--soft` leaves the stack namespace untouched. The sweep
+  revalidates a branch at its mutation boundary.
 
 See [the stack-record design](stack-records.md) and
 [ADR-005](adrs/adr-0005-shared-stack-records.md) for the record's shape,

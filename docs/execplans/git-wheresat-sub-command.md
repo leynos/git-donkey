@@ -11188,3 +11188,37 @@ could fail to force an indeterminate result.
   `make crosshair` (9 conditions confirmed over all paths). Local CodeScene
   reports 10.00 for `git_donkey/wheresat_facts.py`. Only `wheresat_facts.py`
   and its fault-tier test module changed in this repair.
+
+### Review and CodeScene repair, round twelve (2026-12-19)
+
+Formal review `6424751045` at `d974eec` returned `CHANGES_REQUESTED` with three
+minor findings, and the hosted CodeScene check failed
+`tests/unit/test_wheresat_facts_merge_faults.py` at 9.38 for code duplication.
+All three findings and the CodeScene finding are addressed.
+
+- **Duplicated fault fixtures and cases are consolidated.**
+  `_FailingRangeListing` now accepts the failing unfiltered call number and
+  failure message, replacing the separate `_FailingPrefixListing`. The untiered
+  ancestry cases share `_untiered_ancestry_fault`, and the overlapping
+  recorded-from and landing cases run through one parametrized test rather than
+  two near-identical test functions. Local CodeScene reports 10.00 for the test
+  module.
+- **Observation interfaces document their parameters.** The public
+  `observe_assessment`, `observe_parent`, and `observe_collection` functions in
+  `git_donkey.wheresat_observation` now have NumPy-style `Parameters` sections
+  describing the accepted assessment, parent-identification, and rung-outcome
+  values. Local CodeScene reports 10.00 for the module.
+- **Plonk housekeeping scope is accurate.** `docs/developers-guide.md` now
+  states that every completed `git plonk` cleanup run other than `--soft`
+  sweeps orphaned records and prunes expired tombstones, that a dry run
+  performs the read-only disposition and expiry checks without writing, and that
+  `--soft` leaves the stack namespace untouched.
+- **Validation.** Full sequential local gates pass on CPython 3.13.13:
+  `make build`, `make check-fmt` (317 files formatted; 32 Markdown files
+  unchanged), `make spelling`, `make markdownlint` (32 files, 0 issues),
+  `make nixie`, `make test-workflow-contracts`, `make lint` (ruff clean;
+  interrogate 4205/4205 = 100%; pyscn clean; Pylint 10.00/10 on both configs;
+  ambrleaks clean; skylos gate passed), `make typecheck` (`ty` 0.0.79, all
+  checks passed), `make test` (2095 passed, 48 snapshots, 222 warnings), and
+  `make crosshair` (9 conditions confirmed over all paths). CodeScene reports
+  10.00 for both changed Python modules.

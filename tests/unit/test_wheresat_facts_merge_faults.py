@@ -47,6 +47,7 @@ _PREFIX_LISTING_CALL: typ.Final = 2
 """Call number of the prefix scan's unfiltered range listing."""
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
     from git_donkey import wheresat_ports
@@ -121,19 +122,26 @@ class _FailingAncestry:
 
 
 class _FailingRangeListing:
-    """Graph double whose first unfiltered range listing fails per commit.
+    """Graph double whose unfiltered range listing fails per commit.
 
     The first unfiltered call for a commit is the replay range listing; the
-    second is the prefix scan. Failing only the first leaves the prefix scan
-    able to report its own fault without duplicating this one.
+    second is the prefix scan. ``call`` selects which one fails, leaving the
+    other able to report its own fault without duplicating this one.
     """
 
     def __init__(
-        self, inner: wheresat_ports.WheresatGraph, failing: tuple[str, ...]
+        self,
+        inner: wheresat_ports.WheresatGraph,
+        failing: tuple[str, ...],
+        *,
+        call: int = 1,
+        message: str = "range listing failed",
     ) -> None:
-        """Wrap ``inner`` and fail the first range listing for ``failing``."""
+        """Wrap ``inner`` and fail the configured unfiltered listing call."""
         self._inner = inner
         self._failing = frozenset(failing)
+        self._call = call
+        self._message = message
         self._unfiltered: dict[str, int] = {}
 
     def __getattr__(self, name: str) -> object:
@@ -147,13 +155,12 @@ class _FailingRangeListing:
         *,
         not_reachable_from: str | None = None,
     ) -> tuple[str, ...]:
-        """Fail the first unfiltered listing for a configured commit."""
+        """Fail the configured unfiltered listing for a selected commit."""
         if not_reachable_from is None and exclude in self._failing:
             calls = self._unfiltered.get(exclude, 0) + 1
             self._unfiltered[exclude] = calls
-            if calls == 1:
-                msg = "range listing failed"
-                raise WheresatGraphError(msg)
+            if calls == self._call:
+                raise WheresatGraphError(self._message)
         return self._inner.commits_in_range(
             exclude, include, not_reachable_from=not_reachable_from
         )
@@ -179,51 +186,51 @@ class _FailingTree:
         return self._inner.tree_of(rev)
 
 
-class _FailingPrefixListing:
-    """Graph double whose second unfiltered range listing fails per commit.
-
-    The replay-range listing is the first unfiltered call for a commit; the
-    prefix scan's listing is the second. Failing only the second leaves the
-    replay range intact and makes the prefix scan report its own fault.
-    """
-
-    def __init__(
-        self, inner: wheresat_ports.WheresatGraph, failing: tuple[str, ...]
-    ) -> None:
-        """Wrap ``inner`` and fail the prefix listing for ``failing`` commits."""
-        self._inner = inner
-        self._failing = frozenset(failing)
-        self._unfiltered: dict[str, int] = {}
-
-    def __getattr__(self, name: str) -> object:
-        """Return an attribute the wrapped graph answers."""
-        return getattr(self._inner, name)
-
-    def commits_in_range(
-        self,
-        exclude: str,
-        include: str,
-        *,
-        not_reachable_from: str | None = None,
-    ) -> tuple[str, ...]:
-        """Fail the prefix listing while leaving the range listing intact."""
-        if not_reachable_from is None and exclude in self._failing:
-            calls = self._unfiltered.get(exclude, 0) + 1
-            self._unfiltered[exclude] = calls
-            if calls == _PREFIX_LISTING_CALL:
-                msg = "prefix listing failed"
-                raise WheresatGraphError(msg)
-        return self._inner.commits_in_range(
-            exclude, include, not_reachable_from=not_reachable_from
-        )
-
-
 @dataclasses.dataclass(frozen=True, slots=True)
 class _RequestOverrides:
     """Optional request fields a case overrides over the squash shape."""
 
     recorded_from: str | None = None
     target: str | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _UntieredAncestryCase:
+    """Facts needed to check one untiered ancestry-failure case."""
+
+    candidates: tuple[
+        wheresat_records.AttestedCandidate | wheresat_records.InferredCandidate, ...
+    ]
+    child_tip: str
+    failed_pair: tuple[str, str]
+    label: str
+    overrides: _RequestOverrides | None = None
+
+
+def _untiered_ancestry_fault(
+    shape: _SquashedParent, case: _UntieredAncestryCase
+) -> Fault:
+    """Assemble a failing ancestry case and assert it stays untiered."""
+    graph = _FailingAncestry(
+        wheresat_graph.GitWheresatGraph(shape.repo),
+        failing={case.failed_pair},
+    )
+    collected = _collected_with(
+        dataclasses.replace(shape, graph=graph),
+        case.candidates,
+        child_tip=case.child_tip,
+        overrides=case.overrides,
+    )
+    spec = _CaseSpec(
+        case.label,
+        "ancestry query failed",
+        "ancestry",
+        inferred=False,
+        expected_tier=None,
+    )
+    fault = _assert_indeterminate(collected, spec)
+    assert fault.tier is None, f"the {case.label} fault stays untiered"
+    return fault
 
 
 def _collected_with(
@@ -353,7 +360,6 @@ def _build_case(
     graph_type = {
         "merge": _FailingMergeListing,
         "patch": _FailingPatchIdentifier,
-        "prefix": _FailingPrefixListing,
     }
     tip = shape.boundary
     inferred: str | None = None
@@ -373,6 +379,13 @@ def _build_case(
             graph = _FailingAncestry(inner, failing={(failing_commit, tip)})
         case "range":
             graph = _FailingRangeListing(inner, failing=(failing_commit,))
+        case "prefix":
+            graph = _FailingRangeListing(
+                inner,
+                failing=(failing_commit,),
+                call=_PREFIX_LISTING_CALL,
+                message="prefix listing failed",
+            )
         case _:
             failing = (f"{shape.landed}^",) if spec.landing else (failing_commit,)
             graph = graph_type[spec.kind](inner, failing=failing)
@@ -597,79 +610,51 @@ def test_a_tree_fault_carries_the_candidate_tier(
 def test_a_shared_landing_ancestry_fault_stays_untiered(tmp_path: Path) -> None:
     """A shared landing query has no candidate tier and stays conservative."""
     shape = _squashed_parent(tmp_path)
-    graph = _FailingAncestry(
-        wheresat_graph.GitWheresatGraph(shape.repo),
-        failing={(shape.landed, shape.target)},
-    )
-    collected = _collected_with(
-        dataclasses.replace(shape, graph=graph),
+    case = _UntieredAncestryCase(
         (_attested(shape.boundary),),
-        child_tip=shape.boundary,
-    )
-    spec = _CaseSpec(
+        shape.boundary,
+        (shape.landed, shape.target),
         "shared landing ancestry",
-        "ancestry query failed",
-        "ancestry",
-        inferred=False,
-        expected_tier=None,
     )
 
-    fault = _assert_indeterminate(collected, spec)
-    assert fault.tier is None, (
-        "a shared landing fault is not tied to any candidate's evidence tier"
-    )
+    _untiered_ancestry_fault(shape, case)
 
 
-def test_an_overlapping_recorded_from_question_stays_untiered(
-    tmp_path: Path,
-) -> None:
-    """An inferred candidate sharing recorded_from cannot tier that shared query."""
-    shape = _squashed_parent(tmp_path)
+def _recorded_from_overlap(shape: _SquashedParent) -> _UntieredAncestryCase:
+    """Build the inferred-candidate case sharing the recorded-from question."""
     tip = _commit_above(shape, "lead.txt", "lead")
-    graph = _FailingAncestry(
-        wheresat_graph.GitWheresatGraph(shape.repo),
-        failing={(shape.boundary, tip)},
-    )
-    collected = _collected_with(
-        dataclasses.replace(shape, graph=graph),
+    return _UntieredAncestryCase(
         (_inferred(shape.boundary),),
-        child_tip=tip,
-        overrides=_RequestOverrides(recorded_from=shape.boundary),
-    )
-    spec = _CaseSpec(
+        tip,
+        (shape.boundary, tip),
         "overlapping recorded-from ancestry",
-        "ancestry query failed",
-        "ancestry",
-        inferred=False,
-        expected_tier=None,
-    )
-
-    fault = _assert_indeterminate(collected, spec)
-    assert fault.tier is None, (
-        "a pair used by the shared recorded-from query stays untiered"
+        _RequestOverrides(recorded_from=shape.boundary),
     )
 
 
-def test_an_overlapping_landing_question_stays_untiered(tmp_path: Path) -> None:
-    """An inferred candidate sharing the landing pair cannot tier that shared query."""
-    shape = _squashed_parent(tmp_path)
-    graph = _FailingAncestry(
-        wheresat_graph.GitWheresatGraph(shape.repo),
-        failing={(shape.landed, shape.landed)},
-    )
-    collected = _collected_with(
-        dataclasses.replace(shape, graph=graph),
+def _landing_overlap(shape: _SquashedParent) -> _UntieredAncestryCase:
+    """Build the inferred-candidate case sharing the landing question."""
+    return _UntieredAncestryCase(
         (_inferred(shape.landed),),
-        child_tip=shape.landed,
-        overrides=_RequestOverrides(target=shape.landed),
-    )
-    spec = _CaseSpec(
+        shape.landed,
+        (shape.landed, shape.landed),
         "overlapping landing ancestry",
-        "ancestry query failed",
-        "ancestry",
-        inferred=False,
-        expected_tier=None,
+        _RequestOverrides(target=shape.landed),
     )
 
-    fault = _assert_indeterminate(collected, spec)
-    assert fault.tier is None, "a pair used by the shared landing query stays untiered"
+
+@pytest.mark.parametrize(
+    "make_case",
+    [
+        pytest.param(_recorded_from_overlap, id="recorded-from"),
+        pytest.param(_landing_overlap, id="landing"),
+    ],
+)
+def test_an_overlapping_shared_question_stays_untiered(
+    tmp_path: Path,
+    make_case: cabc.Callable[[_SquashedParent], _UntieredAncestryCase],
+) -> None:
+    """An inferred candidate sharing a query cannot tier that shared query."""
+    shape = _squashed_parent(tmp_path)
+
+    _untiered_ancestry_fault(shape, make_case(shape))

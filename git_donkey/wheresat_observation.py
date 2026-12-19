@@ -59,7 +59,15 @@ not answer is recorded as ``unavailable``.
 
 
 def observe_assessment(assessment: wheresat_records.Assessment) -> None:
-    """Record the bounded observation for a completed assessment."""
+    """Record the bounded observation for a completed assessment.
+
+    Parameters
+    ----------
+    assessment : wheresat_records.Assessment
+        Assessment whose verdict type selects the bounded outcome and verdict
+        word: established, unresolved, or indeterminate.
+
+    """
     observability.get_recorder().record(
         observability.Observation(
             operation=_ASSESSMENT,
@@ -70,7 +78,15 @@ def observe_assessment(assessment: wheresat_records.Assessment) -> None:
 
 
 def observe_parent(identified: ParentIdentification) -> None:
-    """Record the ladder's answer about the parent, once per walk."""
+    """Record the ladder's answer about the parent, once per walk.
+
+    Parameters
+    ----------
+    identified : ParentIdentification
+        Ladder answer carrying its bounded outcome and, when the walk failed,
+        the domain failure class mapped to the recorder's error kind.
+
+    """
     error_kind = (
         _ERROR_KINDS[identified.error_kind]
         if identified.error_kind is not None
@@ -88,7 +104,15 @@ def observe_parent(identified: ParentIdentification) -> None:
 def observe_collection(
     outcomes: cabc.Sequence[wheresat_records.RungOutcome],
 ) -> None:
-    """Record one bounded observation per collection rung, in the order asked."""
+    """Record one bounded observation per collection rung, in the order asked.
+
+    Parameters
+    ----------
+    outcomes : collections.abc.Sequence[wheresat_records.RungOutcome]
+        Candidate and shared collection answers, each carrying its evidence
+        kind, outcome, and optional domain failure class.
+
+    """
     recorder = observability.get_recorder()
     for rung in outcomes:
         error_kind = (
