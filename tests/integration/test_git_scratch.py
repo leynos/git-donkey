@@ -9,6 +9,7 @@ import collections.abc as cabc
 import datetime as dt
 import json
 import os
+import re
 import tomllib
 import typing as typ
 from pathlib import Path
@@ -16,6 +17,7 @@ from pathlib import Path
 import pytest
 import tomli_w
 from git import GitError, Repo
+from syrupy.assertion import SnapshotAssertion
 
 from git_donkey import scratch
 from git_donkey.scratch import main
@@ -24,6 +26,7 @@ from git_donkey.scratch import main
 @pytest.fixture
 def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Start in a subdirectory so placement must use Git discovery."""
+    monkeypatch.setattr(scratch.getpass, "getuser", lambda: "tester")
     monkeypatch.delenv("WORKTREE_PATH", raising=False)
     procfs = tmp_path / "proc"
     (procfs / "self/fd").mkdir(parents=True)
@@ -37,14 +40,37 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path / "checkout.scratch"
 
 
-def _run(capsys: pytest.CaptureFixture[str], *args: str) -> dict[str, typ.Any]:
-    """Parse the single machine-readable result."""
-    main(list(args))
-    streams = capsys.readouterr()
-    assert not streams.err, "No error stream on success"
-    result = json.loads(streams.out)
-    assert streams.out == json.dumps(result) + "\n", "Emit exactly one JSON line"
-    return result
+type _Run = cabc.Callable[..., dict[str, typ.Any]]
+
+
+@pytest.fixture
+def run_scratch(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, snapshot: SnapshotAssertion
+) -> _Run:
+    """Compare each complete JSON line with its independent command snapshot."""
+
+    def run(*args: str) -> dict[str, typ.Any]:
+        """Check the wire format before exposing the report to the scenario."""
+        main(list(args))
+        streams = capsys.readouterr()
+        assert not streams.err, "No error stream on success"
+        output = streams.out.replace(f"{tmp_path}/", "fixture/")
+        output = re.sub(
+            r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{6})?\+00:00",
+            "<utc>",
+            output,
+        )
+        output = re.sub(r'"[0-9a-f]{64}"', '"<digest>"', output)
+        # The manifest includes the absolute repository path, so its byte
+        # count varies with pytest's temporary directory on each machine.
+        output = re.sub(
+            r'("(?:size|bytes_removed)": )[1-9][0-9]*', r"\1<bytes>", output
+        )
+        assert output.endswith("\n"), "Terminate the report"
+        assert output.removesuffix("\n") == snapshot, "Verify the entire JSON line"
+        return json.loads(streams.out)
+
+    return run
 
 
 def _refuse(
@@ -61,11 +87,11 @@ def _refuse(
 
 
 def test_creation_and_promotion(
-    checkout: Path, capsys: pytest.CaptureFixture[str]
+    checkout: Path, capsys: pytest.CaptureFixture[str], run_scratch: _Run
 ) -> None:
     """Keep provenance and payload together when promoting an experiment."""
-    result = _run(
-        capsys, "create", "experiments", "demo", "--purpose", "try", "--pr", "42"
+    result = run_scratch(
+        "create", "experiments", "demo", "--purpose", "try", "--pr", "42"
     )
     path = checkout / "experiments/demo"
     data = tomllib.loads((path / "scratch.toml").read_text())
@@ -85,8 +111,7 @@ def test_creation_and_promotion(
         days=2
     ), "expiry must be 48 hours after creation"
     (path / "patch").touch()
-    _run(
-        capsys,
+    run_scratch(
         "update",
         "experiments",
         "demo",
@@ -99,7 +124,7 @@ def test_creation_and_promotion(
     )
     promoted = checkout / "recovery/demo"
     assert (promoted / "patch").exists(), "promotion must include the payload"
-    review = _run(capsys, "clean", "recovery", "demo")
+    review = run_scratch("clean", "recovery", "demo")
     _refuse(
         capsys,
         "Recovery removal requires --authorize-recovery",
@@ -110,8 +135,7 @@ def test_creation_and_promotion(
         review["token"],
     )
     assert promoted.exists(), "ordinary confirmation cannot remove recovery data"
-    _run(
-        capsys,
+    run_scratch(
         "clean",
         "recovery",
         "demo",
@@ -123,12 +147,11 @@ def test_creation_and_promotion(
 
 
 def test_preview_is_bound_to_contents(
-    checkout: Path, capsys: pytest.CaptureFixture[str]
+    checkout: Path, capsys: pytest.CaptureFixture[str], run_scratch: _Run
 ) -> None:
     """Reject changed contents and unclassified neighbours."""
     args = ["clean", "cache", "demo"]
-    _run(
-        capsys,
+    run_scratch(
         "create",
         "cache",
         "demo",
@@ -138,26 +161,26 @@ def test_preview_is_bound_to_contents(
         "--hours",
         "0",
     )
-    preview = _run(capsys, *args)
+    preview = run_scratch(*args)
     task = checkout / "cache/demo"
     (task / "extra").touch()
     _refuse(
         capsys, "Blocked or changed candidate: []", *args, "--confirm", preview["token"]
     )
     (checkout / "loose").touch()
-    assert _run(capsys, "audit")["unclassified"], "loose data must be visible"
-    assert not _run(capsys, *args)["token"], "loose data blocks authorization"
+    assert run_scratch("audit")["unclassified"], "loose data must be visible"
+    assert not run_scratch(*args)["token"], "loose data blocks authorization"
     assert task.exists(), "stale confirmation must preserve the task"
 
 
-def test_migration(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_migration(checkout: Path, run_scratch: _Run) -> None:
     """Move an ordinary file only after explicit classification."""
     source = checkout.parent / "report"
     source.touch()
-    assert _run(capsys, "inventory", str(source.parent))[str(source)] == "file", (
+    assert run_scratch("inventory", str(source.parent))[str(source)] == "file", (
         "flat inventory classifies files"
     )
-    _run(capsys, "migrate", "evidence", "gate", str(source), "--purpose", "log")
+    run_scratch("migrate", "evidence", "gate", str(source), "--purpose", "log")
     assert (checkout / "evidence/gate/report").exists(), (
         "migration must move the named source"
     )
@@ -185,12 +208,12 @@ def test_refuse_redirected_category(
 
 
 def test_unexpired_experiment(
-    checkout: Path, capsys: pytest.CaptureFixture[str]
+    checkout: Path, capsys: pytest.CaptureFixture[str], run_scratch: _Run
 ) -> None:
     """A confirmation cannot bypass the default retention period."""
-    _run(capsys, "create", "experiments", "live", "--purpose", "test")
+    run_scratch("create", "experiments", "live", "--purpose", "test")
     args = ["clean", "experiments", "live"]
-    review = _run(capsys, *args)
+    review = run_scratch(*args)
     assert review["token"] is None, "A live experiment cannot be released"
     assert "unexpired" in review["blockers"], "The preview must explain retention"
     _refuse(
@@ -203,27 +226,30 @@ def test_unexpired_experiment(
     assert (checkout / "experiments/live").is_dir(), "Keep the live experiment"
 
 
-def test_unique_cache_data(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_unique_cache_data(
+    checkout: Path, capsys: pytest.CaptureFixture[str], run_scratch: _Run
+) -> None:
     """Even immediately expired caches require reproducibility at creation."""
     args = ["create", "cache", "unique", "--purpose", "test", "--hours", "0"]
     _refuse(capsys, "Cache data must be reproducible", *args, "--no-reproducible")
     task = checkout / "cache/unique"
     assert not task.exists(), "Invalid cache creation must fail before writing"
-    _run(capsys, *args, "--reproducible")
+    run_scratch(*args, "--reproducible")
     manifest = task / "scratch.toml"
     data = tomllib.loads(manifest.read_text())
     data["reproducible"] = False
     manifest.write_text(tomli_w.dumps(data))
-    audit = _run(capsys, "audit")
+    audit = run_scratch("audit")
     assert str(task) in audit["unclassified"], "Reject externally corrupted caches"
     _refuse(capsys, "Cache data must be reproducible", "clean", "cache", "unique")
     assert manifest.exists(), "Do not remove the invalid cache"
 
 
-def test_recovery_downgrade(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_recovery_downgrade(
+    checkout: Path, capsys: pytest.CaptureFixture[str], run_scratch: _Run
+) -> None:
     """An update cannot bypass the separate recovery authorization."""
-    _run(
-        capsys,
+    run_scratch(
         "create",
         "recovery",
         "bundle",
@@ -321,14 +347,12 @@ def test_negative_lifetime(checkout: Path, capsys: pytest.CaptureFixture[str]) -
     assert not (checkout / "active/demo").exists(), "Invalid lifetime creates no task"
 
 
-def test_edit_preserves_expiry(
-    checkout: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_edit_preserves_expiry(checkout: Path, run_scratch: _Run) -> None:
     """Updating purpose must not reset an explicitly selected lifetime."""
-    created = _run(
-        capsys, "create", "experiments", "demo", "--purpose", "old", "--hours", "1"
+    created = run_scratch(
+        "create", "experiments", "demo", "--purpose", "old", "--hours", "1"
     )
-    _run(capsys, "update", "experiments", "demo", "--purpose", "new")
+    run_scratch("update", "experiments", "demo", "--purpose", "new")
     data = tomllib.loads((checkout / "experiments/demo/scratch.toml").read_text())
     assert data["expires_at"] == created["expires_at"], "Keep the original deadline"
     assert data["purpose"] == "new", "Apply the requested metadata edit"
@@ -352,7 +376,7 @@ def test_overflow(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_incomplete_process_review(
-    checkout: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    checkout: Path, run_scratch: _Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An opaque process needs manual review and cannot hide observed use."""
     proc = checkout.parent / "proc/124"
@@ -371,29 +395,28 @@ def test_incomplete_process_review(
     monkeypatch.setattr(
         scratch, "_process_context", lambda: (DeniedProc(proc.parent), os.getuid())
     )
-    _run(capsys, "create", "experiments", "demo", "--purpose", "try", "--hours", "0")
+    run_scratch("create", "experiments", "demo", "--purpose", "try", "--hours", "0")
     args = ["clean", "experiments", "demo"]
-    report = _run(capsys, *args)
+    report = run_scratch(*args)
     assert report["token"] is None, report
     assert "124" in str(report["blockers"]), report
-    assert _run(capsys, *args, "--reviewed-pid", "124")["token"], (
+    assert run_scratch(*args, "--reviewed-pid", "124")["token"], (
         "Allow a reviewed inspection gap"
     )
     (proc / "cwd").symlink_to(checkout / "experiments/demo")
-    assert _run(capsys, *args, "--reviewed-pid", "124")["token"] is None, (
+    assert run_scratch(*args, "--reviewed-pid", "124")["token"] is None, (
         "Known activity always blocks"
     )
 
 
 def test_identity_projection(
-    checkout: Path, capsys: pytest.CaptureFixture[str]
+    checkout: Path, capsys: pytest.CaptureFixture[str], run_scratch: _Run
 ) -> None:
     """Expose absolute paths while binding confirmation to one sidecar."""
     args = ["experiments", "one"]
     other = checkout.parent / "other"
     for root in (checkout, other):
-        report = _run(
-            capsys,
+        report = run_scratch(
             "create",
             *args,
             "--purpose",
@@ -406,8 +429,8 @@ def test_identity_projection(
         assert report["path"] == str(root / "experiments/one"), (
             "Report the installed path"
         )
-    preview = _run(capsys, "clean", *args)
-    assert preview["path"] == _run(capsys, "audit")["tasks"][0]["path"], (
+    preview = run_scratch("clean", *args)
+    assert preview["path"] == run_scratch("audit")["tasks"][0]["path"], (
         "Use consistent absolute paths"
     )
     _refuse(
@@ -420,7 +443,7 @@ def test_identity_projection(
         "--confirm",
         preview["token"],
     )
-    result = _run(capsys, "clean", *args, "--confirm", preview["token"])
+    result = run_scratch("clean", *args, "--confirm", preview["token"])
     assert result["removed"] == preview["path"], "Identify the confirmed deletion"
 
 
@@ -444,10 +467,10 @@ def test_failure_stream(
     _refuse(capsys, str(failure), "audit", kind=kind)
 
 
-def test_missing_procfs(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_missing_procfs(checkout: Path, run_scratch: _Run) -> None:
     """Fail closed when the process table is unavailable."""
     (checkout.parent / "proc/self/fd").rmdir()
-    _run(capsys, "create", "experiments", "test", "--purpose", "test", "--hours", "0")
-    review = _run(capsys, "clean", "experiments", "test")
+    run_scratch("create", "experiments", "test", "--purpose", "test", "--hours", "0")
+    review = run_scratch("clean", "experiments", "test")
     assert review["token"] is None, "A missing probe cannot authorise cleanup"
     assert review["blockers"] == ["Process inspection requires procfs"], review
