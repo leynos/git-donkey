@@ -7,18 +7,21 @@ the new worktree.
 ```mermaid
 flowchart TD
     Start["git donkey invocation"] --> Validate["_pull_mode"]
-    Validate -->|conflicting options| Error["fail before repository access"]
-    Validate -->|valid options| Base{base supplied?}
-    Base -->|no| Default["discover_default_branch"]
-    Default --> Advertise["ls_remote(--symref, HEAD)"]
-    Advertise --> Fetch["fetch_default_branch_ref"]
-    Fetch --> RemoteBase["fully qualified remote-tracking ref"]
-    Base -->|yes| Explicit["choose_base_branch"]
-    Explicit --> Normalize["normalize remote-qualified ref"]
-    RemoteBase --> Update["optional confirmed base update"]
-    Normalize --> Update
-    Update --> Resolve["resolve base to a commit"]
-    Resolve --> Create["worktree add(--no-track)"]
+    Validate -->|conflicting options| OptionError["exit 2 before repository access"]
+    Validate -->|valid options| Context["load context and optional remote"]
+    Context --> PullCheck{"pull requested without remote?"}
+    PullCheck -->|yes| RemoteError["exit 2: pull mode requires a remote"]
+    PullCheck -->|no| Source["_choose_base -> _BaseSource"]
+    Source -->|REMOTE| Default["discover and fetch remote default"]
+    Default --> RemoteBase["remote-tracking ref"]
+    Source -->|ANCHOR| Anchor["resolve anchor HEAD locally"]
+    Source -->|EXPLICIT| Explicit["normalize explicit base locally"]
+    RemoteBase --> StartPoint["resolved trunk and base"]
+    Anchor --> StartPoint
+    Explicit --> StartPoint
+    StartPoint --> Update["optional confirmed base update"]
+    Update --> Commit["resolve base to a commit"]
+    Commit --> Create["worktree add(--no-track)"]
     Create --> Done["new feature worktree"]
 ```
 
@@ -26,9 +29,19 @@ _Figure 1: git-donkey base selection and worktree creation flow._
 
 ## Decision
 
-An omitted `git donkey` base means the fetched default branch on the principal
-remote, not a branch in the primary checkout. The principal remote remains the
-first configured remote, preserving the existing discovery rule.
+Base selection is split into a pure source choice and an adapter resolution.
+`_choose_base(origin_branch, remote)` returns `_BaseSource.EXPLICIT`,
+`_BaseSource.REMOTE` or `_BaseSource.ANCHOR` from the request and remote
+availability. It reads no refs and performs no fetch. The `_prepare_start()`
+command calls `_fetch_remote_default_ref()` for the remote source or
+`_resolve_local_start()` for local reads. Both return `(trunk, base)`. The
+workflow maps the source to the observability `base_kind` after resolution. A
+bare repository without a remote has no known trunk, so its trunk value is
+empty and stack birth recording is disabled.
+
+With a remote configured, an omitted `git donkey` base means the fetched
+default branch on the principal remote. The principal remote remains the first
+configured remote, preserving the existing discovery rule.
 
 The workflow queries the remote's advertised symbolic `HEAD` and explicitly
 fetches that branch into its fully qualified remote-tracking reference. This
@@ -36,6 +49,11 @@ avoids relying on a stale local `remote/HEAD` alias and supports repositories
 whose normal fetch configuration excludes the default branch. Failure to
 identify or fetch the default branch is an error, not permission to guess
 `main` or use local work. An explicit base bypasses default-branch discovery.
+
+A remote-less bare repository skips principal-remote lookup, fetch-refspec
+validation and fetching. Its implicit base is the anchor's local `HEAD` ref or
+commit. An explicit base is resolved locally. Since there is no remote trunk,
+the workflow rejects enabled pull modes before source selection.
 
 Before creating a new branch, the selected base is resolved to a commit object
 ID. Worktree creation uses that ID with `--no-track`, so a new feature branch
@@ -173,7 +191,9 @@ base branches held in another worktree. They also cover a base qualified by the
 principal remote, a fully qualified local base, a tag that shadows the base
 branch name, and tag or commit bases that neither prompt nor update. CLI tests
 exercise the Cyclopts parser, including conflicting options. Unit tests cover
-advertisement parsing and explicit mode selection.
+advertisement parsing and explicit mode selection. Local-only bare tests cover
+anchor-based and explicit bases without remote discovery or fetch, along with
+rejection of pull modes when no remote is configured.
 
 The integration tests assert complete command output streams with the shared
 `tests/output_assertions.py` helpers, following the repository's exact-output

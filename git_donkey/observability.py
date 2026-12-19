@@ -95,7 +95,9 @@ type Outcome = typ.Literal[
 type PullModeLabel = typ.Literal["none", "rebase", "ff_only"]
 """Fixed labels for the selected base-update strategy."""
 
-type BaseKind = typ.Literal["implicit_remote_default", "explicit"]
+type BaseKind = typ.Literal[
+    "implicit_remote_default", "implicit_local_default", "explicit"
+]
 """Fixed labels for how the base branch was selected."""
 
 type ErrorKind = typ.Literal[

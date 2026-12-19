@@ -80,6 +80,13 @@ def _pull_mode(options: _PullOptions, *, no_pull: bool) -> _PullMode | None:
     return None
 
 
+def _pull_remote(context: _DonkeyContext) -> str:
+    """Validate a requested pull before choosing or updating its base."""
+    if context.remote is None:
+        helpers._die(_GIT_DONKEY_PREFIX, "cannot pull without a remote", 2)
+    return context.remote
+
+
 def _pull_in_worktree(
     worktree_dir: Path,
     remote: str,
@@ -238,6 +245,7 @@ def _update_base_branch_in_worktree(
     base_kind: observability.BaseKind,
 ) -> None:
     """Update only the worktree that actually holds the selected base branch."""
+    remote = _pull_remote(context)
     label = _pull_mode_label(pull_mode)
     worktree = context.branch_to_worktree.get(base_branch)
     if worktree is None:
@@ -254,7 +262,7 @@ def _update_base_branch_in_worktree(
     helpers._eprint(f"Updating existing worktree at: {worktree}")
     with observability.get_recorder().span("pull_execution"):
         try:
-            _pull_in_worktree(worktree, context.remote, base_branch, pull_mode)
+            _pull_in_worktree(worktree, remote, base_branch, pull_mode)
         except GitCommandError as exc:
             _record_base_update(
                 "failure", label, base_kind, error_kind="git_command_error"
@@ -317,10 +325,11 @@ def _maybe_update_base_branch(
         _record_base_update("not_requested", "none", base_kind)
         return
 
+    remote = _pull_remote(context)
     label = _pull_mode_label(pull_mode)
     local_branch = _local_branch_for_base(
         base_branch,
-        remote=context.remote,
+        remote=remote,
         remote_names=helpers._configured_remote_names(context.repo_home),
     )
     if local_branch is None:

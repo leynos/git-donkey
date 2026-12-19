@@ -220,9 +220,10 @@ contributor must preserve when editing the workflow.
 The module split mirrors `git-fafo` and `git-plonk`: `git_donkey.cli` owns
 Cyclopts parsing, `git_donkey.donkey` owns the workflow, and
 `git_donkey.donkey_worktrees` and `git_donkey.templates` own the worktree and
-overlay mechanics the workflow composes. `git_donkey.layout` owns the anchor
-directory and the worktrees root for both `git donkey` and `git plonk`; neither
-workflow derives those paths itself. The
+overlay mechanics the workflow composes. `git_donkey.bare_layout` adapts Git
+configuration and remote URLs into layout inputs. `git_donkey.layout` resolves
+the anchor and selected root shared by `git donkey` and `git plonk`, using pure
+path-selection rules. Neither workflow derives those paths itself. The
 [worktree layout design](worktree-layouts.md) records the rules.
 
 The CLI wrapper maps `branch_name`, an optional `origin_branch`, `--no-pull`,
@@ -235,12 +236,18 @@ and the fields of `_PullOptions` onto the workflow call, then raises
 
 1. `_pull_mode()` validates the pull flags.
 2. `_load_donkey_context()` discovers the repository, resolves its layout
-   with `layout.resolve_layout()`, resolves the principal remote, requires it
-   to have a fetch refspec, fetches it, and builds a `_DonkeyContext` holding
-   the anchor repository (the main worktree, or the bare repository), remote
-   name, branch-to-worktree map, and worktrees root.
-3. The base is resolved with `_fetch_remote_default_ref()` when no base was
-   supplied, or `choose_base_branch()` when one was.
+   with `layout.resolve_layout()`, and builds a `_DonkeyContext` holding the
+   anchor repository (the main worktree, or the bare repository), an optional
+   remote name, branch-to-worktree map, and worktrees root. With a configured
+   remote, context loading selects the principal remote, requires its fetch
+   refspec, and fetches it. A bare repository without a remote skips remote
+   discovery, fetching and the fetch-refspec check.
+3. `_choose_base(origin_branch, remote)` selects a `_BaseSource` value without
+   reading refs or fetching. Pull modes are rejected before this selection when
+   the bare repository has no remote. For a remote source, `_prepare_start()`
+   calls `_fetch_remote_default_ref()` to discover and fetch the advertised
+   default. Otherwise `_resolve_local_start()` reads the supplied base or the
+   bare anchor's local `HEAD` ref or commit without fetching.
 4. `_maybe_update_base_branch()` derives the local branch name, then prompts
    for and performs an opted-in update.
 5. The target path is derived under the worktrees root, and
@@ -272,7 +279,9 @@ pull workflow: `_pull_mode(options, *, no_pull)` maps the flags onto that type
 and rejects conflicting combinations before any repository discovery or
 mutation, exiting 2 with the `git-donkey:` prefix. `no_pull` participates in
 the same mutual-exclusion check, so it stays valid on its own and conflicts
-with either pull flag.
+with either pull flag. On a bare repository without a remote, `--pull-ff` and
+`--pull-rebase` each exit with status 2 and `cannot pull without a remote`. The
+explicit `--no-pull` option remains valid.
 
 ### Pull invariants
 
@@ -318,6 +327,22 @@ branch is trunk. Fetching explicitly matters because a narrow fetch
 configuration may omit the default branch, and a stale local `remote/HEAD`
 alias is not trusted.
 
+For a bare repository without a remote, `git donkey` skips that discovery and
+uses the local `HEAD` ref as the implicit base. The calling checkout must be on
+a branch. A detached caller exits with status 2 in both the bare directory and
+a linked worktree. From an attached linked worktree, the command can use the
+commit ID of a detached bare `HEAD`. If that commit cannot be resolved, the
+command exits with status 2 and asks for an explicit base.
+
+An explicit base is resolved locally. With no remote, the trunk is unknown and
+represented by an empty string, so stack birth recording is disabled.
+
+For the bare default, `bare_layout._remote_name()` extracts `remote_name` from
+the first fetch URL. The adapter passes the expanded `bare_root`
+(`~/.local/state/git-donkey/worktrees`) to `layout.default_worktrees_root()`.
+The resulting `default_root` goes to `layout.select_layout()`. An explicit
+`donkey.worktreesRoot` bypasses remote naming.
+
 ### Adding a pull mode
 
 1. Add a boolean field to `_PullOptions` in `git_donkey.donkey_context`.
@@ -333,6 +358,10 @@ dataclass fields onto the flags `--pull-rebase` and `--pull-ff` today. A new
 field therefore changes the command-line surface as well as the workflow.
 
 ### Workflow observability
+
+The `base_kind` label is `implicit_remote_default` for the fetched default,
+`implicit_local_default` for the local bare anchor and `explicit` for a
+supplied base, including `.`.
 
 The workflow reports what it did through `git_donkey.observability`, a small
 adapter with a no-op default. A record is an `Observation`: an `operation`, an

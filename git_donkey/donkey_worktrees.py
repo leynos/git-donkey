@@ -45,7 +45,7 @@ class _WorktreeContext:
     repo_home
         Source repository that owns the branches and worktrees.
     remote
-        Remote name used for branch discovery and upstream tracking.
+        Remote for branch discovery and tracking, ``None`` for local-only use.
     branch_to_worktree
         Existing branch-to-worktree mapping for collision checks.
     caller_repo
@@ -56,7 +56,7 @@ class _WorktreeContext:
     """
 
     repo_home: Repo
-    remote: str
+    remote: str | None
     branch_to_worktree: dict[str, Path]
     caller_repo: Repo
 
@@ -245,12 +245,13 @@ def _add_worktree_for_existing_local_branch(
     helpers._eprint(
         f"Creating worktree for existing local branch '{request.branch_name}'"
     )
-    _ensure_upstream_for_branch(
-        context.repo_home,
-        branch=request.branch_name,
-        remote=context.remote,
-        prefix=_GIT_DONKEY_PREFIX,
-    )
+    if context.remote is not None:
+        _ensure_upstream_for_branch(
+            context.repo_home,
+            branch=request.branch_name,
+            remote=context.remote,
+            prefix=_GIT_DONKEY_PREFIX,
+        )
     try:
         context.repo_home.git.worktree(
             "add",
@@ -268,7 +269,7 @@ def _add_worktree_for_remote_branch(
     request: _WorktreeRequest,
 ) -> bool:
     """Add a worktree for a remote branch, creating a local tracker."""
-    if not helpers._remote_branch_exists(
+    if context.remote is None or not helpers._remote_branch_exists(
         context.repo_home,
         context.remote,
         request.branch_name,
@@ -341,7 +342,9 @@ def _ensure_base_branch_available(
             helpers._canonical_ref_component(base_branch),
         ):
             return _resolve_base_commit(context, base_branch)
-        if base_branch.startswith(f"refs/remotes/{context.remote}/"):
+        if context.remote is not None and base_branch.startswith(
+            f"refs/remotes/{context.remote}/"
+        ):
             helpers._die(
                 _GIT_DONKEY_PREFIX,
                 f"remote base ref not found: {base_branch}",
@@ -355,7 +358,7 @@ def _ensure_base_branch_available(
             1,
         )
 
-    if helpers._remote_branch_exists(
+    if context.remote is not None and helpers._remote_branch_exists(
         context.repo_home,
         context.remote,
         base_branch,

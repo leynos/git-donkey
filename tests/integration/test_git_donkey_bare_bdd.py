@@ -63,8 +63,9 @@ class BareScenario(DonkeyScenario):
         return self.expected_root / self.branch
 
 
-def _bare_scenario(tmp_path: Path) -> BareScenario:
+def _bare_scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> BareScenario:
     """Build a bare collection cloned from a seeded remote."""
+    monkeypatch.setenv("HOME", str(tmp_path))
     _local_path, remote_path = _setup_repo(tmp_path)
     container_path = tmp_path / "container"
     _bare_repo, session_path = bare_collection(container_path, remote_path)
@@ -76,7 +77,7 @@ def _bare_scenario(tmp_path: Path) -> BareScenario:
         remote_tip=remote_tip,
         container_path=container_path,
         session_path=session_path,
-        expected_root=container_path / "bare.worktrees",
+        expected_root=tmp_path / ".local/state/git-donkey/worktrees/remote.worktrees",
     )
 
 
@@ -89,7 +90,7 @@ def bare_collection_from_linked_worktree(
     monkeypatch: pytest.MonkeyPatch,
 ) -> BareScenario:
     """Enter the collection through its session worktree."""
-    scenario = _bare_scenario(tmp_path)
+    scenario = _bare_scenario(tmp_path, monkeypatch)
     monkeypatch.chdir(scenario.session_path)
     return scenario
 
@@ -103,7 +104,7 @@ def bare_collection_from_bare_directory(
     monkeypatch: pytest.MonkeyPatch,
 ) -> BareScenario:
     """Enter the collection through the bare repository itself."""
-    scenario = _bare_scenario(tmp_path)
+    scenario = _bare_scenario(tmp_path, monkeypatch)
     scenario.local_path = scenario.container_path / "bare.git"
     monkeypatch.chdir(scenario.local_path)
     return scenario
@@ -118,7 +119,7 @@ def bare_collection_with_session_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> BareScenario:
     """Commit work on the session branch that the remote default lacks."""
-    scenario = _bare_scenario(tmp_path)
+    scenario = _bare_scenario(tmp_path, monkeypatch)
     monkeypatch.chdir(scenario.session_path)
     session_repo = Repo(scenario.session_path)
     seed_repo(session_repo, "session.txt", "session work")
@@ -135,7 +136,7 @@ def bare_collection_with_configured_root(
     monkeypatch: pytest.MonkeyPatch,
 ) -> BareScenario:
     """Point ``donkey.worktreesRoot`` at a directory beside the bare repository."""
-    scenario = _bare_scenario(tmp_path)
+    scenario = _bare_scenario(tmp_path, monkeypatch)
     monkeypatch.chdir(scenario.session_path)
     scenario.bare_repo.git.config(layout.WORKTREES_ROOT_CONFIG_KEY, _CONFIGURED_ROOT)
     scenario.expected_root = scenario.container_path / "donkeys"
@@ -151,7 +152,7 @@ def bare_collection_without_fetch_refspec(
     monkeypatch: pytest.MonkeyPatch,
 ) -> BareScenario:
     """Leave the remote as ``git clone --bare`` configures it."""
-    scenario = _bare_scenario(tmp_path)
+    scenario = _bare_scenario(tmp_path, monkeypatch)
     monkeypatch.chdir(scenario.session_path)
     scenario.bare_repo.git.config("--unset-all", "remote.origin.fetch")
     return scenario

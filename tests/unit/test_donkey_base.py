@@ -6,6 +6,7 @@ its contracts live with the module in ``tests.unit.test_remote_default``.
 
 from __future__ import annotations
 
+import dataclasses
 import typing as typ
 from pathlib import Path
 
@@ -419,3 +420,41 @@ def test_a_trunk_the_repository_will_not_resolve_is_not_a_trunk(
     assert donkey._local_trunk(context, default_branch="main") is None, (
         "the branch is still created, and simply goes unrecorded"
     )
+
+
+def test_pull_requires_remote_before_selection(
+    context: donkey._DonkeyContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject a pull even when an explicit base would otherwise resolve."""
+    local = dataclasses.replace(context, remote=None)
+    monkeypatch.setattr(donkey, "_load_donkey_context", lambda: (local, "main"))
+
+    def forbidden(*_args: object) -> typ.Never:
+        """Fail if validation lets the workflow reach base selection."""
+        pytest.fail("Base selection must not start")
+
+    monkeypatch.setattr(donkey, "_choose_base", forbidden)
+    with pytest.raises(SystemExit) as failure:
+        donkey.run_git_donkey(
+            "child", "main", options=donkey._PullOptions(pull_ff=True)
+        )
+    assert failure.value.code == _USAGE_ERROR_EXIT_CODE, (
+        "Reject the pull at the command boundary"
+    )
+
+
+def test_unresolvable_anchor(repository: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed detached HEAD read returns control to the command boundary."""
+    repository.git.checkout("--detach")
+    monkeypatch.setattr(donkey.helpers, "_resolve_commit", lambda *_args: None)
+    with pytest.raises(donkey.AnchorHeadError, match="specify a base"):
+        donkey._anchor_base(repository)
+
+
+def test_local_start_uses_anchor(context: donkey._DonkeyContext) -> None:
+    """The command can prepare a local start without touching a remote."""
+    local = dataclasses.replace(context, remote=None)
+    branch, base, source = donkey._prepare_start(local, "other", None)
+    assert not branch, "A local-only anchor has no remote trunk"
+    assert base == local.repo_home.head.reference.path, "Select the anchor ref"
+    assert source is donkey._BaseSource.ANCHOR, "Report the selected source"

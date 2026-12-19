@@ -1,6 +1,6 @@
 Feature: Create worktrees in a bare repository collection
 
-  Scenario: A linked worktree of a bare repository gains a sibling worktree root
+  Scenario: A linked worktree of a bare repository uses a remote-named state directory
     Given a bare repository collection entered through a linked worktree
     When I run git donkey with the remote default base
     Then git donkey succeeds
