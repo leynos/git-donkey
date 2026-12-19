@@ -83,13 +83,13 @@ EXAMPLES
 
 Create an experiment with the default 48-hour expiry::
 
-    git scratch create experiments issue-42-probe \\
+    git scratch create experiments issue-42-probe \
       --purpose "Reproduce issue 42"
 
 Review the contents of a sidecar before migrating individual items::
 
     git scratch inventory ~/Projects
-    git scratch migrate evidence issue-42-capture ~/Projects/capture.log \\
+    git scratch migrate evidence issue-42-capture ~/Projects/capture.log \
       --purpose "Issue 42 reproduction output"
 
 Preview an expired task before authorizing its removal::

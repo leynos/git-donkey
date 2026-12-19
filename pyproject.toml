@@ -25,7 +25,7 @@ dependencies = [
     "plumbum>=1.8",
     "python-slugify>=9.1.2",
     "requests>=2.32.0,<3.0",
-    "tomli-w>=1.2.0",
+    "tomli-w>=1.2.0,<2",
 ]
 
 [project.urls]

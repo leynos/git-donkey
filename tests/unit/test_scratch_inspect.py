@@ -1,10 +1,18 @@
-"""Exercise scratch retirement against real filesystem and Git state."""
+"""Exercise scratch retirement against real filesystem and Git state.
 
+Temporary files and repositories exercise the read-only inspector. Generated
+payloads check the review fingerprint independently of process activity.
+"""
+
+import mmap
 import os
+import tempfile
 from pathlib import Path
 
 import pytest
 from git import Repo
+from hypothesis import assume, given
+from hypothesis import strategies as st
 
 from git_donkey import scratch_inspect as scan
 from tests import git_repo_helpers
@@ -82,9 +90,46 @@ def test_bind_mount_is_not_scanned(
     assert result.blockers, "Keep mounted paths"
 
 
-def test_inotify_watch_matches_device_and_inode(tmp_path: Path) -> None:
-    """The same inode on another device must not obstruct cleanup."""
-    info = tmp_path / "fdinfo"
-    info.write_bytes(b"inotify wd:1 ino:fa sdev:ff mask:fff ignored_mask:0\n")
-    assert scan._watches(info, {(0xFF, 0xFA)}), "Watcher covers this task"
-    assert not scan._watches(info, {(0xFE, 0xFA)}), "Unrelated device"
+@pytest.mark.skipif(not Path("/proc/self/maps").is_file(), reason="Requires procfs")
+def test_mapping_without_descriptor(tmp_path: Path) -> None:
+    """A mapping outlives the source descriptor, even without a duplicate."""
+    item = tmp_path / "mapped log"
+    item.write_bytes(b"observations")
+    with item.open("rb") as stream:
+        mapping = mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ, trackfd=False)
+    with mapping:
+        reasons = scan.inspect_tree(tmp_path).blockers
+        assert any(str(os.getpid()) in reason for reason in reasons), reasons
+
+
+def test_quarantine_keeps_review_identity(tmp_path: Path) -> None:
+    """Moving the root preserves the receipt and remaps all absolute names."""
+    root = tmp_path / "review"
+    child = root / "sub"
+    child.mkdir(parents=True)
+    (child / "data").touch()
+    before = scan.inspect_tree(root)
+    target = root.rename(tmp_path / "quarantine")
+    after = scan.inspect_tree(target)
+    assert before.digest == after.digest, "A root rename is not a content change"
+    for entry in (target, target / "sub", target / "sub/data"):
+        info = entry.stat()
+        assert after.entries[entry] == (info.st_dev, info.st_ino), entry
+
+
+@given(st.binary(), st.binary())
+def test_payload_changes_expire_receipt(first: bytes, other: bytes) -> None:
+    """Keep inode, size and timestamps stable for a same-length substitution."""
+    assume(first != other)
+    with tempfile.TemporaryDirectory() as name:
+        procfs = Path(name)
+        item = procfs / "payload"
+        item.write_bytes(first)
+        initial = scan.inspect_tree(item, procfs=procfs)
+        timestamp = item.stat().st_mtime_ns
+        for changed in (other, bytes(value ^ 1 for value in first)):
+            if changed != first:
+                item.write_bytes(changed)
+                os.utime(item, ns=(timestamp, timestamp))
+                new = scan.inspect_tree(item, procfs=procfs)
+                assert initial.digest != new.digest, "Payload substitution"

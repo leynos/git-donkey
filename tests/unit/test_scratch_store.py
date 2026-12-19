@@ -1,0 +1,147 @@
+"""Check scratch store transactions in disposable sidecars.
+
+A fixed clock and an injected inspection result isolate storage decisions.
+Real files and directory locks exercise promotion, rollback and exclusion.
+"""
+
+import dataclasses
+import datetime as dt
+import fcntl
+import os
+import tempfile
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from git_donkey import scratch_store as store
+from git_donkey.scratch_inspect import Inspection
+from git_donkey.scratch_policy import Category
+
+_NOW = dt.datetime(2026, 12, 19, tzinfo=dt.UTC)
+_RUNTIME = store.Runtime(_NOW, "session", lambda _: Inspection())
+_DETAILS = store.Metadata(purpose="review")
+
+
+@pytest.fixture
+def task(tmp_path: Path) -> store.Task:
+    """Return a prospective task rooted in a private directory."""
+    return store.Task(tmp_path / "sidecar", Category.ACTIVE, "review", _RUNTIME)
+
+
+def test_lifetime(task: store.Task) -> None:
+    """Apply the injected owner and time only to new records."""
+    task.create(_DETAILS, task.root.parent)
+    data = task.read()
+    assert data["owner"] == _RUNTIME.owner, "Use the supplied owner"
+    assert dt.datetime.fromisoformat(data["created_at"]) == _NOW, "Use supplied time"
+    with pytest.raises(ValueError, match="negative"):
+        task.update(store.Metadata(hours=-1), None)
+    assert task.read() == data, "Invalid edits cannot affect the stored version"
+
+
+@pytest.mark.parametrize("name", ["..", "/escape"])
+def test_invalid_path(task: store.Task, name: str) -> None:
+    """Reject names that could escape the category."""
+    with pytest.raises(ValueError, match="task"):
+        dataclasses.replace(task, name=name).resolve_path()
+
+
+def test_redirected_category(task: store.Task) -> None:
+    """A linked category cannot redirect storage outside the root."""
+    task.root.mkdir()
+    (task.root / task.category.value).symlink_to(task.root.parent)
+    with pytest.raises(ValueError, match="redirected"):
+        task.resolve_path()
+
+
+@pytest.mark.parametrize("relative", ["scratch.toml", "sidecar/child", "project", "."])
+def test_reject_unsafe_source(task: store.Task, relative: str) -> None:
+    """A direct create call protects the checkout, sidecar and manifests."""
+    base = task.root.parent
+    source = base / relative
+    source.mkdir(parents=True, exist_ok=True)
+    with pytest.raises(ValueError, match=r"checkout|sidecar|manifest"):
+        task.create(_DETAILS, base / "project/src", source)
+    assert source.exists(), "Forbidden sources must stay in place"
+
+
+def test_migration_blockers(task: store.Task) -> None:
+    """Only standalone Git warnings permit moving a tree intact."""
+    source = task.root.parent / "clone"
+    source.mkdir()
+    result = Inspection(blockers=["git: unpublished", "busy"])
+    runtime = dataclasses.replace(_RUNTIME, inspect=lambda _: result)
+    candidate = dataclasses.replace(task, runtime=runtime)
+    with pytest.raises(ValueError, match="busy"):
+        candidate.create(_DETAILS, task.root.parent / "checkout", source)
+    result.blockers.pop()
+    candidate.create(_DETAILS, task.root.parent / "checkout", source)
+    assert (task.resolve_path() / source.name).is_dir(), "Move intact Git data"
+
+
+def test_failed_promotion(task: store.Task, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed installation restores the original directory and manifest."""
+    task.create(_DETAILS, task.root.parent)
+    original = task.read()
+
+    def fail(_path: Path, _data: object) -> None:
+        """Simulate a failed installation."""
+        msg = "installation failed"
+        raise OSError(msg)
+
+    monkeypatch.setattr(store, "_replace", fail)
+    with pytest.raises(OSError, match="installation failed"):
+        task.update(_DETAILS, Category.EVIDENCE)
+    assert task.read() == original, "The original item must remain readable"
+
+
+def test_update_lock(task: store.Task, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A competing writer cannot lock the root during read or installation."""
+    task.create(_DETAILS, task.root.parent)
+    original_read = store.Task.read
+    original_replace = store._replace
+
+    def check_exclusion() -> None:
+        """Probe an independent lock description without blocking."""
+        fd = os.open(task.root, os.O_RDONLY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+
+    def read(item: store.Task) -> store.Manifest:
+        """Check exclusion when taking the snapshot."""
+        check_exclusion()
+        return original_read(item)
+
+    def replace(path: Path, data: store.Manifest) -> None:
+        """Check exclusion after the rename."""
+        check_exclusion()
+        original_replace(path, data)
+
+    monkeypatch.setattr(store.Task, "read", read)
+    monkeypatch.setattr(store, "_replace", replace)
+    task.update(_DETAILS, Category.EVIDENCE)
+
+
+@given(st.lists(st.sampled_from(list(Category)), min_size=1, max_size=8))
+def test_retention_sequences(destinations: list[Category]) -> None:
+    """An arbitrary sequence of updates cannot downgrade recovery data."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        item = store.Task(root, Category.ACTIVE, "item", _RUNTIME)
+        item.create(_DETAILS, root.parent)
+        for target in destinations:
+            edits = store.Metadata(reproducible=True, verification="checked")
+            if item.category is Category.RECOVERY and target is not Category.RECOVERY:
+                with pytest.raises(ValueError, match="downgrade"):
+                    item.update(edits, target)
+            else:
+                item.update(edits, target)
+                item = dataclasses.replace(item, category=target)
+            assert item.read()["retention"] == item.category.retention, (
+                "Retained manifest and task category must agree"
+            )

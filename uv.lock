@@ -519,7 +519,7 @@ requires-dist = [
     { name = "plumbum", specifier = ">=1.8" },
     { name = "python-slugify", specifier = ">=9.1.2" },
     { name = "requests", specifier = ">=2.32.0,<3.0" },
-    { name = "tomli-w", specifier = ">=1.2.0" },
+    { name = "tomli-w", specifier = ">=1.2.0,<2" },
 ]
 
 [package.metadata.requires-dev]

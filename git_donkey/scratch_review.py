@@ -1,152 +1,187 @@
-"""Review a scratch inventory and retire only one explicitly confirmed task."""
+"""Classify sidecar contents and coordinate reviewed task retirement.
+
+``Inventory.scan`` combines store records with pure retention policy. The
+``Review`` service consumes inspection results through the task runtime.
+Preview is read-only. Removal rechecks consent under an exclusive lock
+and delegates filesystem changes to the injected withdrawal adapter.
+"""
 
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
-import shutil
+import hashlib
 import typing as typ
 
 from git_donkey.scratch_policy import Category, decide
-from git_donkey.scratch_store import Record, Task
+from git_donkey.scratch_store import Record, Task, validated_root
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import contextlib
     from pathlib import Path
 
     from git_donkey.scratch_inspect import Inspection
+    from git_donkey.scratch_store import Runtime
 
 
-def _entries(path: Path) -> list[Path]:
-    """Treat an absent sidecar as empty."""
-    return sorted(path.iterdir()) if path.exists() else []
-
-
-def _classify(path: Path, category: Category) -> Record:
-    """Expose the review fields of a validated task."""
-    task = Task(path.parent.parent, category, path.name)
+def _classify(task: Task) -> Record:
+    """Expose the review fields of a validated task at the supplied instant."""
     data = task.read()
     return {
-        "path": str(path),
-        "category": category.value,
+        "path": str(task.resolve_path()),
+        "category": task.category.value,
         "owner": data["owner"],
         "expires_at": data.get("expires_at"),
         "reproducible": data["reproducible"],
-        "recoverable": category is Category.RECOVERY,
-        "reason": decide(data, dt.datetime.now(dt.UTC)),
+        "recoverable": task.category is Category.RECOVERY,
+        "reason": decide(data, task.runtime.now),
     }
 
 
 @dataclasses.dataclass(slots=True)
 class Inventory:
-    """A complete classification snapshot, including unknown paths."""
+    """Hold classified tasks and the paths that require manual inspection.
+
+    Attributes
+    ----------
+    tasks : list of dict
+        Review fields for validated tasks.
+    unclassified : list of str
+        Absolute paths whose ownership or retention is unknown.
+    """
 
     tasks: list[Record] = dataclasses.field(default_factory=list)
     unclassified: list[str] = dataclasses.field(default_factory=list)
 
-    def scan(self, root: Path) -> None:
+    @classmethod
+    def scan(cls, root: Path, runtime: Runtime) -> Inventory:
         """Inventory the direct children of each real category directory.
 
         Parameters
         ----------
         root : Path
             Absolute sidecar directory.
-        """
-        for path in _entries(root):
-            if path.is_symlink():
-                self.unclassified.append(str(path))
-            elif path.name == "README.md" and path.is_file():
-                continue
-            elif path.name in Category and path.is_dir():
-                self._category(path)
-            else:
-                self.unclassified.append(str(path))
+        runtime : Runtime
+            Observation time and task dependencies.
 
-    def _category(self, path: Path) -> None:
+        Returns
+        -------
+        Inventory
+            Snapshot of the classified and unclassified paths.
+        """
+        result = cls()
+        if not validated_root(root).exists():
+            return result
+        for path in sorted(root.iterdir()):
+            if path.name == "README.md" and path.is_file(follow_symlinks=False):
+                continue
+            if path.name in Category and path.is_dir(follow_symlinks=False):
+                result._category(path, runtime)
+            else:
+                result.unclassified.append(str(path))
+        return result
+
+    def _category(self, path: Path, runtime: Runtime) -> None:
         """Treat every malformed or unreadable child as unclassified."""
-        for child in _entries(path):
+        for child in sorted(path.iterdir()):
             try:
-                self.tasks.append(_classify(child, Category(path.name)))
+                task = Task(path.parent, Category(path.name), child.name, runtime)
+                self.tasks.append(_classify(task))
             except (ValueError, OSError):
                 self.unclassified.append(str(child))
 
 
-def _preview(task: Task, observation: Inspection) -> Record:
-    """Fail closed on unknown neighbours or retention blockers."""
-    inventory = Inventory()
-    inventory.scan(task.root)
-    result = _classify(task.path, task.category)
-    blockers = observation.blockers.copy()
-    if inventory.unclassified:
-        blockers.append("Unclassified paths in sidecar")
-    if result["reason"] != "expired":
-        blockers.append(str(result["reason"]))
-    result.update(
-        size=observation.size,
-        git_state=observation.git_state,
-        blockers=blockers,
-        unclassified=inventory.unclassified,
-        token=None if blockers else observation.digest,
-    )
-    return result
-
-
-def retire(
-    task: Task,
-    inspect: cabc.Callable[[Path], Inspection],
-    confirm: str | None,
-    *,
-    authorize_recovery: bool,
-) -> Record:
-    """Revalidate a reviewed tree and report what remains.
-
-    Parameters
-    ----------
-    task : Task
-        Exact candidate.
-    inspect : callable
-        Filesystem fingerprint and activity probe.
-    confirm : str, optional
-        Reviewed digest, omitted for preview.
-    authorize_recovery : bool
-        Explicit consent for this recovery item.
-
-    Returns
-    -------
-    Record
-        Preview or removal receipt.
-
-    Raises
-    ------
-    ValueError
-        If the request or task is unsafe or invalid.
-    """
-    task.read()
-    preview = _preview(task, inspect(task.path))
-    if confirm is None:
-        return preview
-    _authorize(task, preview, confirm, authorize_recovery=authorize_recovery)
-    shutil.rmtree(task.path)
-    remaining = Inventory()
-    remaining.scan(task.root)
-    return {
-        "removed": str(task.path),
-        "bytes_removed": preview["size"],
-        "review": preview,
-        "retained": dataclasses.asdict(remaining),
-    }
-
-
 def _authorize(
-    task: Task, preview: Record, confirm: str, *, authorize_recovery: bool
+    task: Task, report: Record, confirm: str, *, authorize_recovery: bool
 ) -> None:
     """Require an unchanged review and separate consent for recovery items."""
-    if confirm != preview["token"]:
-        msg = f"Blocked or changed candidate: {preview['blockers']}"
+    if confirm != report["token"]:
+        msg = f"Blocked or changed candidate: {report['blockers']}"
         raise ValueError(msg)
     if task.category is Category.RECOVERY and not authorize_recovery:
         msg = "Recovery removal requires --authorize-recovery"
         raise ValueError(msg)
-    if not shutil.rmtree.avoids_symlink_attacks:
-        msg = "Safe directory removal unavailable"
-        raise ValueError(msg)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Review:
+    """Apply retention and authorization rules using supplied filesystem ports.
+
+    Parameters
+    ----------
+    inventory : callable
+        Read all classified and unknown paths.
+    lock : callable
+        Exclude competing task commands.
+    withdraw : callable
+        Isolate and verify the approved item before removing it.
+    """
+
+    inventory: cabc.Callable[[Path, Runtime], Inventory]
+    lock: cabc.Callable[[Path], contextlib.AbstractContextManager[None]]
+    withdraw: cabc.Callable[[Path, Inspection, cabc.Callable[[Path], Inspection]], None]
+
+    def _review(self, task: Task) -> tuple[Record, Inspection]:
+        """Bind authorization to the exact path and observed contents."""
+        result = _classify(task)
+        inventory = self.inventory(task.root, task.runtime)
+        observation = task.runtime.inspect(task.resolve_path())
+        blockers = observation.blockers.copy()
+        if inventory.unclassified:
+            blockers.append("Unclassified paths in sidecar")
+        if result["reason"] != "expired":
+            blockers.append(str(result["reason"]))
+        identity = f"{result['path']}:{observation.digest}"
+        result.update(
+            size=observation.size,
+            git_state=observation.git_state,
+            blockers=blockers,
+            unclassified=inventory.unclassified,
+            token=None if blockers else hashlib.sha256(identity.encode()).hexdigest(),
+        )
+        return result, observation
+
+    def preview(self, task: Task) -> Record:
+        """Assess one task without changing the sidecar.
+
+        Parameters
+        ----------
+        task : Task
+            Exact candidate.
+
+        Returns
+        -------
+        Record
+            Review fields and a token only for an eligible item.
+        """
+        report, _ = self._review(task)
+        return report
+
+    def remove(self, task: Task, confirm: str, *, authorize_recovery: bool) -> Record:
+        """Revalidate a reviewed tree and report what remains.
+
+        Parameters
+        ----------
+        task : Task
+            Exact candidate.
+        confirm : str
+            Reviewed token.
+        authorize_recovery : bool
+            Explicit consent for this recovery item.
+
+        Returns
+        -------
+        Record
+            Removal receipt with the remaining inventory.
+        """
+        with self.lock(task.root):
+            report, observation = self._review(task)
+            _authorize(task, report, confirm, authorize_recovery=authorize_recovery)
+            self.withdraw(task.resolve_path(), observation, task.runtime.inspect)
+            remaining = self.inventory(task.root, task.runtime)
+        return {
+            "removed": report["path"],
+            "bytes_removed": report["size"],
+            "review": report,
+            "retained": dataclasses.asdict(remaining),
+        }

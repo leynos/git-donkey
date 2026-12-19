@@ -1,6 +1,15 @@
-"""Cyclopts composition root for git-scratch."""
+"""Expose the scratch workflow as six Cyclopts commands.
+
+``main`` wires checkout discovery, the clock and the login to the scratch
+store. Create, migrate and update write manifests under policy constraints.
+Inventory classifies loose files. Audit and clean use inspection and review
+to report retention or withdraw a confirmed task. Each command prints JSON
+on standard output and reports operational errors on standard error.
+"""
 
 import dataclasses
+import datetime as dt
+import getpass
 import json
 import os
 import sys
@@ -12,8 +21,9 @@ from git import GitError, Repo
 
 from git_donkey.scratch_inspect import classify, inspect_tree
 from git_donkey.scratch_policy import Category
-from git_donkey.scratch_review import Inventory, retire
-from git_donkey.scratch_store import Metadata, Task, check_move
+from git_donkey.scratch_remove import withdraw
+from git_donkey.scratch_review import Inventory, Review
+from git_donkey.scratch_store import Metadata, Runtime, Task, locked, validated_root
 
 _app = App(name="git scratch", help="Manage scratch tasks and review retention.")
 _OPTIONS = Metadata()
@@ -33,10 +43,12 @@ def _checkout() -> Path:
 def _root(root: Path | None) -> Path:
     """Default to a sibling of the checkout and never traverse a linked root."""
     path = root.absolute() if root else Path(f"{_checkout()}.scratch")
-    if path.resolve() != path:
-        msg = f"Refusing redirected scratch root {path}"
-        raise ValueError(msg)
-    return path
+    return validated_root(path)
+
+
+def _runtime() -> Runtime:
+    """Capture one observation time and user for each command."""
+    return Runtime(dt.datetime.now(dt.UTC), getpass.getuser(), inspect_tree)
 
 
 @_app.command(name="create")
@@ -48,7 +60,7 @@ def _create(
     options: typ.Annotated[Metadata, Parameter(name="*")] = _OPTIONS,
 ) -> None:
     """Create a task with --purpose and report expiry (default 48 hours)."""
-    item = Task(_root(root), category, task)
+    item = Task(_root(root), category, task, _runtime())
     print(json.dumps(item.create(options, _checkout())))
 
 
@@ -71,16 +83,8 @@ def _migrate(
     options: typ.Annotated[_Migration, Parameter(name="*")] = _MIGRATION_DEFAULT,
 ) -> None:
     """Move one inactive file or directory into a new task."""
-    item = Task(_root(options.root), category, task)
-    source = source.absolute()
-    if source.name == "scratch.toml" or source.is_relative_to(item.root):
-        msg = "Use update for classified items and keep manifests separate"
-        raise ValueError(msg)
-    if item.root.is_relative_to(source) or _checkout().is_relative_to(source):
-        msg = "Cannot move the checkout or a parent of the sidecar"
-        raise ValueError(msg)
-    check_move(source, inspect_tree)
-    print(json.dumps(item.create(options, _checkout(), source)))
+    item = Task(_root(options.root), category, task, _runtime())
+    print(json.dumps(item.create(options, _checkout(), source.absolute())))
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -101,8 +105,8 @@ def _update(
     options: typ.Annotated[_Update, Parameter(name="*")] = _UPDATE_DEFAULT,
 ) -> None:
     """Edit a task or promote it with --to CATEGORY."""
-    item = Task(_root(options.root), category, task)
-    print(json.dumps(item.update(options, options.to, inspect_tree)))
+    item = Task(_root(options.root), category, task, _runtime())
+    print(json.dumps(item.update(options, options.to)))
 
 
 @_app.command(name="inventory")
@@ -118,8 +122,7 @@ def _inventory(directory: Path) -> None:
 @_app.command(name="audit")
 def _audit(*, root: Path | None = None) -> None:
     """Inventory task retention and report all unclassified items."""
-    inventory = Inventory()
-    inventory.scan(_root(root))
+    inventory = Inventory.scan(_root(root), _runtime())
     print(json.dumps(dataclasses.asdict(inventory)))
 
 
@@ -143,17 +146,15 @@ def _clean(
     options: typ.Annotated[_Review, Parameter(name="*")] = _REVIEW_DEFAULT,
 ) -> None:
     """Preview removal, or attest inactivity and release using --confirm TOKEN."""
-    item = Task(_root(options.root), category, task)
-    print(
-        json.dumps(
-            retire(
-                item,
-                inspect_tree,
-                options.confirm,
-                authorize_recovery=options.authorize_recovery,
-            )
+    item = Task(_root(options.root), category, task, _runtime())
+    service = Review(Inventory.scan, locked, withdraw)
+    if options.confirm is None:
+        result = service.preview(item)
+    else:
+        result = service.remove(
+            item, options.confirm, authorize_recovery=options.authorize_recovery
         )
-    )
+    print(json.dumps(result))
 
 
 def main(tokens: list[str] | None = None) -> None:
