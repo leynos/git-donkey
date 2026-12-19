@@ -17,6 +17,8 @@ from pathlib import Path
 import pytest
 
 from git_donkey import scratch
+from git_donkey.scratch_inventory import Reader
+from git_donkey.scratch_review import Inventory
 
 
 @pytest.mark.parametrize("command", ["create", "migrate"])
@@ -85,4 +87,46 @@ def test_injected_inventory(tmp_path: Path, capsys: pytest.CaptureFixture[str]) 
     )
     assert capsys.readouterr().out == json.dumps({str(missing): "file"}) + "\n", (
         "Print the query result"
+    )
+
+
+def test_clean_composition(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Use a simulated inventory and withdrawal through the Cyclopts boundary."""
+    root = tmp_path / "repo"
+    proc = tmp_path / "proc"
+    (proc / "self/fd").mkdir(parents=True)
+    (proc / "self/mountinfo").touch()
+    inputs = scratch.Inputs(
+        dt.datetime(2026, 1, 1, tzinfo=dt.UTC), proc, "operator", os.getuid()
+    )
+    scratch.main(
+        ["create", "experiments", "demo", "--purpose", "probe", "--hours", "0"],
+        locate=lambda: root,
+        inputs=inputs,
+    )
+    capsys.readouterr()
+    removed: list[Path] = []
+    events: list[str] = []
+    scans: list[Path] = []
+
+    def scan(path: Path, _now: dt.datetime, _reader: Reader) -> Inventory:
+        """Supply in-memory inventory observations."""
+        scans.append(path)
+        return Inventory()
+
+    scratch.main(
+        ["clean", "experiments", "demo", "--confirm", "allowed"],
+        locate=lambda: root,
+        inputs=inputs,
+        scan=scan,
+        withdraw=lambda path, *_: removed.append(path),
+        event=lambda _, state: events.append(state),
+        confirmation=lambda *_: "allowed",
+    )
+    sidecar = tmp_path / "repo.scratch"
+    assert scans == [sidecar, sidecar], "Observe before and after the withdrawal"
+    assert removed == [sidecar / "experiments/demo"], "Withdraw the selected task"
+    assert events == ["eligible", "removed"], "Record both decisions"
+    assert json.loads(capsys.readouterr().out)["removed"] == str(removed[0]), (
+        "Print the receipt"
     )

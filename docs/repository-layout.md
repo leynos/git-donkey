@@ -234,6 +234,8 @@ the canonical source for responsibilities and contract ownership:
 - `git_donkey.scratch_policy` owns category and typed `Retention` values,
   metadata edits, expiry and promotion rules, plus pure migration blocker
   policy. It does not own manifest schema validation or authorize removal.
+- `git_donkey.scratch_persistence` supplies exclusive creation, validated
+  reads and atomic replacement of TOML manifests.
 - `git_donkey.scratch_store` reads and writes task manifests, validates task
   paths and exposes a read-only task handle. Creation and update check policy
   before handing installation and rollback to storage helpers. The commands

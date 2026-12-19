@@ -243,6 +243,28 @@ class Blocker(typ.NamedTuple):
     reference: str = ""
 
 
+def git_blocker(reference: str, *, linked: bool, registrations: bool) -> Blocker:
+    """Distinguish linked worktrees from independent publication checks.
+
+    Parameters
+    ----------
+    reference : str
+        Relative path of the Git entry.
+    linked : bool
+        Whether a worktree pointer was found.
+    registrations : bool
+        Whether the repository has worktree registrations.
+
+    Returns
+    -------
+    Blocker
+        Worktree dependencies prevent migration. Other repositories require
+        publication review before removal.
+    """
+    kind = BlockerKind.WORKTREE if linked or registrations else BlockerKind.PUBLICATION
+    return Blocker(kind, reference)
+
+
 class MoveBlockedError(ValueError):
     """An observed dependency prevents an intact move."""
 

@@ -21,12 +21,13 @@ from pathlib import Path
 from cyclopts import App, Parameter
 from git import GitError, Repo
 
-from git_donkey.scratch_inspect import explain
-from git_donkey.scratch_inventory import list_entries, scan
+from git_donkey.scratch_inspect import Inspection, explain
+from git_donkey.scratch_inventory import Reader, list_entries
+from git_donkey.scratch_inventory import scan as _scan
 from git_donkey.scratch_observability import _event, _inspect, _withdraw
 from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_render import _diagnostic, _project, _report
-from git_donkey.scratch_review import ConfirmationError, Review
+from git_donkey.scratch_review import ConfirmationError, Inventory, Review
 from git_donkey.scratch_store import (
     Runtime,
     Task,
@@ -35,8 +36,14 @@ from git_donkey.scratch_store import (
     update,
     validated_root,
 )
-from git_donkey.scratch_token import confirmation
+from git_donkey.scratch_token import confirmation as _confirmation
 
+type _Scan = cabc.Callable[[Path, dt.datetime, Reader], Inventory]
+type _Withdraw = cabc.Callable[
+    [Path, Inspection, cabc.Callable[[Path], Inspection]], None
+]
+type _Event = cabc.Callable[[Category, str], None]
+type _Confirmation = cabc.Callable[[Path, str], str]
 type _Locator = cabc.Callable[[], Path]
 
 
@@ -154,16 +161,47 @@ _REVIEW_DEFAULT = _Review()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class _Ports:
+    """Compose the inventory and review services for one command."""
+
+    inventory: _Inventory = list_entries
+    scan: _Scan = _scan
+    withdraw: _Withdraw = _withdraw
+    event: _Event = _event
+    confirmation: _Confirmation = _confirmation
+
+
+def _bind_scan(ports: _Ports, runtime: Runtime) -> cabc.Callable[[Path], Inventory]:
+    """Bind the time and task reader shared by audit and review."""
+    return lambda path: ports.scan(
+        path, runtime.now, functools.partial(Task, runtime=runtime)
+    )
+
+
+def _service(ports: _Ports, runtime: Runtime) -> Review[Path, Inspection]:
+    """Combine the review ports with one observation context."""
+    return Review(
+        _bind_scan(ports, runtime),
+        runtime.now,
+        runtime.inspect,
+        runtime.lock,
+        ports.withdraw,
+        ports.event,
+        ports.confirmation,
+    )
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class _Commands:
     """Bind the checkout locator outside the Cyclopts argument surface."""
 
     locate: _Locator
     inputs: cabc.Callable[[], Inputs]
-    inventory: _Inventory
+    ports: _Ports
 
     def _inventory(self, directory: Path) -> None:
         """Classify the immediate children of a directory before migration."""
-        print(json.dumps(self.inventory(directory)))
+        print(json.dumps(self.ports.inventory(directory)))
 
     def _create(
         self,
@@ -218,7 +256,7 @@ class _Commands:
         """Inventory task retention and report all unclassified items."""
         sidecar = _root(root, self.locate)
         runtime = _runtime(self.inputs())
-        inventory = scan(sidecar, runtime.now, functools.partial(Task, runtime=runtime))
+        inventory = _bind_scan(self.ports, runtime)(sidecar)
         print(
             json.dumps(
                 dataclasses.asdict(
@@ -241,19 +279,7 @@ class _Commands:
             task,
             _runtime(self.inputs(), options.reviewed_pid),
         )
-        service = Review(
-            functools.partial(
-                scan,
-                now=item.runtime.now,
-                reader=functools.partial(Task, runtime=item.runtime),
-            ),
-            item.runtime.now,
-            item.runtime.inspect,
-            item.runtime.lock,
-            _withdraw,
-            _event,
-            confirmation,
-        )
+        service = _service(self.ports, item.runtime)
         if options.confirm is None:
             result = service.preview(item)
         else:
@@ -262,7 +288,7 @@ class _Commands:
                     item, options.confirm, authorize_recovery=options.authorize_recovery
                 )
             except ConfirmationError as exc:
-                msg = f"{exc}: {explain(item.resolve_path(), exc.blockers)}"
+                msg = ": ".join([str(exc), *explain(item.resolve_path(), exc.blockers)])
                 raise ValueError(msg) from exc
         print(
             json.dumps(
@@ -285,12 +311,22 @@ def _commands(commands: _Commands) -> App:
     return app
 
 
+class _Overrides(typ.TypedDict, total=False):
+    """Allow individual review ports to be replaced at the entry point."""
+
+    inventory: _Inventory
+    scan: _Scan
+    withdraw: _Withdraw
+    event: _Event
+    confirmation: _Confirmation
+
+
 def main(
     tokens: list[str] | None = None,
     *,
     locate: _Locator | None = None,
     inputs: Inputs | None = None,
-    inventory: _Inventory = list_entries,
+    **ports: typ.Unpack[_Overrides],
 ) -> None:
     """Run the scratch command and emit one JSON report.
 
@@ -302,8 +338,9 @@ def main(
         Supply the checkout path instead of consulting WORKTREE_PATH or Git.
     inputs : Inputs, optional
         Fixed time, process table and identity. Defaults to the local context.
-    inventory : callable, optional
-        Directory query for inventory, defaulting to filesystem classification.
+    **ports : callable
+        Override inventory for directory classification or supply any of the
+        scan, withdraw, event or confirmation callbacks for audit and clean.
 
     Raises
     ------
@@ -321,7 +358,7 @@ def main(
 
     try:
         locator = functools.cache(_checkout if locate is None else locate)
-        app = _commands(_Commands(locator, context, inventory))
+        app = _commands(_Commands(locator, context, _Ports(**ports)))
         app(tokens, result_action="return_value")
     except (OSError, ValueError, GitError, OverflowError) as exc:
         print(json.dumps(_diagnostic(exc)), file=sys.stderr)

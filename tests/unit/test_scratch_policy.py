@@ -14,11 +14,13 @@ from hypothesis import strategies as st
 
 from git_donkey.scratch_manifest import apply, retention, validate_manifest
 from git_donkey.scratch_policy import (
+    BlockerKind,
     Category,
     Metadata,
     Retention,
     Source,
     decide,
+    git_blocker,
     validate_source,
     validate_task,
 )
@@ -195,3 +197,12 @@ def test_apply_preserves_open_ended_retention(manifest: dict[str, object]) -> No
     del manifest["created_at"]
     with pytest.raises(ValueError, match="created_at"):
         apply(Metadata(), manifest, Category.EXPERIMENTS, expiry=None)
+
+
+@given(linked=st.booleans(), registrations=st.booleans())
+def test_git_dependencies(*, linked: bool, registrations: bool) -> None:
+    """Standalone repositories need publication review. Both link ends block moves."""
+    reason = git_blocker("clone", linked=linked, registrations=registrations)
+    assert (reason.kind is BlockerKind.PUBLICATION) == (
+        not linked and not registrations
+    ), "Only independent repositories may move intact"

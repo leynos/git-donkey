@@ -87,7 +87,8 @@ protection assumes writers cannot deliberately change permissions or replace
 paths. Stop writers and inspect the sidecar again after a failed cleanup.
 Command failures are reported as JSON on standard error. The `error_kind` field
 distinguishes safety refusals, filesystem errors, Git errors and arithmetic
-overflow.
+overflow. The `error` string describes the refusal, including any observed
+dependencies that block migration or removal.
 
 ## Installation and manual pages
 
