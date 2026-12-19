@@ -27,6 +27,37 @@ these as `git <subcommand>` when `git-<subcommand>` is available on the `PATH`.
   ref.
 - `git donkey-template` (`git-donkey-template`) displays and creates the
   template directory for the current repository.
+- `git scratch` (`git-scratch`) manages manifested scratch tasks and their
+  retention review.
+
+## Scratch sidecars
+
+`git scratch` keeps task data together in a visible sibling directory. The
+default root is `${WORKTREE_PATH}.scratch` when `WORKTREE_PATH` is set, or the
+current repository path with `.scratch` appended. Pass `--root PATH` to
+override it. The tool records each task in `scratch.toml` and prints its expiry
+when created. The default lifetime is 48 hours.
+
+```shell
+git scratch create experiments issue-42-probe \
+  --purpose "Reproduce issue 42"
+git scratch audit
+git scratch inventory ~/Projects
+```
+
+Categories are `active`, `recovery`, `evidence`, `experiments` and `cache`.
+Cache data must be reproducible. Recovery data needs a verification record. Use
+`migrate` for one classified source item, and `update` to change metadata or
+promote its retention category. Audit reports unclassified paths as well as
+manifested tasks. Read the audit and resolve unknown ownership before changing
+or removing data.
+
+Cleanup is a reviewed operation. `git scratch clean CATEGORY TASK` prints a
+preview and confirmation token. Inspect the task and its ownership, recovery
+value and dependencies, then repeat with `--confirm TOKEN`. Recovery data also
+requires `--authorize-recovery`. Expiry prompts review and does not by itself
+authorize deletion. Git repositories remain for manual review. Process checks
+are best-effort, and the command does not stop processes.
 
 ## Installation and manual pages
 
