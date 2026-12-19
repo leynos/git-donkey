@@ -7,6 +7,9 @@ from git import Repo
 
 from git_donkey import donkey
 from tests.git_repo_helpers import seed_repo
+from tests.observability_helpers import RecordingRecorder
+
+_USAGE_ERROR_EXIT_CODE = 2
 
 
 @pytest.fixture
@@ -35,17 +38,68 @@ def test_reuse_untracked_branch(local_bare: Repo) -> None:
     """Keep local branches usable without a tracking remote."""
     branch = local_bare.create_head("saved")
     assert donkey.run_git_donkey(branch.name) == 0, "Local reuse must succeed"
+    path = Path.home() / ".local/state/git-donkey/worktrees/collection.worktrees/saved"
+    with Repo(path) as linked:
+        assert linked.active_branch.name == branch.name, "Check out the reused branch"
+        assert linked.head.commit == branch.commit, "Reuse the existing commit"
     assert branch.tracking_branch() is None, "Preserve a local-only branch"
 
 
-def test_reject_remote_pull(local_bare: Repo) -> None:
-    """An explicit pull cannot be satisfied without a remote."""
-    with pytest.raises(SystemExit, match="2"):
-        donkey.run_git_donkey("topic", options=donkey._PullOptions(pull_ff=True))
+@pytest.mark.parametrize(
+    "options",
+    [donkey._PullOptions(pull_ff=True), donkey._PullOptions(pull_rebase=True)],
+)
+def test_reject_remote_pull(
+    local_bare: Repo, options: donkey._PullOptions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Reject either update mode before changing repository state."""
+    before = local_bare.git.worktree("list", "--porcelain")
+    with pytest.raises(SystemExit) as failure:
+        donkey.run_git_donkey("topic", options=options)
+    assert failure.value.code == _USAGE_ERROR_EXIT_CODE, "Report a usage error"
+    assert capsys.readouterr().err == "git-donkey: 💀 cannot pull without a remote\n", (
+        "Name the absent dependency"
+    )
     assert "topic" not in local_bare.heads, "Fail before creating a branch"
+    assert local_bare.git.worktree("list", "--porcelain") == before, (
+        "Preserve worktrees"
+    )
 
 
-def test_detached_anchor(local_bare: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_base(local_bare: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    """A missing explicit ref names only the local lookup."""
+    with pytest.raises(SystemExit) as failure:
+        donkey.run_git_donkey("topic", "absent")
+    assert failure.value.code == 1, "Report a missing revision"
+    assert (
+        capsys.readouterr().err
+        == "Creating new branch 'topic' from 'absent' in a new worktree\n"
+        "git-donkey: 💀 local base 'absent' not found\n"
+    ), "Name only the missing local base"
+    assert "topic" not in local_bare.heads, "Do not substitute HEAD"
+
+
+def test_explicit_tip(local_bare: Repo, recording_recorder: RecordingRecorder) -> None:
+    """A named base takes precedence over the bare anchor."""
+    path = Path(local_bare.git_dir).parent / "other"
+    local_bare.git.worktree("add", "-b", "other", str(path), "HEAD")
+    with Repo(path) as other:
+        tip = other.index.commit("Advance only other")
+    assert tip != local_bare.head.commit, "Distinguish the base from HEAD"
+    assert donkey.run_git_donkey("topic", "other") == 0, "Branch from other"
+    path = Path.home() / ".local/state/git-donkey/worktrees/collection.worktrees/topic"
+    with Repo(path) as linked:
+        assert linked.head.commit == tip, "Respect the explicit base"
+    assert recording_recorder.base_kinds("base_update") == ["explicit"], (
+        "Record the user choice"
+    )
+
+
+def test_detached_anchor(
+    local_bare: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    recording_recorder: RecordingRecorder,
+) -> None:
     """A linked caller can branch from the detached anchor's own commit."""
     caller = Path(local_bare.git_dir).parent / "caller"
     local_bare.git.worktree("add", "-b", "caller", str(caller), "HEAD")
@@ -58,3 +112,6 @@ def test_detached_anchor(local_bare: Repo, monkeypatch: pytest.MonkeyPatch) -> N
     assert local_bare.head.is_detached, "Exercise the detached anchor"
     assert donkey.run_git_donkey("child") == 0, "Branch from the anchor"
     assert local_bare.heads.child.commit.hexsha == tip, "Use the detached commit"
+    assert recording_recorder.base_kinds("base_update") == ["implicit_local_default"], (
+        "Report the local default"
+    )

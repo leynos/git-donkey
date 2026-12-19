@@ -6,6 +6,7 @@ its contracts live with the module in ``tests.unit.test_remote_default``.
 
 from __future__ import annotations
 
+import dataclasses
 import typing as typ
 from pathlib import Path
 
@@ -418,4 +419,25 @@ def test_a_trunk_the_repository_will_not_resolve_is_not_a_trunk(
 
     assert donkey._local_trunk(context, default_branch="main") is None, (
         "the branch is still created, and simply goes unrecorded"
+    )
+
+
+def test_pull_requires_remote_before_selection(
+    context: donkey._DonkeyContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject a pull even when an explicit base would otherwise resolve."""
+    local = dataclasses.replace(context, remote=None)
+    monkeypatch.setattr(donkey, "_load_donkey_context", lambda: (local, "main"))
+
+    def forbidden(*_args: object) -> typ.Never:
+        """Fail if validation lets the workflow reach base selection."""
+        pytest.fail("Base selection must not start")
+
+    monkeypatch.setattr(donkey, "_choose_base", forbidden)
+    with pytest.raises(SystemExit) as failure:
+        donkey.run_git_donkey(
+            "child", "main", options=donkey._PullOptions(pull_ff=True)
+        )
+    assert failure.value.code == _USAGE_ERROR_EXIT_CODE, (
+        "Reject the pull at the command boundary"
     )

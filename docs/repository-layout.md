@@ -27,7 +27,8 @@ only through their release process.
 
 `git-donkey` creates a worktree for a new branch from a base, records the base
 when the branch is stacked, and updates a local base only when a pull option
-asks it to:
+asks it to. A remote-less bare repository uses its local `HEAD` or an explicit
+base without fetching:
 
 - `git_donkey.cli` exposes the `git-donkey` console script and maps its options
   to `git_donkey.donkey.run_git_donkey()`.
@@ -38,7 +39,8 @@ asks it to:
 - `git_donkey.donkey_context` owns the values a run is described by and
   resolves to — the pull options, `_DonkeyContext`, `_Trunk`, and `_Base` —
   together with the recorder helper both workflow modules share. Nothing here
-  opens a repository or runs a command.
+  opens a repository or runs a command. `_DonkeyContext.remote` is optional so
+  a bare repository without remotes can select a local base.
 - `git_donkey.donkey_pull` owns updating a local base from its remote: the
   pull-mode option and its label, the ahead/behind count that decides whether a
   prompt is owed, the local branch a selected base would update, the update
@@ -52,8 +54,18 @@ asks it to:
   ref.
 - `git_donkey.donkey_worktrees` performs the creation and writes the birth
   record, so a record is written only after the branch it describes exists.
-- `git_donkey.layout` resolves the anchor directory and the worktrees root for
-  both `git donkey` and `git plonk`.
+- `git_donkey.bare_layout` adapts Git configuration and remotes for layout
+  resolution. It reads the first fetch URL, extracts the repository name, and
+  owns `BARE_ROOT` for the user state directory. When no usable remote name
+  exists, the bare directory's parent name is used.
+- `git_donkey.layout` owns the pure path rules shared by `git donkey` and
+  `git plonk`. `default_worktrees_root()` takes the remote name and supplied
+  bare root; `select_layout()` takes an optional default-root path with the
+  anchor, layout kind and configured root. `resolve_layout()` reads the
+  configured root, uses the supplied worktree listing to select the anchor,
+  invokes the bare-layout adapter, and resolves the selected path.
+  Main-worktree defaults and explicit `donkey.worktreesRoot` settings remain
+  unchanged. See [worktree layouts](worktree-layouts.md) for the full rule.
 
 ## git-fafo module boundaries
 

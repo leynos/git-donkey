@@ -14,8 +14,10 @@ from pathlib import Path
 
 import pytest
 from git import Repo
+from hypothesis import given
+from hypothesis import strategies as st
 
-from git_donkey import donkey, helpers, layout, plonk
+from git_donkey import bare_layout, donkey, helpers, layout, plonk
 from git_donkey.layout import LayoutKind
 from tests.git_repo_helpers import (
     bare_collection,
@@ -386,7 +388,7 @@ def test_boundary_exits_on_a_layout_error(
 def test_bare_remote_name(url: str) -> None:
     """Only the final repository component names the collection."""
     root = layout.default_worktrees_root(
-        Path("/src/container/bare.git"), LayoutKind.BARE, url
+        Path("/src/container/bare.git"), LayoutKind.BARE, bare_layout._remote_name(url)
     )
     assert root == Path("~/.local/state/git-donkey/worktrees/project.worktrees"), (
         "Use the repository name from the fetch URL"
@@ -408,7 +410,7 @@ def test_bare_remote_name(url: str) -> None:
 def test_unavailable_remote_name(url: str) -> None:
     """An unusable URL cannot contribute a host or parent traversal."""
     root = layout.default_worktrees_root(
-        Path("/src/container/.git"), LayoutKind.BARE, url
+        Path("/src/container/.git"), LayoutKind.BARE, bare_layout._remote_name(url)
     )
     assert root.name == "container.worktrees", "Use the bare directory's parent"
 
@@ -430,3 +432,27 @@ def test_missing_remote_uses_container(collection: _CollectionFactory) -> None:
     assert _resolve(repo).worktrees_root.name == "container.worktrees", (
         "Fall back to the container"
     )
+
+
+def test_injected_bare_root(tmp_path: Path) -> None:
+    """Policy accepts the adapter's state directory without reading HOME."""
+    root = layout.default_worktrees_root(
+        Path("/src/container/.git"), LayoutKind.BARE, "project", bare_root=tmp_path
+    )
+    assert root == tmp_path / "project.worktrees", "Use the supplied state path"
+
+
+@given(st.text(alphabet="aZ09/\\:@.git-\0\x1f\x7f\x85"))
+def test_bare_component(url: str) -> None:
+    """A fetch URL cannot inject traversal, user information or controls."""
+    name = bare_layout._remote_name(url)
+    assert name not in {".", "..", ".git"}, "Exclude special names"
+    assert name.isprintable(), "Exclude controls"
+    assert not set("/\\@").intersection(name), "Keep one component without userinfo"
+
+
+@pytest.mark.parametrize("name", ["/absolute", "../escape", "..", "."])
+def test_invalid_component(name: str) -> None:
+    """Policy confines even an invalid adapter result to the state root."""
+    with pytest.raises(layout.LayoutError, match="single path component"):
+        layout.default_worktrees_root(Path("/src/bare.git"), LayoutKind.BARE, name)

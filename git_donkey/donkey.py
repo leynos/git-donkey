@@ -16,6 +16,7 @@ helpers, and upstream tracking.
 
 from __future__ import annotations
 
+import enum
 import os
 import typing as typ
 
@@ -50,6 +51,7 @@ from git_donkey.donkey_pull import (
     _local_branch_for_base,
     _maybe_update_base_branch,
     _pull_mode,
+    _pull_remote,
 )
 from git_donkey.helpers import _GIT_DONKEY_PREFIX as _GIT_DONKEY_PREFIX
 from git_donkey.observability import Observation
@@ -171,6 +173,8 @@ def _fetch_remote_default_ref(context: _DonkeyContext) -> tuple[str, str]:
         names cannot be fetched.
 
     """
+    if context.remote is None:
+        helpers._die(_GIT_DONKEY_PREFIX, "cannot discover a default without a remote")
     branch = remote_default.discover_default_branch(
         context.repo_home,
         context.remote,
@@ -314,10 +318,10 @@ def _require_fetch_refspec(repo: Repo, remote: str) -> None:
         helpers._die(_GIT_DONKEY_PREFIX, refusal, 2)
 
 
-def _prepare_remote(repo_home: Repo) -> str:
-    """Reserve the empty remote name for a local-only bare repository."""
+def _prepare_remote(repo_home: Repo) -> str | None:
+    """Fetch configured collections and leave local-only anchors untouched."""
     if repo_home.bare and not repo_home.remotes:
-        return ""
+        return None
     remote = helpers._first_remote_name(repo_home, _GIT_DONKEY_PREFIX)
     helpers._eprint(f"Using remote: {remote}")
     _require_fetch_refspec(repo_home, remote)
@@ -406,61 +410,53 @@ def _apply_template_overlay(context: _DonkeyContext, target_path: Path) -> bool:
     return True
 
 
-def _choose_base(
+class _BaseSource(enum.Enum):
+    """Where the workflow should look for the requested revision."""
+
+    EXPLICIT = enum.auto()
+    ANCHOR = enum.auto()
+    REMOTE = enum.auto()
+
+
+def _choose_base(origin_branch: str | None, remote: str | None) -> _BaseSource:
+    """Choose the source before reading or fetching any candidate revision."""
+    if origin_branch is not None:
+        return _BaseSource.EXPLICIT
+    return _BaseSource.ANCHOR if remote is None else _BaseSource.REMOTE
+
+
+def _anchor_base(repo: Repo) -> str:
+    """Resolve the bare anchor independently of a linked caller's HEAD."""
+    head = repo.head
+    if not head.is_detached:
+        return head.reference.path
+    commit = helpers._resolve_commit(repo, "HEAD")
+    if commit is None:
+        helpers._die(_GIT_DONKEY_PREFIX, "cannot resolve bare HEAD; specify a base")
+    return commit
+
+
+def _resolve_start(
     context: _DonkeyContext,
-    *,
-    pull_mode: _PullMode | None,
+    source: _BaseSource,
     saved_cwd_branch: str,
     origin_branch: str | None,
-) -> tuple[str, str, observability.BaseKind]:
-    """Return the trunk and the start point the new branch is cut from.
+) -> tuple[str, str]:
+    """Read the selected trunk and revision, leaving local-only trunks unknown."""
+    if source is _BaseSource.REMOTE:
+        return _fetch_remote_default_ref(context)
+    if origin_branch is None:
+        return "", _anchor_base(context.repo_home)
+    selected = choose_base_branch(saved_cwd_branch, origin_branch)
+    trunk = _remote_head_alias(context) if context.remote is not None else ""
+    return trunk, _normalize_explicit_base(context, selected)
 
-    The base is chosen from the request alone. An implicit base is the remote's
-    advertised default, which the selection discovers and fetches, so the trunk
-    is that ref and the remote is not consulted a second time. An explicit base
-    is canonicalised first, so a remote-qualified ``origin/main`` resolves to
-    the tracking ref it names rather than to a doubled
-    ``refs/remotes/origin/origin/main``, and the trunk is the remote's head
-    alias.
 
-    Parameters
-    ----------
-    context : _DonkeyContext
-        Resolved repository state, including the remote and its refs.
-    pull_mode : _PullMode | None
-        Requested update, which requires a configured remote.
-    saved_cwd_branch : str
-        The branch checked out in the caller's working directory, which a base
-        of ``.`` names.
-    origin_branch : str | None
-        The explicit base the user supplied, or ``None`` for the remote's
-        advertised default.
-
-    Returns
-    -------
-    tuple[str, str, observability.BaseKind]
-        The trunk name, base ref and selection kind. An empty trunk disables
-        stack recording when no remote can establish a trunk.
-
-    Raises
-    ------
-    SystemExit
-        Propagated when the remote does not advertise a default branch, or when
-        the branch it names cannot be fetched.
-
-    """
-    if not context.remote and pull_mode is not None:
-        helpers._die(_GIT_DONKEY_PREFIX, "cannot pull without a remote", 2)
-    if origin_branch is not None:
-        selected = choose_base_branch(saved_cwd_branch, origin_branch)
-        trunk = _remote_head_alias(context) if context.remote else ""
-        return trunk, _normalize_explicit_base(context, selected), "explicit"
-    if context.remote:
-        trunk, base = _fetch_remote_default_ref(context)
-        return trunk, base, "implicit_remote_default"
-    head = context.repo_home.head
-    base = head.commit.hexsha if head.is_detached else head.reference.path
-    return "", base, "implicit_local_default"
+_BASE_KINDS: dict[_BaseSource, observability.BaseKind] = {
+    _BaseSource.EXPLICIT: "explicit",
+    _BaseSource.REMOTE: "implicit_remote_default",
+    _BaseSource.ANCHOR: "implicit_local_default",
+}
 
 
 def run_git_donkey(
@@ -505,12 +501,13 @@ def run_git_donkey(
     """
     pull_mode = _pull_mode(options, no_pull=no_pull)
     context, saved_cwd_branch = _load_donkey_context()
-    default_branch, base_branch, base_kind = _choose_base(
-        context,
-        pull_mode=pull_mode,
-        saved_cwd_branch=saved_cwd_branch,
-        origin_branch=origin_branch,
+    if pull_mode is not None:
+        _pull_remote(context)
+    source = _choose_base(origin_branch, context.remote)
+    default_branch, base_branch = _resolve_start(
+        context, source, saved_cwd_branch, origin_branch
     )
+    base_kind = _BASE_KINDS[source]
 
     _maybe_update_base_branch(
         context,
