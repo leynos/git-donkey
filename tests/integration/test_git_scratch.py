@@ -26,18 +26,23 @@ from git_donkey.scratch import main
 @pytest.fixture
 def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Start in a subdirectory so placement must use Git discovery."""
-    monkeypatch.setattr(scratch.getpass, "getuser", lambda: "tester")
     monkeypatch.delenv("WORKTREE_PATH", raising=False)
     procfs = tmp_path / "proc"
     (procfs / "self/fd").mkdir(parents=True)
     (procfs / "self/mountinfo").touch()
-    monkeypatch.setattr(scratch, "_process_context", lambda: (procfs, os.getuid()))
     repo = tmp_path / "checkout"
     Repo.init(repo).close()
     nested = repo / "src"
     nested.mkdir()
     monkeypatch.chdir(nested)
     return tmp_path / "checkout.scratch"
+
+
+def _inputs(procfs: Path) -> scratch.Inputs:
+    """Use a fixed observation instant and an isolated process table."""
+    return scratch.Inputs(
+        dt.datetime(2026, 1, 1, tzinfo=dt.UTC), procfs, "tester", os.getuid()
+    )
 
 
 type _Run = cabc.Callable[..., dict[str, typ.Any]]
@@ -49,9 +54,9 @@ def run_scratch(
 ) -> _Run:
     """Compare each complete JSON line with its independent command snapshot."""
 
-    def run(*args: str) -> dict[str, typ.Any]:
+    def run(*args: str, procfs: Path | None = None) -> dict[str, typ.Any]:
         """Check the wire format before exposing the report to the scenario."""
-        main(list(args))
+        main(list(args), inputs=_inputs(procfs or tmp_path / "proc"))
         streams = capsys.readouterr()
         assert not streams.err, "No error stream on success"
         output = streams.out.replace(f"{tmp_path}/", "fixture/")
@@ -73,21 +78,33 @@ def run_scratch(
     return run
 
 
-def _refuse(
-    capsys: pytest.CaptureFixture[str], reason: str, *args: str, kind: str = "refusal"
-) -> None:
-    """Distinguish workflow refusals from parser failures and missing arguments."""
-    with pytest.raises(SystemExit) as failure:
-        main(list(args))
-    assert failure.value.code == 1, "The workflow must reject the request"
-    result = capsys.readouterr()
-    assert not result.out, "No success report should accompany an error"
-    expected = {"error": reason, "error_kind": kind}
-    assert result.err == json.dumps(expected) + "\n", "Complete failure diagnostic"
+type _Refuse = cabc.Callable[..., None]
+
+
+@pytest.fixture
+def refuse(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> _Refuse:
+    """Bind the same process table for command refusals as for success."""
+
+    def check(
+        reason: str,
+        *args: str,
+        kind: str = "refusal",
+        locate: cabc.Callable[[], Path] | None = None,
+    ) -> None:
+        """Compare every byte of the failure stream."""
+        with pytest.raises(SystemExit) as failure:
+            main(list(args), inputs=_inputs(tmp_path / "proc"), locate=locate)
+        assert failure.value.code == 1, "The workflow must reject the request"
+        result = capsys.readouterr()
+        assert not result.out, "No success report should accompany an error"
+        expected = {"error": reason, "error_kind": kind}
+        assert result.err == json.dumps(expected) + "\n", "Complete failure diagnostic"
+
+    return check
 
 
 def test_creation_and_promotion(
-    checkout: Path, capsys: pytest.CaptureFixture[str], run_scratch: _Run
+    checkout: Path, refuse: _Refuse, run_scratch: _Run
 ) -> None:
     """Keep provenance and payload together when promoting an experiment."""
     result = run_scratch(
@@ -125,8 +142,7 @@ def test_creation_and_promotion(
     promoted = checkout / "recovery/demo"
     assert (promoted / "patch").exists(), "promotion must include the payload"
     review = run_scratch("clean", "recovery", "demo")
-    _refuse(
-        capsys,
+    refuse(
         "Recovery removal requires --authorize-recovery",
         "clean",
         "recovery",
@@ -147,7 +163,7 @@ def test_creation_and_promotion(
 
 
 def test_preview_is_bound_to_contents(
-    checkout: Path, capsys: pytest.CaptureFixture[str], run_scratch: _Run
+    checkout: Path, refuse: _Refuse, run_scratch: _Run
 ) -> None:
     """Reject changed contents and unclassified neighbours."""
     args = ["clean", "cache", "demo"]
@@ -164,9 +180,7 @@ def test_preview_is_bound_to_contents(
     preview = run_scratch(*args)
     task = checkout / "cache/demo"
     (task / "extra").touch()
-    _refuse(
-        capsys, "Blocked or changed candidate: []", *args, "--confirm", preview["token"]
-    )
+    refuse("Blocked or changed candidate: []", *args, "--confirm", preview["token"])
     (checkout / "loose").touch()
     assert run_scratch("audit")["unclassified"], "loose data must be visible"
     assert not run_scratch(*args)["token"], "loose data blocks authorization"
@@ -187,14 +201,11 @@ def test_migration(checkout: Path, run_scratch: _Run) -> None:
     assert not source.exists(), "migration should not leave a duplicate"
 
 
-def test_refuse_redirected_category(
-    checkout: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_refuse_redirected_category(checkout: Path, refuse: _Refuse) -> None:
     """Do not write a manifest through a symlink."""
     checkout.mkdir()
     (checkout / "active").symlink_to(checkout.parent)
-    _refuse(
-        capsys,
+    refuse(
         f"Refusing redirected path {checkout / 'active/escape'}",
         "create",
         "active",
@@ -208,7 +219,7 @@ def test_refuse_redirected_category(
 
 
 def test_unexpired_experiment(
-    checkout: Path, capsys: pytest.CaptureFixture[str], run_scratch: _Run
+    checkout: Path, refuse: _Refuse, run_scratch: _Run
 ) -> None:
     """A confirmation cannot bypass the default retention period."""
     run_scratch("create", "experiments", "live", "--purpose", "test")
@@ -216,8 +227,7 @@ def test_unexpired_experiment(
     review = run_scratch(*args)
     assert review["token"] is None, "A live experiment cannot be released"
     assert "unexpired" in review["blockers"], "The preview must explain retention"
-    _refuse(
-        capsys,
+    refuse(
         "Blocked or changed candidate: ['unexpired']",
         *args,
         "--confirm",
@@ -226,12 +236,10 @@ def test_unexpired_experiment(
     assert (checkout / "experiments/live").is_dir(), "Keep the live experiment"
 
 
-def test_unique_cache_data(
-    checkout: Path, capsys: pytest.CaptureFixture[str], run_scratch: _Run
-) -> None:
+def test_unique_cache_data(checkout: Path, refuse: _Refuse, run_scratch: _Run) -> None:
     """Even immediately expired caches require reproducibility at creation."""
     args = ["create", "cache", "unique", "--purpose", "test", "--hours", "0"]
-    _refuse(capsys, "Cache data must be reproducible", *args, "--no-reproducible")
+    refuse("Cache data must be reproducible", *args, "--no-reproducible")
     task = checkout / "cache/unique"
     assert not task.exists(), "Invalid cache creation must fail before writing"
     run_scratch(*args, "--reproducible")
@@ -241,13 +249,11 @@ def test_unique_cache_data(
     manifest.write_text(tomli_w.dumps(data))
     audit = run_scratch("audit")
     assert str(task) in audit["unclassified"], "Reject externally corrupted caches"
-    _refuse(capsys, "Cache data must be reproducible", "clean", "cache", "unique")
+    refuse("Cache data must be reproducible", "clean", "cache", "unique")
     assert manifest.exists(), "Do not remove the invalid cache"
 
 
-def test_recovery_downgrade(
-    checkout: Path, capsys: pytest.CaptureFixture[str], run_scratch: _Run
-) -> None:
+def test_recovery_downgrade(checkout: Path, refuse: _Refuse, run_scratch: _Run) -> None:
     """An update cannot bypass the separate recovery authorization."""
     run_scratch(
         "create",
@@ -258,8 +264,7 @@ def test_recovery_downgrade(
         "--verification",
         "verified refs",
     )
-    _refuse(
-        capsys,
+    refuse(
         "Cannot downgrade recovery retention",
         "update",
         "recovery",
@@ -273,16 +278,13 @@ def test_recovery_downgrade(
     assert not (checkout / "experiments/bundle").exists(), "Do not relocate the task"
 
 
-def test_migration_with_symlink(
-    checkout: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_migration_with_symlink(checkout: Path, refuse: _Refuse) -> None:
     """Never import an external reference nested inside a source directory."""
     source = checkout.parent / "payload"
     source.mkdir()
     link = source / "link"
     link.symlink_to(checkout.parent)
-    _refuse(
-        capsys,
+    refuse(
         str([f"Unsafe entry or mount at {link}"]),
         "migrate",
         "evidence",
@@ -297,7 +299,7 @@ def test_migration_with_symlink(
 
 @pytest.mark.parametrize("reason", ["checkout", "sidecar", "manifest"])
 def test_protected_migration_sources(
-    checkout: Path, capsys: pytest.CaptureFixture[str], reason: str
+    checkout: Path, refuse: _Refuse, reason: str
 ) -> None:
     """Test checkout and sidecar containment independently."""
     parent = checkout.parent
@@ -311,8 +313,7 @@ def test_protected_migration_sources(
         "sidecar": container,
         "manifest": manifest,
     }[reason]
-    _refuse(
-        capsys,
+    refuse(
         {
             "checkout": "Cannot migrate the checkout or a parent",
             "manifest": "Cannot migrate an existing manifest",
@@ -331,10 +332,9 @@ def test_protected_migration_sources(
     assert not (root / "evidence/gate").exists(), "Do not create a partial task"
 
 
-def test_negative_lifetime(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_negative_lifetime(checkout: Path, refuse: _Refuse) -> None:
     """Reject negative lifetimes before allocating the task."""
-    _refuse(
-        capsys,
+    refuse(
         "Lifetime cannot be negative",
         "create",
         "active",
@@ -358,10 +358,9 @@ def test_edit_preserves_expiry(checkout: Path, run_scratch: _Run) -> None:
     assert data["purpose"] == "new", "Apply the requested metadata edit"
 
 
-def test_overflow(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_overflow(checkout: Path, refuse: _Refuse) -> None:
     """Distinguish an out-of-range lifetime from malformed input."""
-    _refuse(
-        capsys,
+    refuse(
         "Python int too large to convert to C int",
         "create",
         "experiments",
@@ -375,9 +374,7 @@ def test_overflow(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert not checkout.exists(), "Fail before creating the sidecar"
 
 
-def test_incomplete_process_review(
-    checkout: Path, run_scratch: _Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_incomplete_process_review(checkout: Path, run_scratch: _Run) -> None:
     """An opaque process needs manual review and cannot hide observed use."""
     proc = checkout.parent / "proc/124"
     (proc / "fd").mkdir(parents=True)
@@ -392,25 +389,23 @@ def test_incomplete_process_review(
                 raise PermissionError
             yield from super().iterdir()
 
-    monkeypatch.setattr(
-        scratch, "_process_context", lambda: (DeniedProc(proc.parent), os.getuid())
-    )
+    table = DeniedProc(proc.parent)
     run_scratch("create", "experiments", "demo", "--purpose", "try", "--hours", "0")
     args = ["clean", "experiments", "demo"]
-    report = run_scratch(*args)
+    report = run_scratch(*args, procfs=table)
     assert report["token"] is None, report
     assert "124" in str(report["blockers"]), report
-    assert run_scratch(*args, "--reviewed-pid", "124")["token"], (
+    assert run_scratch(*args, "--reviewed-pid", "124", procfs=table)["token"], (
         "Allow a reviewed inspection gap"
     )
     (proc / "cwd").symlink_to(checkout / "experiments/demo")
-    assert run_scratch(*args, "--reviewed-pid", "124")["token"] is None, (
+    assert run_scratch(*args, "--reviewed-pid", "124", procfs=table)["token"] is None, (
         "Known activity always blocks"
     )
 
 
 def test_identity_projection(
-    checkout: Path, capsys: pytest.CaptureFixture[str], run_scratch: _Run
+    checkout: Path, refuse: _Refuse, run_scratch: _Run
 ) -> None:
     """Expose absolute paths while binding confirmation to one sidecar."""
     args = ["experiments", "one"]
@@ -433,8 +428,7 @@ def test_identity_projection(
     assert preview["path"] == run_scratch("audit")["tasks"][0]["path"], (
         "Use consistent absolute paths"
     )
-    _refuse(
-        capsys,
+    refuse(
         "Blocked or changed candidate: []",
         "clean",
         *args,
@@ -454,8 +448,7 @@ def test_identity_projection(
 def test_failure_stream(
     failure: Exception,
     kind: str,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    refuse: _Refuse,
 ) -> None:
     """Classify operational errors separately from policy refusals."""
 
@@ -463,8 +456,7 @@ def test_failure_stream(
         """Fail at checkout discovery before any side effects."""
         raise failure
 
-    monkeypatch.setattr(scratch, "_checkout", fail)
-    _refuse(capsys, str(failure), "audit", kind=kind)
+    refuse(str(failure), "audit", kind=kind, locate=fail)
 
 
 def test_missing_procfs(checkout: Path, run_scratch: _Run) -> None:

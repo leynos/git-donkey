@@ -1,5 +1,6 @@
 """Verify checkout injection at the Cyclopts composition boundary."""
 
+import datetime as dt
 import json
 import os
 import tomllib
@@ -32,13 +33,15 @@ def test_checkout_locator(
     procfs = tmp_path / "proc"
     (procfs / "self/fd").mkdir(parents=True)
     (procfs / "self/mountinfo").touch()
-    monkeypatch.setattr(scratch, "_process_context", lambda: (procfs, os.getuid()))
+    inputs = scratch.Inputs(
+        dt.datetime(2026, 1, 1, tzinfo=dt.UTC), procfs, "operator", os.getuid()
+    )
     args = [command, "evidence", "gate"]
     if command == "migrate":
         source = tmp_path / "report"
         source.touch()
         args.append(str(source))
-    scratch.main([*args, "--purpose", "test"], locate=locate)
+    scratch.main([*args, "--purpose", "test"], locate=locate, inputs=inputs)
     assert calls == [supplied], "Use the supplied locator"
     path = tmp_path / "chosen.scratch/evidence/gate/scratch.toml"
     record = tomllib.loads(path.read_text())
@@ -46,3 +49,32 @@ def test_checkout_locator(
     streams = capsys.readouterr()
     assert not streams.err, "Report no errors"
     assert json.loads(streams.out)["manifest"] == str(path), "Report the installed path"
+
+
+def test_injected_expiry(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Derive the UTC deadline exclusively from the supplied inputs."""
+    start = dt.datetime(2026, 12, 31, 23, tzinfo=dt.UTC)
+    inputs = scratch.Inputs(start, tmp_path / "proc", "operator", os.getuid())
+    sidecar = tmp_path / "data"
+    scratch.main(
+        ["create", "evidence", "gate", "--purpose", "test", "--root", str(sidecar)],
+        locate=lambda: tmp_path,
+        inputs=inputs,
+    )
+    result = json.loads(capsys.readouterr().out)
+    assert dt.datetime.fromisoformat(result["expires_at"]) - start == dt.timedelta(
+        days=2
+    ), "Use the supplied time"
+    record = tomllib.loads(Path(result["manifest"]).read_text(encoding="utf-8"))
+    assert record["owner"] == inputs.owner, "Use the supplied owner"
+
+
+def test_injected_inventory(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The inventory command can project a virtual directory listing."""
+    missing = tmp_path / "unmounted"
+    scratch.main(
+        ["inventory", str(missing)], inventory=lambda path: {str(path): "file"}
+    )
+    assert capsys.readouterr().out == json.dumps({str(missing): "file"}) + "\n", (
+        "Print the query result"
+    )

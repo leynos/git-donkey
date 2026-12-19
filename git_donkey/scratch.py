@@ -21,8 +21,7 @@ from pathlib import Path
 from cyclopts import App, Parameter
 from git import GitError, Repo
 
-from git_donkey.scratch_inspect import classify
-from git_donkey.scratch_inventory import scan
+from git_donkey.scratch_inventory import list_entries, scan
 from git_donkey.scratch_observability import _event, _inspect, _withdraw
 from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_render import _diagnostic, _project, _report
@@ -58,9 +57,29 @@ class _Options:
 _OPTIONS = _Options()
 
 
-def _process_context() -> tuple[Path, int]:
-    """Select the local process table and current account for this command."""
-    return Path("/proc"), os.getuid()
+type _Inventory = cabc.Callable[[Path], dict[str, str]]
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Inputs:
+    """Supply one observation context for a scratch invocation.
+
+    Attributes
+    ----------
+    now : datetime.datetime
+        UTC observation time used for retention and expiry.
+    procfs : Path
+        Process filesystem used by the inspection adapter.
+    owner : str
+        Default owner recorded for newly created tasks.
+    uid : int
+        Account whose processes are checked.
+    """
+
+    now: dt.datetime
+    procfs: Path
+    owner: str
+    uid: int
 
 
 def _checkout() -> Path:
@@ -80,14 +99,13 @@ def _root(root: Path | None, locate: _Locator) -> Path:
     return validated_root(path)
 
 
-def _runtime(reviewed_pids: tuple[int, ...] = ()) -> Runtime:
+def _runtime(inputs: Inputs, reviewed_pids: tuple[int, ...] = ()) -> Runtime:
     """Capture one observation time and user for each command."""
-    procfs, uid = _process_context()
     return Runtime(
-        dt.datetime.now(dt.UTC),
-        getpass.getuser(),
+        inputs.now,
+        inputs.owner,
         functools.partial(
-            _inspect, procfs=procfs, uid=uid, reviewed_pids=reviewed_pids
+            _inspect, procfs=inputs.procfs, uid=inputs.uid, reviewed_pids=reviewed_pids
         ),
     )
 
@@ -113,15 +131,6 @@ class _Update(_Migration):
 _UPDATE_DEFAULT = _Update()
 
 
-def _inventory(directory: Path) -> None:
-    """Classify the immediate children of a directory before migration."""
-    print(
-        json.dumps({
-            str(p): classify(p) for p in sorted(directory.absolute().iterdir())
-        })
-    )
-
-
 @dataclasses.dataclass(frozen=True, slots=True)
 class _Review:
     """Separate preview from item-specific confirmation."""
@@ -140,6 +149,12 @@ class _Commands:
     """Bind the checkout locator outside the Cyclopts argument surface."""
 
     locate: _Locator
+    inputs: cabc.Callable[[], Inputs]
+    inventory: _Inventory
+
+    def _inventory(self, directory: Path) -> None:
+        """Classify the immediate children of a directory before migration."""
+        print(json.dumps(self.inventory(directory)))
 
     def _create(
         self,
@@ -150,7 +165,7 @@ class _Commands:
         options: typ.Annotated[_Options, Parameter(name="*")] = _OPTIONS,
     ) -> None:
         """Create a task with --purpose and report expiry (default 48 hours)."""
-        item = Task(_root(root, self.locate), category, task, _runtime())
+        item = Task(_root(root, self.locate), category, task, _runtime(self.inputs()))
         print(json.dumps(_report(item, item.create(options.edits(), self.locate()))))
 
     def _migrate(
@@ -166,7 +181,7 @@ class _Commands:
             _root(options.root, self.locate),
             category,
             task,
-            _runtime(options.reviewed_pid),
+            _runtime(self.inputs(), options.reviewed_pid),
         )
         manifest = item.create(options.edits(), self.locate(), source.absolute())
         print(json.dumps(_report(item, manifest)))
@@ -183,7 +198,7 @@ class _Commands:
             _root(options.root, self.locate),
             category,
             task,
-            _runtime(options.reviewed_pid),
+            _runtime(self.inputs(), options.reviewed_pid),
         )
         manifest = item.update(options.edits(), options.to)
         target = dataclasses.replace(item, category=options.to or category)
@@ -192,7 +207,7 @@ class _Commands:
     def _audit(self, *, root: Path | None = None) -> None:
         """Inventory task retention and report all unclassified items."""
         sidecar = _root(root, self.locate)
-        inventory = scan(sidecar, _runtime())
+        inventory = scan(sidecar, _runtime(self.inputs()))
         print(
             json.dumps(
                 dataclasses.asdict(
@@ -213,7 +228,7 @@ class _Commands:
             _root(options.root, self.locate),
             category,
             task,
-            _runtime(options.reviewed_pid),
+            _runtime(self.inputs(), options.reviewed_pid),
         )
         service = Review(
             functools.partial(scan, runtime=item.runtime),
@@ -239,20 +254,25 @@ class _Commands:
         )
 
 
-def _commands(locate: _Locator) -> App:
+def _commands(commands: _Commands) -> App:
     """Share one lazy checkout lookup within this invocation only."""
     app = App(name="git scratch", help="Manage scratch tasks and review retention.")
-    commands = _Commands(functools.cache(locate))
     app.command(commands._create, name="create")
     app.command(commands._migrate, name="migrate")
     app.command(commands._update, name="update")
-    app.command(_inventory, name="inventory")
+    app.command(commands._inventory, name="inventory")
     app.command(commands._audit, name="audit")
     app.command(commands._clean, name="clean")
     return app
 
 
-def main(tokens: list[str] | None = None, *, locate: _Locator | None = None) -> None:
+def main(
+    tokens: list[str] | None = None,
+    *,
+    locate: _Locator | None = None,
+    inputs: Inputs | None = None,
+    inventory: _Inventory = list_entries,
+) -> None:
     """Run the scratch command and emit one JSON report.
 
     Parameters
@@ -261,14 +281,28 @@ def main(tokens: list[str] | None = None, *, locate: _Locator | None = None) -> 
         Arguments after the executable, defaulting to the process arguments.
     locate : callable, optional
         Supply the checkout path instead of consulting WORKTREE_PATH or Git.
+    inputs : Inputs, optional
+        Fixed time, process table and identity. Defaults to the local context.
+    inventory : callable, optional
+        Directory query for inventory, defaulting to filesystem classification.
 
     Raises
     ------
     SystemExit
         If parsing fails or the operation cannot complete safely.
     """
+
+    def context() -> Inputs:
+        """Avoid requiring a login or clock for help and flat inventory."""
+        if inputs is not None:
+            return inputs
+        return Inputs(
+            dt.datetime.now(dt.UTC), Path("/proc"), getpass.getuser(), os.getuid()
+        )
+
     try:
-        app = _commands(_checkout if locate is None else locate)
+        locator = functools.cache(_checkout if locate is None else locate)
+        app = _commands(_Commands(locator, context, inventory))
         app(tokens, result_action="return_value")
     except (OSError, ValueError, GitError, OverflowError) as exc:
         print(json.dumps(_diagnostic(exc)), file=sys.stderr)
