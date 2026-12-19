@@ -28,7 +28,7 @@ from git_donkey.scratch_inventory import scan
 from git_donkey.scratch_manifest import Manifest
 from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_remove import withdraw
-from git_donkey.scratch_review import Review
+from git_donkey.scratch_review import RecoveryAuthorizationError, Review
 from git_donkey.scratch_store import Runtime, Task, confirmation, locked, validated_root
 
 _LOGGER = logging.getLogger(__name__)
@@ -117,6 +117,9 @@ def _report(item: Task, data: Manifest) -> dict[str, object]:
 def _project(root: Path, fields: list[tuple[str, object]]) -> dict[str, object]:
     """Render category-qualified identifiers as absolute paths in JSON."""
     result = dict(fields)
+    expiry = result.get("expires_at")
+    if isinstance(expiry, dt.datetime):
+        result["expires_at"] = expiry.isoformat()
     if "identifier" in result:
         result["path"] = str(root / str(result.pop("identifier")))
     if "removed" in result:
@@ -302,7 +305,12 @@ def main(tokens: list[str] | None = None) -> None:
         _app(tokens, result_action="return_value")
     except (OSError, ValueError, GitError, OverflowError) as exc:
         kind = _error_kind(exc)
-        print(json.dumps({"error": str(exc), "error_kind": kind}), file=sys.stderr)
+        message = (
+            "Recovery removal requires --authorize-recovery"
+            if isinstance(exc, RecoveryAuthorizationError)
+            else str(exc)
+        )
+        print(json.dumps({"error": message, "error_kind": kind}), file=sys.stderr)
         raise SystemExit(1) from exc
 
 

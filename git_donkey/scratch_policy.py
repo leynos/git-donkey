@@ -65,7 +65,17 @@ class Retention:
     reproducible: bool
 
 
-def decide(data: Retention, now: dt.datetime) -> str:
+class RetentionReason(enum.StrEnum):
+    """Explain a decision without coupling authorization to rendered text."""
+
+    ACTIVE = "active"
+    UNIQUE = "not-reproducible"
+    UNDATED = "no-expiry"
+    EXPIRED = "expired"
+    UNEXPIRED = "unexpired"
+
+
+def decide(data: Retention, now: dt.datetime) -> RetentionReason:
     """Determine when an item is due for review without authorizing removal.
 
     Parameters
@@ -77,16 +87,18 @@ def decide(data: Retention, now: dt.datetime) -> str:
 
     Returns
     -------
-    str
+    RetentionReason
         Retention reason or ``expired`` once review is due.
     """
     if data.category is Category.ACTIVE:
-        return "active"
+        return RetentionReason.ACTIVE
     if _unique_cache(data.category, reproducible=data.reproducible):
-        return "not-reproducible"
+        return RetentionReason.UNIQUE
     if data.expires_at is None:
-        return "no-expiry"
-    return "expired" if data.expires_at <= now else "unexpired"
+        return RetentionReason.UNDATED
+    return (
+        RetentionReason.EXPIRED if data.expires_at <= now else RetentionReason.UNEXPIRED
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

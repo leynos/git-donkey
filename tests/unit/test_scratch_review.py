@@ -4,6 +4,7 @@ The inspection double controls activity and the moment a writer changes a
 task. The removal adapter must leave unreviewed content intact.
 """
 
+import contextlib
 import dataclasses
 import datetime as dt
 import fcntl
@@ -22,8 +23,19 @@ from hypothesis import strategies as st
 from git_donkey import observability, scratch, scratch_leases, scratch_remove
 from git_donkey.scratch_inspect import Inspection
 from git_donkey.scratch_inventory import scan
-from git_donkey.scratch_policy import Category, Metadata, Retention, TaskId
-from git_donkey.scratch_review import Inventory, Observation, Review
+from git_donkey.scratch_policy import (
+    Category,
+    Metadata,
+    Retention,
+    RetentionReason,
+    TaskId,
+)
+from git_donkey.scratch_review import (
+    Inventory,
+    Observation,
+    RecoveryAuthorizationError,
+    Review,
+)
 from git_donkey.scratch_store import Runtime, Task, confirmation, locked
 
 _NOW = dt.datetime(2026, 12, 19, tzinfo=dt.UTC)
@@ -52,7 +64,7 @@ def _task(root: Path, category: Category = Category.EXPERIMENTS) -> Task:
 
 
 @pytest.fixture
-def review() -> Review[Inspection]:
+def review() -> Review[Path, Inspection]:
     """Use production inventory, locking and withdrawal."""
     return Review(
         lambda path: scan(path, Runtime(_NOW, "test", _observe)),
@@ -66,7 +78,7 @@ def review() -> Review[Inspection]:
 
 
 def test_scan_and_preview_preserve_loose_items(
-    tmp_path: Path, review: Review[Inspection]
+    tmp_path: Path, review: Review[Path, Inspection]
 ) -> None:
     """Unclassified items block review without altering the inventory."""
     task = _task(tmp_path)
@@ -83,12 +95,12 @@ def test_scan_and_preview_preserve_loose_items(
     assert before == _observe(tmp_path), "Inventory and preview must be read-only"
 
 
-def test_recovery_receipt(tmp_path: Path, review: Review[Inspection]) -> None:
+def test_recovery_receipt(tmp_path: Path, review: Review[Path, Inspection]) -> None:
     """A matching digest alone cannot release recovery data."""
     task = _task(tmp_path, Category.RECOVERY)
     other = _task(tmp_path)
     token = str(review.preview(task).token)
-    with pytest.raises(ValueError, match="authorize-recovery"):
+    with pytest.raises(RecoveryAuthorizationError):
         review.remove(task, token, authorize_recovery=False)
     receipt = review.remove(task, token, authorize_recovery=True)
     assert not task.resolve_path().exists(), "Remove exactly the authorized task"
@@ -97,7 +109,7 @@ def test_recovery_receipt(tmp_path: Path, review: Review[Inspection]) -> None:
     ], "Report retained tasks"
 
 
-def test_late_write_survives(tmp_path: Path, review: Review[Inspection]) -> None:
+def test_late_write_survives(tmp_path: Path, review: Review[Path, Inspection]) -> None:
     """Insert a file after confirmation inspection and before withdrawal."""
     task = _task(tmp_path)
     token = str(review.preview(task).token)
@@ -141,7 +153,7 @@ def test_retirement_requires_current_token(payloads: list[bytes]) -> None:
 
 
 def test_in_place_change_after_isolation(
-    tmp_path: Path, review: Review[Inspection]
+    tmp_path: Path, review: Review[Path, Inspection]
 ) -> None:
     """Preserve even a same-size edit after the quarantine inspection."""
     task = _task(tmp_path)
@@ -163,7 +175,7 @@ def test_in_place_change_after_isolation(
 
 
 def test_writer_blocked_at_unlink(
-    tmp_path: Path, review: Review[Inspection], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, review: Review[Path, Inspection], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A writer cannot acquire an existing file during the final unlink."""
     task = _task(tmp_path)
@@ -184,12 +196,13 @@ def test_writer_blocked_at_unlink(
 
 
 def test_expired_lease(
-    tmp_path: Path, review: Review[Inspection], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, review: Review[Path, Inspection], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Force loss of the lease between its last check and the unlink."""
     task = _task(tmp_path)
     token = str(review.preview(task).token)
     original = scratch_remove.check_lease
+    expired: list[Path] = []
 
     def expire(path: Path, leases: dict[Path, int]) -> None:
         """Simulate a delayed unlink after the kernel released the lease."""
@@ -198,6 +211,7 @@ def test_expired_lease(
         )
         original(path, leases)
         fcntl.fcntl(leases[path], fcntl.F_SETLEASE, fcntl.F_UNLCK)
+        expired.append(path)
         assert not path.stat().st_mode & 0o222, "Writers must remain excluded"
         # Root can bypass ordinary permissions. The mode assertion above
         # still exercises write exclusion for unprivileged writers under root.
@@ -207,6 +221,8 @@ def test_expired_lease(
 
     monkeypatch.setattr(scratch_remove, "check_lease", expire)
     review.remove(task, token, authorize_recovery=False)
+    assert expired, "Exercise lease loss before unlink"
+    assert not task.resolve_path().exists(), "Complete the reviewed withdrawal"
 
 
 def test_lost_lease(tmp_path: Path) -> None:
@@ -218,7 +234,7 @@ def test_lost_lease(tmp_path: Path) -> None:
                 scratch_remove.check_lease(path, leases)
 
 
-def test_linked_payload(tmp_path: Path, review: Review[Inspection]) -> None:
+def test_linked_payload(tmp_path: Path, review: Review[Path, Inspection]) -> None:
     """A hard link must not expose permission changes outside the task."""
     task = _task(tmp_path)
     path = task.resolve_path() / "data"
@@ -232,7 +248,7 @@ def test_linked_payload(tmp_path: Path, review: Review[Inspection]) -> None:
 
 def test_rollback_events(
     tmp_path: Path,
-    review: Review[Inspection],
+    review: Review[Path, Inspection],
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -272,7 +288,9 @@ def test_rollback_events(
     ), "Time the removal boundary"
 
 
-def test_preview_never_mutates(tmp_path: Path, review: Review[Inspection]) -> None:
+def test_preview_never_mutates(
+    tmp_path: Path, review: Review[Path, Inspection]
+) -> None:
     """Preview needs neither lock nor withdrawal capability."""
 
     def forbidden(*_args: object) -> typ.Never:
@@ -296,7 +314,7 @@ def test_inventory_read_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         scan(tmp_path, task.runtime)
 
 
-def test_substitution(tmp_path: Path, review: Review[Inspection]) -> None:
+def test_substitution(tmp_path: Path, review: Review[Path, Inspection]) -> None:
     """An identical replacement after inspection must survive withdrawal."""
     task = _task(tmp_path)
     (task.resolve_path() / "data").touch()
@@ -318,7 +336,7 @@ def test_substitution(tmp_path: Path, review: Review[Inspection]) -> None:
 
 @pytest.mark.parametrize("flag", [stat.S_ISUID, stat.S_ISGID])
 def test_privileged_payload(
-    tmp_path: Path, review: Review[Inspection], flag: int
+    tmp_path: Path, review: Review[Path, Inspection], flag: int
 ) -> None:
     """Never modify or remove a privileged payload."""
     task = _task(tmp_path)
@@ -331,15 +349,15 @@ def test_privileged_payload(
     assert payload.stat().st_mode & flag, "Keep the privileged file intact"
 
 
-def test_memory_preview() -> None:
-    """A review can classify a task using only values and read ports."""
+def test_memory_review() -> None:
+    """Both review phases accept opaque handles without a filesystem."""
 
     @dataclasses.dataclass(frozen=True, slots=True)
     class Reader:
         """Supply a task without opening a file."""
 
         identifier: TaskId
-        root: Path = Path("memory")
+        root: str = "inbox"
 
         def confirmation(self, digest: str) -> str:
             """Include the observation in a deterministic test token."""
@@ -351,16 +369,16 @@ def test_memory_preview() -> None:
             """Return an expired experiment."""
             return Retention(self.category, "session", _NOW, reproducible=False)
 
-        def resolve_path(self) -> Path:
+        def resolve_path(self) -> str:
             """Supply a logical address for the observation port."""
-            return self.root / "example"
+            return f"{self.root}:entry"
 
     def forbidden(*_args: object) -> typ.Never:
         """Fail on writes or emitted events."""
         pytest.fail("A preview must only query")
 
     reader = Reader(TaskId("experiments/example"))
-    service = Review(
+    service = Review[str, Observation](
         lambda _: Inventory(),
         _NOW,
         lambda _: Observation(digest="first"),
@@ -374,10 +392,23 @@ def test_memory_preview() -> None:
         "Use the supplied token adapter"
     )
     assert preview.identifier == reader.identifier, "Keep logical identity"
-    assert preview.reason == "expired", "Review the supplied snapshot"
+    assert preview.expires_at == _NOW, "Leave the expiry as a domain instant"
+    assert preview.reason is RetentionReason.EXPIRED, "Review the supplied snapshot"
+    removed: list[str] = []
+    events: list[str] = []
+    command = dataclasses.replace(
+        service,
+        lock=lambda _: contextlib.nullcontext(),
+        withdraw=lambda location, _observation, _inspect: removed.append(location),
+        event=lambda _category, result: events.append(result),
+    )
+    receipt = command.remove(reader, str(preview.token), authorize_recovery=False)
+    assert receipt.removed == reader.identifier, "Identify the confirmed task"
+    assert removed == ["inbox:entry"], "Pass the adapter's opaque handle through"
+    assert events == ["eligible", "removed"], "Emit command outcomes"
 
 
-def test_preview_isolated(tmp_path: Path, review: Review[Inspection]) -> None:
+def test_preview_isolated(tmp_path: Path, review: Review[Path, Inspection]) -> None:
     """Preview keeps its own lists even when an adapter reuses a snapshot."""
     task = _task(tmp_path)
     observation = Inspection(hazards=["busy"], git_state=["unpublished"])
@@ -447,7 +478,7 @@ def test_digest_checked_under_lease(
 
 
 def test_withdraw_lost_lease(
-    tmp_path: Path, review: Review[Inspection], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, review: Review[Path, Inspection], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Refuse removal if a lease is lost before the final guard."""
     task = _task(tmp_path)
