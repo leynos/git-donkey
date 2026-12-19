@@ -20,7 +20,7 @@ from git_donkey.wheresat_records import (
     Indeterminate,
     Unresolved,
 )
-from git_donkey.wheresat_report import EXIT_CODES, EXIT_USAGE
+from git_donkey.wheresat_run_policy import EXIT_CODES, EXIT_USAGE
 
 # The tier of every evidence kind, as the boundary decision record fixes it.
 _EXPECTED_TIERS = {

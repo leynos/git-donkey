@@ -179,8 +179,16 @@ def test_sweep_clears_an_orphan_whose_recorded_tip_was_collected(
     collected = "1111111111111111111111111111111111111111"
     repo.git.config("--local", f"branch.{CHILD}.stackBaseRecordedFrom", collected)
     delete_ref_surgically(repo, CHILD)
+    orphans = store.orphans()
 
-    assert not store.sweep(store.orphans()), (
+    preview = store.preview_outcome(orphans)
+    assert preview.cleared == (CHILD,), (
+        "a dry run classifies a collected recorded tip as cleared, not rescued"
+    )
+    assert not preview.rescued, "the missing tip is not promised a tombstone"
+    assert store.tombstone(CHILD) is None, "and the classification writes nothing"
+
+    assert not store.sweep(orphans), (
         "an orphan whose tip was collected has no tip to preserve"
     )
 

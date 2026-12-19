@@ -230,12 +230,9 @@ class RecordingGitAdapter:
 class FailingStackStore:
     """Stack record double that answers reads but refuses to write.
 
-    A dry run must classify orphans and expired tombstones with reads alone, so
-    the reads report work to plan — one orphan whose record still parses, and
-    one tombstone past every window — while ``preserve_tip``, ``clear_record``,
-    ``sweep``, and ``prune`` fail the test if the planner reaches them. A dry
-    run that reports neither the sweep nor the prune has quietly skipped the
-    classification.
+    A dry run must classify orphans and expired tombstones with reads alone,
+    while ``preserve_tip``, ``clear_record``, ``sweep``, and ``prune`` fail the
+    test if the planner reaches them.
     """
 
     @staticmethod
@@ -289,6 +286,13 @@ class FailingStackStore:
     ) -> stack_record_ports.SweepOutcome:
         """Fail the test unconditionally — a dry run clears no record."""
         pytest.fail(f"dry run should not sweep orphans {orphans}")
+
+    @staticmethod
+    def preview_outcome(
+        orphans: cabc.Sequence[str],
+    ) -> stack_record_ports.SweepOutcome:
+        """Classify every orphan as rescuable, since the planner writes nothing."""
+        return stack_record_ports.SweepOutcome(rescued=tuple(orphans))
 
     @staticmethod
     def prune(expire: str) -> tuple[str, ...]:
@@ -348,24 +352,13 @@ class EntombFirstAdapter(RecordingGitAdapter):
 class RecordingStackStore:
     """Stack record double that records the lifecycle calls it receives.
 
-    ``branch_tips`` decides which branches ``branch_tip`` finds; a branch it
-    does not name is reported present at ``RECORDED_TIP``, because a candidate
-    that reaches the branch stage of a real run is one whose branch exists.
-    ``preservable`` names the orphans whose record still parses, so one sweep
-    can mix the orphan it rescues with the one it only clears. ``stale`` names
-    the tombstones the retention window reaches, so a test configures the
-    answer to that comparison rather than a clock. ``preserve_tip`` refuses the
-    names the writer's own validator refuses, which is the other way a store
-    refuses a tombstone: with ``ValueError`` rather than with a failed write.
-    ``entomb_failures`` and ``clear_failures`` put a refusal on either half of
-    the entombment, which the writer's two writes can fail independently.
-    ``unusable_expiry`` makes ``expiry`` refuse the configured window, which is
-    the one read a run cannot recover from.
-
-    The fields are named for what the reader reports rather than for the
-    methods that report them: ``orphaned`` and ``stale`` cannot both be a field
-    and a protocol method, and the method is the half the production store
-    declares.
+    ``branch_tips`` decides which branches ``branch_tip`` finds (default
+    ``RECORDED_TIP``); ``preservable`` names orphans whose record still parses;
+    ``stale`` names tombstones the window reaches. ``preserve_tip`` refuses the
+    names the writer's validator refuses. ``entomb_failures`` and
+    ``clear_failures`` put refusals on the two writes, and ``unusable_expiry``
+    makes ``expiry`` refuse. Fields are named for what the reader reports so
+    ``orphaned`` and ``stale`` do not collide with the protocol methods.
     """
 
     branch_tips: dict[str, str | None] = dataclasses.field(default_factory=dict)
@@ -471,19 +464,23 @@ class RecordingStackStore:
     ) -> stack_record_ports.SweepOutcome:
         """Record a sweep and report rescued, cleared, and skipped names apart."""
         self.swept.append(tuple(orphans))
-        skipped = frozenset(self.skipped)
+        return self.preview_outcome(orphans)
+
+    def preview_outcome(
+        self, orphans: cabc.Sequence[str]
+    ) -> stack_record_ports.SweepOutcome:
+        """Classify orphans without recording a sweep."""
+        skipped = tuple(branch for branch in orphans if branch in self.skipped)
         rescued = tuple(
             branch for branch in self.rescuable(orphans) if branch not in skipped
         )
-        rescued_set = frozenset(rescued)
         cleared = tuple(
             branch
             for branch in orphans
-            if branch not in rescued_set and branch not in skipped
+            if branch not in rescued and branch not in skipped
         )
-        skipped_names = tuple(branch for branch in orphans if branch in skipped)
         return stack_record_ports.SweepOutcome(
-            rescued=rescued, cleared=cleared, skipped=skipped_names
+            rescued=rescued, cleared=cleared, skipped=skipped
         )
 
     def prune(self, expire: str) -> tuple[str, ...]:
@@ -495,12 +492,9 @@ class RecordingStackStore:
 class UnnameableStackStore(RecordingStackStore):
     """Store double that refuses a name Git will not accept in a ref path.
 
-    A branch read out of the record namespace need not be one Git will accept
-    back: ``refs/stack-bases/-x`` is a ref Git itself would write, and the
-    anchor path built from it raises ``ValueError`` rather than reporting an
-    orphan. Both the dry run and the writing run read every orphan's anchor
-    through ``rescuable``, so both refuse here: a run that only reports what it
-    would do must stop on exactly the names the writing run stops on.
+    ``refs/stack-bases/-x`` is a ref Git writes but cannot read back, so its
+    anchor path raises ``ValueError``; both the dry run and the writing run
+    must stop on exactly the names the writing run stops on.
     """
 
     @staticmethod
@@ -510,8 +504,13 @@ class UnnameableStackStore(RecordingStackStore):
 
     def rescuable(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
         """Refuse the orphan list while classifying a sweep."""
-        msg = self._refusal(orphans)
-        raise ValueError(msg)
+        raise ValueError(self._refusal(orphans))
+
+    def preview_outcome(
+        self, orphans: cabc.Sequence[str]
+    ) -> stack_record_ports.SweepOutcome:
+        """Refuse the orphan list while classifying a dry-run sweep."""
+        raise ValueError(self._refusal(orphans))
 
 
 def candidate(branch_name: str, issue_number: int) -> plonk_records._PlonkCandidate:

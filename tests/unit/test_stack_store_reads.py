@@ -501,13 +501,19 @@ def test_expiry_reads_now_and_cutoff_from_the_injected_clock(tmp_path: Path) -> 
     )
 
 
+@pytest.mark.parametrize(
+    "cutoff",
+    [pytest.param(200, id="at-now"), pytest.param(201, id="after-now")],
+)
 def test_expiry_refuses_a_future_cutoff_from_the_injected_clock(
     tmp_path: Path,
+    *,
+    cutoff: int,
 ) -> None:
     """A cutoff at or after the port's now is refused without asking Git."""
     repo = make_repo(tmp_path)
     repo.git.config("--local", stack_store.TOMBSTONE_EXPIRE_KEY, "fictional.window")
-    clock = _FixedClock(now=200, cutoffs={"fictional.window": 200})
+    clock = _FixedClock(now=200, cutoffs={"fictional.window": cutoff})
     reader = stack_store.GitStackRecordReader(repo, clock=clock)
 
     with pytest.raises(ValueError, match=stack_store.TOMBSTONE_EXPIRE_KEY):

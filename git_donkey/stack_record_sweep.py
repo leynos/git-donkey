@@ -39,7 +39,7 @@ from git_donkey import stack_record_faults, stack_record_ports
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from git_donkey import stack_writes
+    from git_donkey import stack_store, stack_writes
 
 _ABSENT_STATUS: typ.Final = 1
 """What ``rev-parse --verify --quiet`` exits with when it confirms absence."""
@@ -125,6 +125,53 @@ def sweep_outcome(
         with writer._one_configuration_listing():
             tips = tuple((branch, writer._orphan_tip(branch)) for branch in orphans)
         outcomes = [(branch, _sweep_one(writer, branch, tip)) for branch, tip in tips]
+    return _outcome(outcomes)
+
+
+def preview_outcome(
+    writer: stack_store.GitStackRecordReader,
+    orphans: cabc.Sequence[str],
+) -> stack_record_ports.SweepOutcome:
+    """Classify orphans as a sweep would, without writing anything.
+
+    The read-only half of the sweep classifies each orphan by the same
+    disposition check the sweep uses, including whether the recorded tip is
+    available to preserve. A tip Git has collected is reported as cleared, so a
+    dry run cannot promise a tombstone the sweep will not write.
+
+    Parameters
+    ----------
+    writer : stack_store.GitStackRecordReader
+        Store the records and tombstones are read through.
+    orphans : cabc.Sequence[str]
+        Branch names to classify, as reported by ``orphans``. Names without a
+        record are ignored, so a caller may pass a stale list.
+
+    Returns
+    -------
+    stack_record_ports.SweepOutcome
+        The orphans whose tip a sweep would preserve, those it would clear with
+        no tip to preserve, and no skipped names because the mutation-time
+        branch recheck belongs to the sweep itself.
+
+    Raises
+    ------
+    ValueError
+        If a branch name would be unsafe in a ref path.
+
+    """
+    with writer._one_configuration_listing():
+        outcomes = [
+            (branch, _tip_disposition(writer, branch, writer._orphan_tip(branch)))
+            for branch in orphans
+        ]
+    return _outcome(outcomes)
+
+
+def _outcome(
+    outcomes: cabc.Sequence[tuple[str, _SweepDisposition]],
+) -> stack_record_ports.SweepOutcome:
+    """Return the sweep outcome for a classification of each orphan."""
     return stack_record_ports.SweepOutcome(
         rescued=_branches_with(outcomes, _SweepDisposition.RESCUED),
         cleared=_branches_with(outcomes, _SweepDisposition.CLEARED),
@@ -227,13 +274,10 @@ def _sweep_one(
         # record that attests its own boundary, whatever the stale list said, so
         # nothing is written and nothing is cleared.
         return _SweepDisposition.SKIPPED
+    if _tip_disposition(writer, branch, tip) is _SweepDisposition.CLEARED:
+        writer.clear_record(branch)
+        return _SweepDisposition.CLEARED
     if tip is not None and writer.tombstone(branch) is None:
-        if not _commit_tip(writer, branch, tip):
-            # The recorded tip has been collected, so there is no commit to
-            # preserve. Clearing the record is still the repair the sweep exists
-            # for, but no tombstone is invented for a missing object.
-            writer.clear_record(branch)
-            return _SweepDisposition.CLEARED
         _write_create_only_tombstone(writer, branch, tip)
         if writer.tombstone(branch) is None:
             # The create-only write was refused and no tombstone appeared, so
@@ -246,7 +290,23 @@ def _sweep_one(
             )
             raise stack_record_ports.StackRecordError(msg)
     writer.clear_record(branch)
+    return _SweepDisposition.RESCUED
+
+
+def _tip_disposition(
+    writer: stack_store.GitStackRecordReader,
+    branch: str,
+    tip: str | None,
+) -> _SweepDisposition:
+    """Classify an orphan from its recorded tip without writing."""
     if tip is None:
+        return _SweepDisposition.CLEARED
+    if writer.tombstone(branch) is not None:
+        return _SweepDisposition.RESCUED
+    if not _commit_tip(writer, branch, tip):
+        # The recorded tip has been collected, so there is no commit to
+        # preserve. Clearing the record is still the repair the sweep exists
+        # for, but no tombstone is invented for a missing object.
         return _SweepDisposition.CLEARED
     return _SweepDisposition.RESCUED
 
@@ -270,7 +330,7 @@ def _write_create_only_tombstone(
 
 
 def _commit_tip(
-    writer: stack_writes.GitStackRecordWriter,
+    writer: stack_store.GitStackRecordReader,
     branch: str,
     tip: str,
 ) -> bool:
@@ -284,7 +344,7 @@ def _commit_tip(
 
     Parameters
     ----------
-    writer : stack_writes.GitStackRecordWriter
+    writer : stack_store.GitStackRecordReader
         Store whose repository the object is looked for in.
     branch : str
         Branch the tip was recorded for, used only in the refusal message.

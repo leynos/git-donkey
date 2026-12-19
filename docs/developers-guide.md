@@ -440,66 +440,46 @@ output, not rules about this one command's keys:
   that did ask for one does.
 
 `git_donkey.wheresat_report` is the presentation edge: it owns both renderers,
-JSON serialization, shell quoting, and the exit-code map (`EXIT_CODES` and
-`EXIT_USAGE`), and neither renderer reads anything. The text report and the
-envelope are projections of one assessment and one request, so they cannot
+JSON serialization, and shell quoting, and neither renderer reads anything.
+Exit-status and verdict tables (`EXIT_CODES`, `EXIT_USAGE`, `VERDICT_WORDS`,
+`ERROR_VERDICT`) and the worktree warning policy live in
+`git_donkey.wheresat_run_policy`, while bounded observations live in
+`git_donkey.wheresat_observation`; the run adapter and recorder therefore read
+the same policy without the adapter importing the renderer. The text report and
+the envelope are projections of one assessment and one request, so they cannot
 disagree about what a run found, and a snapshot test can pin every forensic
 path without a repository. The command adapter in `git_donkey.wheresat` owns
 `WheresatOptions`, while pure modules and the modules that raise domain errors
 or write assessment reasons name no command-line option and import no Git
 adapter; see `tests/unit/test_domain_imports.py`. Request and usage errors,
 parent-head faults, and record expectation errors are domain values, and their
-operator wording lives only in `git_donkey.wheresat_output`.
+operator wording lives only in `git_donkey.wheresat_output`. The GitHub
+transport's `open_github_session()` accepts an injectable token source, with
+the default reading the environment and credential cache, so transport tests
+supply a token directly without mutating the environment.
 
 ## Shared stack-record internal API
 
 `git donkey`, `git plonk` and `git wheresat` share one versioned record of a
-branch's parent and replay boundary. Its modules are split by direction:
+branch's parent and replay boundary. The per-module responsibilities of the
+stack-record API are documented in the
+[repository layout guide](repository-layout.md#git-wheresat-module-boundaries);
+the behavioural contracts callers rely on are:
 
-- `git_donkey.stack_records` holds the typed record values
-  (`StackRecord`, `StackParent`, `PullRequestIdentity`, `RecordResult`,
-  `RecordFields`), the pure `should_record()` and `reconcile()` decisions. It
-  imports no Git, filesystem or observability module. All three commands build
-  and judge records through it.
-- `git_donkey.stack_record_git` holds the Git storage vocabulary: the ref
-  namespaces and paths, branch-name component encoding, the configuration-key
-  enum, and the stored parent spelling. `stack_store` and `stack_writes` decode
-  and render through it.
-- `git_donkey.stack_record_ports` holds the reader and refresher protocols,
-  the opaque adapter-issued `RefName` identifier that carries a ref between
-  adapters and pure modules without exposing ref spelling, the
-  `StackRecordClock` port for expiry time, the `SweepOutcome` value separating
-  rescued, cleared, and skipped orphans, and the bounded `StackRecordError` and
-  `StackRecordConflictError` classes, so a domain module can type a reader or
-  catch a failed read without importing GitPython.
-- `git_donkey.stack_store` is the read boundary: it lists anchors, primary
-  tombstones, and retained tombstone generations, and parses the configuration
-  section. `git wheresat` holds a `GitStackRecordReader` until a write path
-  constructs its writer, and the writers extend the reader so every command
-  reads through one interface. Expiry reads its current instant and cutoff
-  through an injected clock port; the default adapter reads the host clock and
-  parses expiry expressions with Git's date grammar.
-- `git_donkey.stack_writes` is the write boundary: create, refresh, preserve,
-  clear, and the tombstone retirement a create performs; an incompatible
-  earlier tombstone is retained under a generation-qualified ref before the
-  primary ref is replaced or retired. `git donkey` creates records at birth,
-  `git plonk --hard` preserves and clears them, and `git wheresat --record`
-  refreshes an existing record through the narrow injected
-  `StackRecordRefresher` port, while the orchestrator builds the concrete
-  writers only on write paths.
-- `git_donkey.stack_record_lock` owns the advisory lock the writers hold,
-  placed in the repository's common directory so every linked worktree contends
-  for the same lock. Every module that mutates a record acquires it through
-  this module.
-- `git_donkey.stack_record_faults` maps refused record operations to the
-  observability failure vocabulary callers record, and owns the shared lock
-  wrapper (`mutation_lock`) and Git-failure line extractor (`git_failure`) the
-  store, writes, and sweep use without importing one another.
-- `git_donkey.stack_record_sweep` owns the two repository-wide operations,
-  sweeping orphaned records and pruning expired tombstones. `git plonk`'s hard
-  cleanup calls them through `StackRecordWriter.sweep_outcome` and `prune`;
-  `sweep` remains the rescued-name projection. No other command sweeps or
-  prunes records.
+- `git_donkey.stack_record_lock` owns the advisory lock every record mutation
+  holds, placed in the repository's common directory so every linked worktree
+  contends for the same lock; no other module locks a record directly.
+- `git wheresat` reads through `GitStackRecordReader` and constructs a concrete
+  record or ref writer only on a write path, through its injected factories:
+  the fetch after a cache miss, an accepted `--record` refresh, or boundary
+  retention. An unresolved refresh or an already durable boundary needs no
+  writer for that step.
+- `git plonk`'s hard cleanup is the only entry point that sweeps orphaned
+  records and prunes expired tombstones, through
+  `StackRecordWriter.sweep_outcome` (and its `preview_outcome` dry-run
+  counterpart) and `prune`; `sweep` remains the rescued-name projection. The
+  sweep revalidates a branch at its mutation boundary, while the dry run uses
+  the same read-only disposition check without writing.
 
 See [the stack-record design](stack-records.md) and
 [ADR-005](adrs/adr-0005-shared-stack-records.md) for the record's shape,

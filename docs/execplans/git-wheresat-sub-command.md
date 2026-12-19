@@ -4360,9 +4360,10 @@ Stop and escalate rather than improvising when any of these is reached.
     `record_fields()` and `record_values()`; `stack_record_ports` holds the
     reader protocol and bounded `StackRecordError` and
     `StackRecordConflictError`. The ladder and collector carry outcomes and
-    domain `FailureClass` values that `wheresat.py` maps to the recorder and
-    records once per decision. `EXIT_CODES` and `EXIT_USAGE` live in
-    `wheresat_report`. `tests/unit/test_domain_imports.py` enforces the pure
+    domain `FailureClass` values that `wheresat_observation` maps to the
+    recorder and records once per decision. `EXIT_CODES` and `EXIT_USAGE` live
+    in `wheresat_run_policy`, shared by the coordinator, recorder, and
+    renderer. `tests/unit/test_domain_imports.py` enforces the pure
     domain import boundary, `tests/unit/test_stack_record_git.py` pins the
     storage vocabulary, and `tests/unit/test_stack_records.py` pins the pure
     decisions. Gate 7's real-Git mixed-work tests in
@@ -11089,3 +11090,72 @@ closes the others and also repairs a hosted CodeScene finding.
   `make test` (2089 passed, 48 snapshots, 222 warnings), and `make crosshair`
   (9 conditions confirmed over all paths). CodeScene reports 10.00 for
   `stack_record_sweep.py` locally.
+
+### Formal-review and architecture remediation, round eleven (2026-12-19)
+
+Formal review `6424464217` at `23647ec` returned `CHANGES_REQUESTED` with five
+inline findings, and the pre-merge Unit Architecture check reported an error
+asking for the coordinator, presentation, and transport boundaries to be
+separated. All five findings and the architecture concerns were addressed.
+
+- **Command policy and observations are separate from the renderer.** The new
+  pure module `git_donkey.wheresat_run_policy` owns `EXIT_CODES`, `EXIT_USAGE`,
+  `VERDICT_WORDS`, `ERROR_VERDICT`, `worktree_warnings`,
+  `unknown_worktree_warning`, and `warnings_for_worktree`; it renders no text
+  or JSON and is covered by the pure-domain import guard. The new
+  `git_donkey.wheresat_observation` module owns the recorder operation names,
+  failure-class mapping, verdict outcomes, and the functions that record an
+  assessment, parent identification, collection rungs, and early failures.
+  `wheresat.py` now coordinates resolution, fetch, assessment, and writes and
+  imports those two modules rather than `wheresat_report`; `wheresat_report`
+  renders using the policy tables, `wheresat_output` and `cli.py` read
+  `EXIT_USAGE` from the policy module, and report tests and documentation were
+  updated to name the new owners. `wheresat.py`'s line count also dropped below
+  the module limit through the move.
+- **The GitHub transport accepts an injected token source.**
+  `wheresat_github_transport.open_github_session(token_source=...)` calls the
+  supplied callable, defaulting to the existing environment-then-cache source.
+  `test_wheresat_github_faults` exercises the transport by injecting a source
+  directly, without `monkeypatch.setenv`; `docs/developers-guide.md` and
+  `docs/repository-layout.md` record the injectable boundary.
+- **Dry-run sweep classification shares the sweep's disposition check.**
+  `stack_record_sweep.preview_outcome` reads each orphan's recorded tip under
+  one configuration listing and classifies it through the same
+  `_tip_disposition` helper as `_sweep_one`, including `_commit_tip`, so a
+  collected tip is reported under `cleared` rather than promised as `rescued`.
+  The sweep still revalidates the branch at its mutation boundary and reports a
+  recreated branch as skipped. `StackRecordReader.preview_outcome` and
+  `GitStackRecordReader.preview_outcome` expose the read-only operation;
+  `plonk_record_housekeeping` uses it for dry runs; the test doubles implement
+  it; and `test_stack_store_tombstones` asserts the collected-tip preview
+  before the sweep. `preview_outcome` moved to the read-only side after the
+  writer module crossed Pylint's 800-line limit; the dry-run helper module was
+  likewise trimmed below that limit.
+- **Usage failure rendering uses structural matching.**
+  `wheresat_output.usage_failure_text` now uses a `match` over
+  `WheresatRequestError` with `_request_failure_text(error) or str(error)`,
+  falling through to `_usage_error_text` for usage errors.
+- **The expiry clock refuses both boundary spellings.**
+  `test_expiry_refuses_a_future_cutoff_from_the_injected_clock` is parametrized
+  over cutoffs equal to and greater than the injected `now`, with ids `at-now`
+  and `after-now`, preserving the refusal assertion.
+- **Documentation corrections.** `docs/developers-guide.md` replaces the
+  duplicated stack-record module bullets with a link to the repository layout
+  guide and keeps the behavioural contracts: lock ownership, writer
+  construction only on write paths, and the sweep/prune entry points.
+  `docs/repository-layout.md` scopes the no-writer claim to fetching, states
+  that an accepted record refresh or boundary retention can still construct its
+  own writer, records the new policy and observation modules, and documents the
+  injectable token source.
+- **Validation.** Full sequential local gates pass on CPython 3.13.13:
+  `make build`, `make check-fmt` (317 files formatted; 32 Markdown files
+  unchanged), `make spelling`, `make markdownlint` (32 files, 0 issues),
+  `make nixie`, `make test-workflow-contracts`, `make lint` (ruff clean;
+  interrogate 4203/4203 = 100%; pyscn clean; Pylint 10.00/10 on both configs;
+  ambrleaks clean; skylos gate passed), `make typecheck` (`ty` 0.0.79, all
+  checks passed), `make test` (2093 passed, 48 snapshots, 222 warnings), and
+  `make crosshair` (9 conditions confirmed over all paths). Local CodeScene
+  reports 10.00 for every changed and new Python module. The first gate pass
+  found Pylint module-line limits in `stack_writes.py` and
+  `plonk_cleanup_helpers.py` and a moved coordinator test patch target; each
+  was fixed before the final pass.

@@ -26,6 +26,10 @@ import pytest
 
 from git_donkey import wheresat_report as report
 from git_donkey.wheresat_records import GitOperation, WorktreeState
+from git_donkey.wheresat_run_policy import (
+    unknown_worktree_warning,
+    worktree_warnings,
+)
 from tests.unit.test_wheresat_report import (
     _CASES,
     _OBSTACLES,
@@ -42,7 +46,7 @@ def test_the_warnings_a_replay_cannot_run_under_match_snapshot(
 ) -> None:
     """The prose that stops a reader running an unsafe replay must not drift."""
     assessment, request = _established()
-    warnings = report.worktree_warnings(
+    warnings = worktree_warnings(
         request.branch,
         WorktreeState(operation=GitOperation.REBASE, dirty=True),
     )
@@ -66,7 +70,7 @@ def test_the_envelope_carries_the_warnings_match_snapshot(
 ) -> None:
     """A script reading the envelope should read the warnings there too."""
     assessment, request = _established()
-    warnings = report.unknown_worktree_warning("child", "fatal: no such worktree")
+    warnings = unknown_worktree_warning("child", "fatal: no such worktree")
     rendered = report.render_json(assessment, request, warnings=warnings)
     assert rendered == snapshot, (
         "expected the warned envelope to match the recorded snapshot"
@@ -91,7 +95,7 @@ def test_a_warning_is_added_under_the_headline_and_changes_nothing_else() -> Non
 def test_every_verdict_renders_a_warning_it_is_given(name: str) -> None:
     """A run that cannot replay must say so whatever it made of the boundary."""
     case = _CASES[name]()
-    warnings = report.worktree_warnings(
+    warnings = worktree_warnings(
         case.request.branch, WorktreeState(operation=None, dirty=True)
     )
     rendered = report.render_text(assessment_of(case), case.request, warnings=warnings)
@@ -101,14 +105,14 @@ def test_every_verdict_renders_a_warning_it_is_given(name: str) -> None:
 
 def test_a_clean_idle_worktree_warns_about_nothing() -> None:
     """A run with nothing to warn about prints no section and emits no prose."""
-    assert not report.worktree_warnings(
-        "child", WorktreeState(operation=None, dirty=False)
-    ), "a worktree at rest raises no warning"
+    assert not worktree_warnings("child", WorktreeState(operation=None, dirty=False)), (
+        "a worktree at rest raises no warning"
+    )
 
 
 def test_a_stopped_rebase_and_dirty_files_are_warned_about_separately() -> None:
     """Two obstacles are two lines, each naming what the reader must repair."""
-    warnings = report.worktree_warnings(
+    warnings = worktree_warnings(
         "child", WorktreeState(operation=GitOperation.CHERRY_PICK, dirty=True)
     )
 
@@ -124,7 +128,7 @@ def test_an_unreadable_worktree_is_warned_about_rather_than_dropped(
     snapshot: SnapshotAssertion,
 ) -> None:
     """Silence would read as a clean worktree, which is a claim the run cannot make."""
-    (warning,) = report.unknown_worktree_warning("child", "fatal: bad object")
+    (warning,) = unknown_worktree_warning("child", "fatal: bad object")
 
     assert warning == snapshot, (
         "the warning says the answer is missing, carries what Git reported, and "

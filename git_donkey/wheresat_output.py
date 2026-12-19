@@ -10,7 +10,13 @@ import dataclasses
 import sys
 import typing as typ
 
-from git_donkey import helpers, wheresat_parent_head, wheresat_records, wheresat_report
+from git_donkey import (
+    helpers,
+    wheresat_parent_head,
+    wheresat_records,
+    wheresat_report,
+    wheresat_run_policy,
+)
 from git_donkey._constants import GIT_WHERESAT_PREFIX
 from git_donkey.wheresat_errors import (
     DefaultBranchError,
@@ -156,10 +162,11 @@ def usage_failure_text(error: WheresatRequestError | WheresatUsageError) -> str:
         The wording to report to the operator.
 
     """
-    if isinstance(error, WheresatRequestError):
-        rendered = _request_failure_text(error)
-        return rendered if rendered is not None else str(error)
-    return _usage_error_text(error)
+    match error:
+        case WheresatRequestError():
+            return _request_failure_text(error) or str(error)
+        case _:
+            return _usage_error_text(error)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -191,7 +198,7 @@ def write_failure(*, json_output: bool, message: str) -> None:
     """Write a usage or environment failure to the stream the run asked for."""
     if json_output:
         sys.stdout.write(
-            wheresat_report.render_error_json(wheresat_report.EXIT_USAGE, message)
+            wheresat_report.render_error_json(wheresat_run_policy.EXIT_USAGE, message)
         )
     else:
         helpers._eprint(f"{GIT_WHERESAT_PREFIX}: {message}")

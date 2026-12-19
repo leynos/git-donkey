@@ -56,7 +56,7 @@ from git_donkey import (
     wheresat,
     wheresat_records,
     wheresat_refs,
-    wheresat_report,
+    wheresat_run_policy,
 )
 from tests.integration import wheresat_scenarios
 from tests.integration.wheresat_helpers import (
@@ -530,7 +530,7 @@ class TestThePathsTheVectorsReach:
             f"a refused run records one failure observation, got {observations}"
         )
         assert failures[0].outcome == "failure", "the refusal is a failure outcome"
-        assert failures[0].verdict == wheresat_report.ERROR_VERDICT, (
+        assert failures[0].verdict == wheresat_run_policy.ERROR_VERDICT, (
             "the refusal carries the error verdict"
         )
         assert failures[0].error_kind == "usage_refusal", (

@@ -32,7 +32,7 @@ from git_donkey.wheresat_records import (
     Indeterminate,
     Unresolved,
 )
-from git_donkey.wheresat_report import EXIT_CODES, EXIT_USAGE
+from git_donkey.wheresat_run_policy import EXIT_CODES, EXIT_USAGE, VERDICT_WORDS
 from tests.unit.test_wheresat_report import (
     _CASES,
     _envelope,
@@ -61,10 +61,10 @@ def _fetched_head(commit: str) -> AttestedCandidate:
 
 def test_every_verdict_has_a_word_and_an_exit_status() -> None:
     """The report's vocabulary and the process's statuses cover each other."""
-    assert set(report.VERDICT_WORDS) == set(EXIT_CODES), (
+    assert set(VERDICT_WORDS) == set(EXIT_CODES), (
         "a verdict that can be reported must have a word and an exit status"
     )
-    assert sorted(report.VERDICT_WORDS.values()) == [
+    assert sorted(VERDICT_WORDS.values()) == [
         "established",
         "indeterminate",
         "unresolved",
@@ -83,7 +83,7 @@ def test_json_envelope_agrees_with_the_text_report(name: str) -> None:
     assessment, request = _generated(name)
     payload = _envelope(name)
 
-    assert payload["verdict"] == report.VERDICT_WORDS[type(assessment)], (
+    assert payload["verdict"] == VERDICT_WORDS[type(assessment)], (
         "the envelope names the verdict the assessment reached"
     )
     assert payload["exitCode"] == EXIT_CODES[type(assessment)], (

@@ -78,7 +78,6 @@ import dataclasses
 import typing as typ
 
 from git_donkey import (
-    observability,
     stack_record_ports,
     stack_store,
     stack_writes,
@@ -87,6 +86,7 @@ from git_donkey import (
     wheresat_environment,
     wheresat_facts,
     wheresat_heads,
+    wheresat_observation,
     wheresat_output,
     wheresat_parent_head,
     wheresat_parents,
@@ -94,15 +94,13 @@ from git_donkey import (
     wheresat_records,
     wheresat_refs,
     wheresat_remotes,
-    wheresat_report,
     wheresat_request,
+    wheresat_run_policy,
     wheresat_writes,
 )
 from git_donkey.wheresat_dependencies import WheresatDependencies
 from git_donkey.wheresat_errors import (
-    FailureClass,
     RevisionUnresolvedError,
-    WheresatGraphError,
     WheresatRequestError,
     WheresatUsageError,
 )
@@ -224,44 +222,6 @@ def validate_record_options(options: WheresatOptions) -> None:
         raise WheresatUsageError(msg)
 
 
-_ASSESSMENT: typ.Final[observability.Operation] = "boundary_assessment"
-"""Operation a completed assessment is recorded under."""
-
-_PARENT_IDENTIFICATION: typ.Final[observability.Operation] = "parent_identification"
-"""Operation the ladder's answer about the parent is recorded under."""
-
-_COLLECTION: typ.Final[observability.Operation] = "evidence_collection"
-"""Operation every collection rung's answer is recorded under."""
-
-_ERROR_KINDS: typ.Final[cabc.Mapping[FailureClass, observability.ErrorKind]] = {
-    "graph_read_failed": "git_command_error",
-    "shallow_history": "shallow_history",
-    "stack_record_malformed": "stack_record_malformed",
-    "forge_read_failed": "github_api_error",
-    "credential_unavailable": "credential_unavailable",
-    "search_incomplete": "search_incomplete",
-}
-"""The recorder's label for each failure class the boundary search reports.
-
-The domain names a failure class in its own vocabulary; this is the one place
-it is turned into the recorder's, so the two sets are checked against each other
-by the typechecker instead of by a comment.
-"""
-
-_VERDICT_OUTCOMES: typ.Final[cabc.Mapping[type, observability.Outcome]] = {
-    wheresat_records.Established: "success",
-    wheresat_records.Unresolved: "declined",
-    wheresat_records.Indeterminate: "unavailable",
-}
-"""Bounded outcome each verdict is recorded as.
-
-The verdict is an outcome of the run and not a failure of it: a refusal is a
-legitimate answer about the evidence, which is why it is recorded as
-``declined`` rather than as a failure, and only a question the repository could
-not answer is recorded as ``unavailable``.
-"""
-
-
 @dataclasses.dataclass(frozen=True, slots=True)
 class _Session:
     """What one run resolved before it asked its first question.
@@ -334,7 +294,7 @@ def run_git_wheresat(
     except (WheresatRequestError, WheresatUsageError) as exc:
         return _failed(options, wheresat_output.usage_failure_text(exc))
     _publish(options, result)
-    return wheresat_report.EXIT_CODES[type(result.assessment)]
+    return wheresat_run_policy.EXIT_CODES[type(result.assessment)]
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -361,7 +321,7 @@ def _perform(
         writer_factory=factories.ref_writer,
     )
     session = _session(options, resolved, fetched)
-    _observe_parent(session.parent)
+    wheresat_observation.observe_parent(session.parent)
     assessment, caveats = _assess(session)
     assessment, recorded = _apply_writes(
         session, assessment, writer=writer, factories=factories
@@ -409,8 +369,14 @@ def _fetch_parent_head(
 
 def _publish(options: WheresatOptions, result: _RunResult) -> None:
     """Record the completed assessment and write its rendered report."""
-    _observe(result.assessment)
-    warnings = _warnings(result.session) + result.caveats + result.recorded
+    wheresat_observation.observe_assessment(result.assessment)
+    warnings = (
+        wheresat_run_policy.warnings_for_worktree(
+            result.session.graph, result.session.context.request.branch
+        )
+        + result.caveats
+        + result.recorded
+    )
     wheresat_output.write_assessment(
         result.assessment,
         result.session.context.request,
@@ -631,7 +597,7 @@ def _assess(
 
     """
     evidence = wheresat_collect.collect_evidence(session.context)
-    _observe_collection(evidence.rung_outcomes)
+    wheresat_observation.observe_collection(evidence.rung_outcomes)
     facts = wheresat_facts.assemble_facts(session.context, evidence)
     assessment = wheresat_policy.assess(
         session.context.request,
@@ -647,78 +613,6 @@ def _assess(
         ),
         evidence.warnings,
     )
-
-
-def _observe(assessment: wheresat_records.Assessment) -> None:
-    """Record the bounded observation for a completed assessment."""
-    observability.get_recorder().record(
-        observability.Observation(
-            operation=_ASSESSMENT,
-            outcome=_VERDICT_OUTCOMES[type(assessment)],
-            verdict=wheresat_report.VERDICT_WORDS[type(assessment)],
-        )
-    )
-
-
-def _observe_parent(identified: wheresat_parents.ParentIdentification) -> None:
-    """Record the ladder's answer about the parent, once per walk."""
-    error_kind = (
-        _ERROR_KINDS[identified.error_kind]
-        if identified.error_kind is not None
-        else None
-    )
-    observability.get_recorder().record(
-        observability.Observation(
-            operation=_PARENT_IDENTIFICATION,
-            outcome=identified.outcome,
-            error_kind=error_kind,
-        )
-    )
-
-
-def _observe_collection(
-    outcomes: cabc.Sequence[wheresat_records.RungOutcome],
-) -> None:
-    """Record one bounded observation per collection rung, in the order asked."""
-    recorder = observability.get_recorder()
-    for rung in outcomes:
-        error_kind = (
-            _ERROR_KINDS[rung.error_kind] if rung.error_kind is not None else None
-        )
-        recorder.record(
-            observability.Observation(
-                operation=_COLLECTION,
-                outcome=rung.outcome,
-                error_kind=error_kind,
-                evidence_tier=wheresat_records.TIERS[rung.kind].value,
-            )
-        )
-
-
-def _warnings(session: _Session) -> tuple[str, ...]:
-    """Return what the run warns about the worktree holding the child branch.
-
-    The replay command the report prints is safe to read and unsafe to run
-    over uncommitted changes or a stopped operation, so the answer is rendered
-    as a warning on every verdict and changes neither the verdict nor the exit
-    status. A state Git could not report is warned about rather than dropped:
-    the state is not evidence about a boundary, so it cannot make the run
-    indeterminate, but a run that warned about nothing would be read as a run
-    with nothing to warn about.
-
-    Returns
-    -------
-    tuple[str, ...]
-        One warning per obstacle, or the warning naming the reason the
-        worktree could not be read.
-
-    """
-    branch = session.context.request.branch
-    try:
-        state = session.graph.worktree_state(branch)
-    except WheresatGraphError as exc:
-        return wheresat_report.unknown_worktree_warning(branch, str(exc))
-    return wheresat_report.worktree_warnings(branch, state)
 
 
 def _failed(options: WheresatOptions, message: str) -> int:
@@ -739,13 +633,6 @@ def _failed(options: WheresatOptions, message: str) -> int:
         one, and prose on standard error otherwise.
 
     """
-    observability.get_recorder().record(
-        observability.Observation(
-            operation=_ASSESSMENT,
-            outcome="failure",
-            verdict=wheresat_report.ERROR_VERDICT,
-            error_kind="usage_refusal",
-        )
-    )
+    wheresat_observation.observe_failure()
     wheresat_output.write_failure(json_output=options.json, message=message)
-    return wheresat_report.EXIT_USAGE
+    return wheresat_run_policy.EXIT_USAGE

@@ -73,6 +73,7 @@ _PURE_MODULES: typ.Final = (
     "wheresat_shared_record",
     "wheresat_gates",
     "wheresat_policy",
+    "wheresat_run_policy",
     "wheresat_ladder",
     "wheresat_heads",
     "wheresat_parents",

@@ -135,6 +135,9 @@ class StackRecordReader(typ.Protocol):
         survived.
         """
 
+    def preview_outcome(self, orphans: cabc.Sequence[str]) -> SweepOutcome:
+        """Classify orphans as a sweep would, without writing anything."""
+
     def expired(self, expire: str) -> tuple[str, ...]:
         """Return the tombstones older than ``expire``, without deleting them."""
 

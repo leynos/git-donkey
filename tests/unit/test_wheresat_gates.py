@@ -34,7 +34,7 @@ from git_donkey.wheresat_records import (
     Indeterminate,
     Unresolved,
 )
-from git_donkey.wheresat_report import EXIT_CODES
+from git_donkey.wheresat_run_policy import EXIT_CODES
 from tests.unit.wheresat_helpers import (
     BOUNDARY_PATCH,
     CHILD_BELOW,

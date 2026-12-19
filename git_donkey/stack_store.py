@@ -60,6 +60,7 @@ from git_donkey import (
     stack_record_faults,
     stack_record_git,
     stack_record_ports,
+    stack_record_sweep,
     stack_records,
 )
 from git_donkey._constants import REF_NAME_FORMAT
@@ -368,6 +369,31 @@ class GitStackRecordReader:
             return tuple(
                 branch for branch in orphans if self._orphan_tip(branch) is not None
             )
+
+    def preview_outcome(
+        self, orphans: cabc.Sequence[str]
+    ) -> stack_record_ports.SweepOutcome:
+        """Classify orphans as a sweep would, without writing anything.
+
+        Parameters
+        ----------
+        orphans : cabc.Sequence[str]
+            Branch names to classify, as reported by ``orphans``.
+
+        Returns
+        -------
+        stack_record_ports.SweepOutcome
+            The orphans whose recorded tip a sweep would preserve, those it
+            would clear with no tip to preserve, and no skipped names because
+            the mutation-time branch recheck belongs to the sweep itself.
+
+        Raises
+        ------
+        ValueError
+            If a branch name would be unsafe in a ref path.
+
+        """
+        return stack_record_sweep.preview_outcome(self, orphans)
 
     def expired(self, expire: str) -> tuple[str, ...]:
         """Return the tombstones written before ``expire``, in sorted order.

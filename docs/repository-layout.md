@@ -368,11 +368,14 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   `WheresatDependencies`, reads the parent-head cache through the read-only
   reader, and builds concrete writers only on the paths that write — a
   parent-head fetch after a cache miss, a `--record` refresh that writes, or an
-  unreachable boundary's retention. A read-only run never builds a writer, a
-  cache hit or `--no-fetch` miss builds no writer either, and an unresolved
-  `--record` run or a durable-boundary refresh builds no unnecessary writer,
-  which `tests/unit/test_wheresat_command_writes.py` observes through recording
-  doubles injected at the command boundary.
+  unreachable boundary's retention. A read-only run never builds a writer.
+  Fetching builds no ref writer on a cache hit or a `--no-fetch` cache miss; an
+  unresolved `--record` run builds no record writer, and an already durable
+  boundary builds no ref writer for retention. A later accepted `--record`
+  refresh, an unreachable boundary's retention, or a fetch after a cache miss
+  can still construct its own writer, with the record refresher and ref writer
+  remaining distinct. `tests/unit/test_wheresat_command_writes.py` observes
+  these conditions through recording doubles injected at the command boundary.
 - `git_donkey.wheresat_parent_head` owns the fetch of the identified parent's
   head into its durable cache ref. It accepts `ParentHeadRefs` — a read-only
   `WheresatRefReader` and a writer factory called only once a fetch is needed —
@@ -449,6 +452,10 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   turns a non-`200` answer into `WheresatGitHubError`. That is INV-5 at this
   boundary: a `404` from a credential that cannot see a private repository is a
   question GitHub could not answer, not a parent that is not there.
+  `open_github_session()` takes an injectable `token_source`; the default reads
+  `GITHUB_TOKEN`, then `GH_TOKEN`, then the credential cache, and unit tests
+  supply a source directly so the transport can be exercised without changing
+  the process environment.
 - `git_donkey.wheresat_github_search` owns the commit-to-pull-request
   association search over an `AssociationSource` port, searching an
   already-bounded commit sequence within the deadline it is given and reporting
@@ -622,14 +629,23 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   a tie broken by source order. A record whose attested claim gate 8 refused is
   demoted to derived evidence rather than discarded, so it can still support
   the commit it names once another source agrees with it.
+- `git_donkey.wheresat_run_policy` owns the command-level policy shared by the
+  run adapter, recorder, and renderer: the `EXIT_CODES` map with `EXIT_USAGE`,
+  the verdict word tables, and the worktree warning policy including the read
+  that turns a graph failure into a warning. It renders no text or JSON and is
+  covered by the pure-domain guard: the graph arrives through its port.
 - `git_donkey.wheresat_report` is the presentation module: it renders an
-  assessment as text or as the versioned JSON envelope, shell-quotes replay and
-  undo commands, and owns the `EXIT_CODES` map with `EXIT_USAGE`: the exit
-  status belongs to the command-line and report layer, not to the value
-  vocabulary. It is deliberately not in the pure-domain guard, because JSON
-  serialization and shell quoting belong at the output edge; it still reads no
-  Git and no forge. The backup-ref path it prints comes from the Git adapter's
-  `backup_ref()`.
+  assessment as text or as the versioned JSON envelope and shell-quotes replay
+  and undo commands, reading the exit-code and verdict tables from
+  `wheresat_run_policy`. It is deliberately not in the pure-domain guard,
+  because JSON serialization and shell quoting belong at the output edge; it
+  still reads no Git and no forge. The backup-ref path it prints comes from the
+  Git adapter's `backup_ref()`.
+- `git_donkey.wheresat_observation` turns a run's completed assessment, parent
+  identification, collection rungs, and early failure into bounded recorder
+  observations. It owns the operation names and the mapping from domain failure
+  classes to recorder error kinds, keeping that vocabulary out of the
+  coordinator.
 - `git_donkey.wheresat_request` is the neutral domain request and its
   resolution: `ResolutionRequest` carries the branch, target, parent, remote,
   depth, window, and offline choice without command-line spelling, and
@@ -639,20 +655,21 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   names. Resolution is where a run can fail before it has anything to report,
   so a name that does not resolve is a request failure rather than an
   indeterminate result.
-- `git_donkey.wheresat` is the command adapter and the run itself: it owns
-  `WheresatOptions` with the command-line option names, the option checks for
-  an operation id and an unpaired expectation, the exit status, and the bounded
-  observations. `run_git_wheresat()` resolves what the run was asked to
-  something immutable, fetches the identified parent head through
-  `wheresat_parent_head`, evaluates the evidence, applies record and retention
-  writes through `WheresatWrites` and its injected writer factories, writes the
-  result through `wheresat_output`, and returns the exit code. Reader and
-  writer factories arrive through `WheresatDependencies`, which lives in
-  `wheresat_dependencies` and is re-exported by `git_donkey.wheresat`; cache
-  questions use the reader, and concrete writers are built only on write paths,
-  so a read-only run with no fetch, retention, or record refresh constructs no
-  writer. `git_donkey.cli` exposes it as the `git-wheresat` console script,
-  from which Git discovers `git wheresat`.
+- `git_donkey.wheresat` is the command adapter and coordinator: it owns
+  `WheresatOptions` with the command-line option names and the option checks
+  for an operation id and an unpaired expectation. `run_git_wheresat()`
+  resolves what the run was asked to something immutable, fetches the
+  identified parent head through `wheresat_parent_head`, evaluates the
+  evidence, applies record and retention writes through `WheresatWrites` and
+  its injected writer factories, writes the result through `wheresat_output`,
+  and returns the exit code from `wheresat_run_policy`; observations are
+  delegated to `wheresat_observation`. Reader and writer factories arrive
+  through `WheresatDependencies`, which lives in `wheresat_dependencies` and is
+  re-exported by `git_donkey.wheresat`; cache questions use the reader, and
+  concrete writers are built only on write paths, so a read-only run with no
+  fetch, retention, or record refresh constructs no writer. `git_donkey.cli`
+  exposes it as the `git-wheresat` console script, from which Git discovers
+  `git wheresat`.
 
 The report is deliberately wider than the verdict. A boundary that no durable
 ref reaches is retained under `refs/wheresat/boundary/<branch>` before it is

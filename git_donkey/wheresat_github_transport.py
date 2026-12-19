@@ -24,6 +24,9 @@ from git_donkey.wheresat_errors import (
 )
 from git_donkey.wheresat_github_refusals import _decoded
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
 REQUEST_TIMEOUT_SECONDS: typ.Final = 10.0
 """How long one request may take before it is reported as unanswered."""
 
@@ -40,17 +43,6 @@ The API answers the version a request asks for, and a request that asks for
 none is answered as the oldest still-supported one rather than as an error.
 """
 _TOKEN_VARIABLES: typ.Final = ("GITHUB_TOKEN", "GH_TOKEN")
-
-
-def open_github_session() -> requests.Session:
-    """Return an authenticated GitHub session."""
-    session = github3_session.GitHubSession(
-        default_connect_timeout=REQUEST_TIMEOUT_SECONDS,
-        default_read_timeout=REQUEST_TIMEOUT_SECONDS,
-    )
-    session.headers.update({"Accept": _ACCEPT, _API_VERSION_HEADER: _API_VERSION})
-    session.token_auth(_token())
-    return session
 
 
 def _token() -> str:
@@ -82,6 +74,33 @@ def _token() -> str:
         f"to authorize one and cache it in {path}; git wheresat never prompts"
     )
     raise WheresatCredentialError(msg)
+
+
+def open_github_session(
+    token_source: cabc.Callable[[], str] = _token,
+) -> requests.Session:
+    """Return an authenticated GitHub session.
+
+    Parameters
+    ----------
+    token_source : collections.abc.Callable[[], str], optional
+        Source called to obtain the token the session authenticates with. The
+        default reads ``GITHUB_TOKEN``, then ``GH_TOKEN``, then the credential
+        cache; tests that exercise the transport inject a source directly.
+
+    Returns
+    -------
+    requests.Session
+        A session carrying the token as its authentication.
+
+    """
+    session = github3_session.GitHubSession(
+        default_connect_timeout=REQUEST_TIMEOUT_SECONDS,
+        default_read_timeout=REQUEST_TIMEOUT_SECONDS,
+    )
+    session.headers.update({"Accept": _ACCEPT, _API_VERSION_HEADER: _API_VERSION})
+    session.token_auth(token_source())
+    return session
 
 
 def request_json(

@@ -21,7 +21,7 @@ from git_donkey import (
     wheresat,
     wheresat_graph,
     wheresat_output,
-    wheresat_report,
+    wheresat_run_policy,
 )
 from git_donkey.wheresat_errors import (
     DetachedHeadError,
@@ -64,7 +64,7 @@ def test_a_refused_run_records_one_bounded_error_observation(
 
         exit_code = _recorded(repo, options)
 
-        assert exit_code == wheresat_report.EXIT_USAGE, (
+        assert exit_code == wheresat_run_policy.EXIT_USAGE, (
             "a branch that does not resolve is a usage failure"
         )
         observations = list(recording_recorder.observations)
@@ -76,7 +76,7 @@ def test_a_refused_run_records_one_bounded_error_observation(
             "the refusal is recorded under the assessment operation"
         )
         assert observation.outcome == "failure", "the refusal is a failure outcome"
-        assert observation.verdict == wheresat_report.ERROR_VERDICT, (
+        assert observation.verdict == wheresat_run_policy.ERROR_VERDICT, (
             "the observation carries the same error verdict the envelope prints"
         )
         assert observation.error_kind == "usage_refusal", (
@@ -165,17 +165,17 @@ def test_an_invalid_remote_is_a_usage_failure_in_text_and_json(
         )
         text_output = capsys.readouterr()
 
-    assert json_code == wheresat_report.EXIT_USAGE, (
+    assert json_code == wheresat_run_policy.EXIT_USAGE, (
         "an invalid remote is a usage failure, not an uncaught traceback"
     )
     assert not json_output.err, "the JSON mode writes only its envelope"
     payload = json.loads(json_output.out)
-    assert payload["exitCode"] == wheresat_report.EXIT_USAGE, (
+    assert payload["exitCode"] == wheresat_run_policy.EXIT_USAGE, (
         "the error envelope carries the usage status"
     )
     assert "--remote" in payload["error"], "the envelope names the option it refused"
     assert bad_remote in payload["error"], "the envelope names the value it refused"
-    assert text_code == wheresat_report.EXIT_USAGE, (
+    assert text_code == wheresat_run_policy.EXIT_USAGE, (
         "the text mode reports the same usage failure"
     )
     assert not text_output.out, "the text mode writes no envelope"
@@ -195,7 +195,7 @@ def test_an_unparsable_configuration_is_a_usage_failure(
         exit_code = _recorded(repo, wheresat.WheresatOptions(json=True, offline=True))
         captured = capsys.readouterr()
 
-    assert exit_code == wheresat_report.EXIT_USAGE, (
+    assert exit_code == wheresat_run_policy.EXIT_USAGE, (
         "an unreadable configuration is a usage failure rather than an escape"
     )
     assert not captured.err, "the JSON mode writes only its envelope"

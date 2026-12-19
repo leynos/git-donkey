@@ -80,13 +80,15 @@ def _swept(
     mode : _PlonkMode
         Cleanup mode, carried into the observability record.
     dry_run : bool
-        When true, read which tips a sweep would preserve without writing any.
+        When true, classify each orphan through the read-only disposition check
+        and write nothing.
 
     Returns
     -------
     stack_record_ports.SweepOutcome
-        The orphans whose tip a sweep rescues, those cleared with no tip, and
-        those a real sweep skipped because their branch exists again.
+        The orphans whose tip a sweep rescues, those cleared with no tip or
+        unavailable recorded tip, and those a real sweep skipped because their
+        branch exists again.
 
     Raises
     ------
@@ -97,12 +99,7 @@ def _swept(
     """
     try:
         if dry_run:
-            rescued = records.rescuable(orphans)
-            preserved = set(rescued)
-            cleared = tuple(branch for branch in orphans if branch not in preserved)
-            return stack_record_ports.SweepOutcome(
-                rescued=tuple(rescued), cleared=cleared
-            )
+            return records.preview_outcome(orphans)
         return records.sweep_outcome(orphans)
     except (stack_record_ports.StackRecordError, GitCommandError, ValueError) as exc:
         _record_failure(

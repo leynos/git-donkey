@@ -39,6 +39,7 @@ from git_donkey import (
     track,
     wheresat,
     wheresat_report,
+    wheresat_run_policy,
 )
 
 if typ.TYPE_CHECKING:
@@ -491,9 +492,11 @@ def _wheresat_main(tokens: cabc.Sequence[str]) -> None:
             # The parser's own sentence names the argument it refused, and prose
             # is what the envelope's ``error`` key holds on every other path too.
             sys.stdout.write(
-                wheresat_report.render_error_json(wheresat_report.EXIT_USAGE, str(exc))
+                wheresat_report.render_error_json(
+                    wheresat_run_policy.EXIT_USAGE, str(exc)
+                )
             )
-        raise SystemExit(wheresat_report.EXIT_USAGE) from exc
+        raise SystemExit(wheresat_run_policy.EXIT_USAGE) from exc
 
 
 _template_app = App(

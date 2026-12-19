@@ -54,7 +54,10 @@ from git_donkey.wheresat_errors import (
 )
 from git_donkey.wheresat_github import ApiWheresatGitHub, PayloadCache, open_github
 from git_donkey.wheresat_github_search import _ASSOCIATION_PAGE_SIZE
-from git_donkey.wheresat_github_transport import NETWORK_BUDGET_SECONDS
+from git_donkey.wheresat_github_transport import (
+    NETWORK_BUDGET_SECONDS,
+    open_github_session,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -584,6 +587,20 @@ def test_the_cached_credential_is_read_when_the_environment_has_none(
 
     assert _authenticated_with(client) == "cached-token", (
         "the cached token should be the one the session authenticates with"
+    )
+
+
+def test_a_session_accepts_an_injected_token_source() -> None:
+    """The transport can be exercised with a token source supplied directly."""
+    expected = "".join(("fixture", "-token"))
+    session = open_github_session(token_source=lambda: expected)
+
+    auth = session.auth
+    assert isinstance(auth, github3_session.TokenAuth), (
+        "the injected source's token should authenticate the session"
+    )
+    assert auth.token == expected, (
+        "the session should carry the token the supplied source returned"
     )
 
 

@@ -21,6 +21,7 @@ from git_donkey import (
     wheresat_parents,
     wheresat_ports,
     wheresat_records,
+    wheresat_run_policy,
 )
 from tests import git_repo_helpers
 from tests.unit.wheresat_helpers import (
@@ -237,7 +238,9 @@ def _run_with(repo: Repo, setup: _Setup) -> _RunOutcome:
             "_assess",
             return_value=(assessed, ()),
         ),
-        mock.patch.object(wheresat, "_warnings", return_value=()),
+        mock.patch.object(
+            wheresat_run_policy, "warnings_for_worktree", return_value=()
+        ),
         mock.patch.object(
             wheresat.wheresat_remotes,
             "named_remote",

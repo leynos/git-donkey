@@ -47,7 +47,7 @@ from git_donkey.wheresat_records import (
     candidate_for,
     range_key,
 )
-from git_donkey.wheresat_report import EXIT_CODES
+from git_donkey.wheresat_run_policy import EXIT_CODES
 from tests.unit.wheresat_candidates import inferred
 from tests.unit.wheresat_helpers import (
     FOREIGN_REPOSITORY,

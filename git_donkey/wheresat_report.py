@@ -7,7 +7,9 @@ report is a projection of the assessment and the request, so a snapshot test
 can pin every forensic path — an established boundary, a refusal, and an
 environment that could not answer — without a repository, and so the two
 renderers cannot disagree about what a run found: they read the same values,
-and neither goes back to Git.
+and neither goes back to Git. Exit statuses and verdict words come from
+:mod:`git_donkey.wheresat_run_policy`, so the report renders the same policy
+the run adapter and recorder read.
 
 The JSON envelope is spelled out key by key rather than produced by
 ``dataclasses.asdict``. Renaming a field of the assessment is then a private
@@ -36,65 +38,23 @@ from git_donkey.wheresat_records import (
     EvidenceKind,
     Indeterminate,
     Unresolved,
-    WorktreeState,
+)
+from git_donkey.wheresat_run_policy import (
+    ERROR_VERDICT,
+    EXIT_CODES,
+    VERDICT_WORDS,
 )
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from git_donkey import stack_records
-    from git_donkey.observability import WheresatVerdictLabel
 
 RENDER_COMMIT_LIMIT: typ.Final = 20
 """Commits listed per range before the report prints a truncation tail."""
 
 JSON_SCHEMA: typ.Final = "git-wheresat/1"
 """Version string of the machine-readable envelope."""
-
-EXIT_CODES: typ.Final[cabc.Mapping[type, int]] = types.MappingProxyType({
-    Established: 0,
-    Unresolved: 1,
-    Indeterminate: 3,
-})
-"""Exit status per assessment.
-
-``2`` is reserved for a usage, configuration, or write failure, which is
-decided at the command-line boundary rather than by an assessment. A credential
-the ladder needed is not one of those: it is caught where the forge is opened
-and reported as an unanswered question, so the run that wanted GitHub and could
-not reach it exits ``3``.
-"""
-
-EXIT_USAGE: typ.Final = 2
-"""Exit status for a usage, configuration, or write failure with no assessment."""
-
-VERDICT_WORDS: typ.Final[cabc.Mapping[type, WheresatVerdictLabel]] = (
-    types.MappingProxyType({
-        Established: "established",
-        Unresolved: "unresolved",
-        Indeterminate: "indeterminate",
-    })
-)
-"""Verdict word per assessment, keyed as ``EXIT_CODES`` is.
-
-``error`` is the fourth verdict and is not here, because it is not an
-assessment: a run that never collected evidence reports it. The run itself
-reads this table to label the observation it records, so the word a report
-prints and the word a recorder stores cannot drift apart — which is why the
-words are typed as the label a
-:class:`~git_donkey.observability.Observation` carries, rather than as bare
-strings a reader would have to check by eye.
-"""
-
-ERROR_VERDICT: typ.Final[WheresatVerdictLabel] = "error"
-"""The verdict a run that never reached an assessment reports.
-
-Both the error envelope and the observation the run records on that path carry
-it. Typed as the label rather than written where it is used, so the wire value
-and the vocabulary a recorder stores cannot drift apart: dropping ``error``
-from :data:`~git_donkey.observability.WheresatVerdictLabel` would fail the
-typecheck here rather than ship a verdict no consumer knows.
-"""
 
 _HEADLINES: typ.Final[cabc.Mapping[type, tuple[str, str]]] = types.MappingProxyType({
     Unresolved: ("git wheresat: no boundary could be established for", ""),
@@ -115,71 +75,6 @@ _NOT_APPLICABLE: typ.Final = "not applicable"
 
 type _Payload = dict[str, object]
 """One JSON object of the envelope."""
-
-
-def worktree_warnings(branch: str, state: WorktreeState) -> tuple[str, ...]:
-    """Return what a run warns about the worktree holding the child branch.
-
-    A refusal to *run* the replay is not a refusal to *report* one: the command
-    is safe to run with a stopped rebase or a dirty tree, and the command it
-    prints is not, so the two states are reported as warnings and change
-    neither the verdict nor the exit status.
-
-    Parameters
-    ----------
-    branch : str
-        Child branch the run read.
-    state : WorktreeState
-        What the worktree holding it is in the middle of.
-
-    Returns
-    -------
-    tuple[str, ...]
-        One warning per obstacle, in the order the worktree can be repaired:
-        the operation first, then the changes that would also stop a replay.
-
-    """
-    warnings: list[str] = []
-    if state.operation is not None:
-        warnings.append(
-            f"a {state.operation.value} is already in progress in the worktree "
-            f"holding {branch}, so no replay can run there until it is finished "
-            "or aborted"
-        )
-    if state.dirty:
-        warnings.append(
-            f"the worktree holding {branch} has uncommitted changes, so no "
-            "replay can run there until they are committed or stashed"
-        )
-    return tuple(warnings)
-
-
-def unknown_worktree_warning(branch: str, reason: str) -> tuple[str, ...]:
-    """Return the warning a run that could not read the worktree reports.
-
-    The state of a worktree is not evidence about a boundary, so failing to
-    read it cannot make a verdict wrong and does not make the run
-    indeterminate. It is reported instead of being dropped, because a run that
-    warns about nothing is read as a run with nothing to warn about.
-
-    Parameters
-    ----------
-    branch : str
-        Child branch the run read.
-    reason : str
-        What Git reported.
-
-    Returns
-    -------
-    tuple[str, ...]
-        The warning, naming the reason the question went unanswered.
-
-    """
-    message = (
-        f"the worktree holding {branch} could not be read, so whether a replay "
-        f"can run there is not known: {reason}"
-    )
-    return (message,)
 
 
 def candidates_of(assessment: Assessment) -> tuple[Candidate, ...]:
@@ -466,7 +361,7 @@ def render_text(
         arrive buried under eight gate results.
     warnings : collections.abc.Sequence[str], optional
         What the run found to warn about, from
-        :func:`worktree_warnings` or :func:`unknown_worktree_warning`. They are
+        :mod:`git_donkey.wheresat_run_policy`. They are
         rendered under the headline on every verdict, including a refusal: the
         state they describe stops a replay, whether or not this run found the
         boundary one should be run from.
@@ -693,7 +588,7 @@ def render_json(
         What the run set out to answer.
     warnings : collections.abc.Sequence[str], optional
         What the run found to warn about, from
-        :func:`worktree_warnings` or :func:`unknown_worktree_warning`. They are
+        :mod:`git_donkey.wheresat_run_policy`. They are
         the envelope's ``warnings`` key, which is empty when there is nothing
         to warn about rather than absent, so a consumer reads one shape.
 
