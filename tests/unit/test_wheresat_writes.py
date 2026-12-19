@@ -39,15 +39,13 @@ _BRANCH = "topic"
 _PARENT_BRANCH = "main"
 
 
-class _RefWriter:
-    """Recording double for the ref-writing port."""
+class _RefReader:
+    """Recording double for the read-only ref cache port."""
 
     def __init__(self, *, cached: str | None = None) -> None:
         """Start with the configured cached commit, if any."""
         self.cached = cached
         self.queried: list[wheresat_records.ParentPullRequest] = []
-        self.fetches: list[tuple[str, wheresat_records.ParentPullRequest]] = []
-        self.retained: list[tuple[str, str]] = []
 
     def cached_pull_request_head(
         self, parent: wheresat_records.ParentPullRequest
@@ -55,6 +53,15 @@ class _RefWriter:
         """Record a cache query and return the configured cached commit."""
         self.queried.append(parent)
         return self.cached
+
+
+class _RefWriter:
+    """Recording double for the ref-writing port."""
+
+    def __init__(self) -> None:
+        """Start with no writes recorded."""
+        self.fetches: list[tuple[str, wheresat_records.ParentPullRequest]] = []
+        self.retained: list[tuple[str, str]] = []
 
     def fetch_pull_request_head(
         self, remote: str, parent: wheresat_records.ParentPullRequest
@@ -230,13 +237,31 @@ def test_a_reachable_boundary_does_not_reach_the_ref_writer_port() -> None:
     assert retained == _established(), "the assessment is returned unchanged"
 
 
+def _refs(
+    reader: _RefReader, writer: _RefWriter, *, constructed: list[_RefWriter]
+) -> wheresat_parent_head.ParentHeadRefs:
+    """Return parent-head ref ports whose writer is built only on demand."""
+
+    def make_writer() -> wheresat_ports.WheresatRefWriter:
+        """Record a writer construction and return the writing double."""
+        constructed.append(writer)
+        return typ.cast("wheresat_ports.WheresatRefWriter", writer)
+
+    return wheresat_parent_head.ParentHeadRefs(
+        reader=typ.cast("wheresat_ports.WheresatRefReader", reader),
+        writer_factory=make_writer,
+    )
+
+
 def test_fetch_parent_head_fetches_only_through_the_writer_port() -> None:
-    """The parent-head fetch asks the writer port to cache the reported head."""
+    """The parent-head fetch reads the cache then asks the writer to fetch."""
     parent = parent_pull_request(head_fetched_from=None)
+    reader = _RefReader()
     writer = _RefWriter()
+    constructed: list[_RefWriter] = []
 
     fetched = wheresat_parent_head.fetch_parent_head(
-        typ.cast("wheresat_ports.WheresatRefWriter", writer),
+        _refs(reader, writer, constructed=constructed),
         parent,
         remote="origin",
         no_fetch=False,
@@ -247,19 +272,22 @@ def test_fetch_parent_head_fetches_only_through_the_writer_port() -> None:
     assert fetched.parent.head_fetched_from == PR_REPOSITORY, (
         "and names the repository the head was fetched from"
     )
-    assert writer.queried == [parent], "the cache is checked for the parent first"
+    assert reader.queried == [parent], "the cache is checked for the parent first"
+    assert constructed == [writer], "the writer is built only once a fetch is needed"
     assert writer.fetches == [("origin", parent)], (
         "and the pull request's head is fetched through the port"
     )
 
 
-def test_a_cached_parent_head_uses_the_writer_port_without_fetching() -> None:
-    """A cached head is answered by the writer port with no fetch at all."""
+def test_a_cached_parent_head_uses_the_reader_without_fetching_or_writing() -> None:
+    """A cached head is answered by the reader with no writer constructed."""
     parent = parent_pull_request(head_fetched_from=None)
-    writer = _RefWriter(cached=PARENT_HEAD)
+    reader = _RefReader(cached=PARENT_HEAD)
+    writer = _RefWriter()
+    constructed: list[_RefWriter] = []
 
     fetched = wheresat_parent_head.fetch_parent_head(
-        typ.cast("wheresat_ports.WheresatRefWriter", writer),
+        _refs(reader, writer, constructed=constructed),
         parent,
         remote="origin",
         no_fetch=False,
@@ -270,4 +298,30 @@ def test_a_cached_parent_head_uses_the_writer_port_without_fetching() -> None:
     assert fetched.parent.head_fetched_from == PR_REPOSITORY, (
         "and the repository the cached head came from"
     )
+    assert reader.queried == [parent], "the cache is read through the reader port"
+    assert not constructed, "a cache hit constructs no writer"
     assert not writer.fetches, "a cache hit performs no fetch through the port"
+
+
+def test_a_no_fetch_cache_miss_uses_the_reader_without_constructing_a_writer() -> None:
+    """A declined fetch whose cache misses builds no writer at all."""
+    parent = parent_pull_request(head_fetched_from=None)
+    reader = _RefReader()
+    writer = _RefWriter()
+    constructed: list[_RefWriter] = []
+
+    fetched = wheresat_parent_head.fetch_parent_head(
+        _refs(reader, writer, constructed=constructed),
+        parent,
+        remote="origin",
+        no_fetch=True,
+    )
+
+    assert fetched.parent is None, "a run that may not fetch has no head"
+    assert fetched.fault is not None, "and reports why the head is unavailable"
+    assert fetched.fault.kind is (
+        wheresat_parent_head.ParentHeadFaultKind.NOT_REQUESTED
+    ), f"the refusal should name the declined fetch; it is {fetched.fault!r}"
+    assert reader.queried == [parent], "the cache is read through the reader port"
+    assert not constructed, "a declined fetch constructs no writer"
+    assert not writer.fetches, "and never asks the writer to fetch"

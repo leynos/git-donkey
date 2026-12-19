@@ -1,11 +1,12 @@
 """The command's write paths reached through injected writer factories.
 
 ``run_git_wheresat`` resolves every write dependency at its boundary: a caller
-may supply factories for the ref writer and the record writer, and the command
-constructs no concrete writer on a read-only path. These tests drive the whole
-command workflow with those factories replaced by recording doubles, while the
-resolution and assessment halves are stood in for so the assertion is about the
-write seam rather than about Git history.
+may supply factories for the ref reader, ref writer, and record writer, and the
+command constructs no concrete writer unless a fetch, retention, or record
+refresh needs one. These tests drive the whole command workflow with those
+factories replaced by recording doubles, while the resolution and assessment
+halves are stood in for so the assertion is about the write seam rather than
+about Git history.
 """
 
 from __future__ import annotations
@@ -41,21 +42,23 @@ if typ.TYPE_CHECKING:
         StackRecordReader,
         StackRecordRefresher,
     )
-    from git_donkey.wheresat_ports import WheresatGraph, WheresatRefWriter
+    from git_donkey.wheresat_ports import (
+        WheresatGraph,
+        WheresatRefReader,
+        WheresatRefWriter,
+    )
 
 _BRANCH = "topic"
 _PARENT_BRANCH = "main"
 
 
-class _RefWriter:
-    """Recording double for the ref-writing port."""
+class _RefReader:
+    """Recording double for the read-only ref cache port."""
 
     def __init__(self, *, cached: str | None = None) -> None:
         """Start with the configured cached commit, if any."""
         self.cached = cached
         self.queried: list[wheresat_records.ParentPullRequest] = []
-        self.fetches: list[tuple[str, wheresat_records.ParentPullRequest]] = []
-        self.retained: list[tuple[str, str]] = []
 
     def cached_pull_request_head(
         self, parent: wheresat_records.ParentPullRequest
@@ -63,6 +66,15 @@ class _RefWriter:
         """Record a cache query and return the configured cached commit."""
         self.queried.append(parent)
         return self.cached
+
+
+class _RefWriter:
+    """Recording double for the ref-writing port."""
+
+    def __init__(self) -> None:
+        """Start with no writes recorded."""
+        self.fetches: list[tuple[str, wheresat_records.ParentPullRequest]] = []
+        self.retained: list[tuple[str, str]] = []
 
     def fetch_pull_request_head(
         self, remote: str, parent: wheresat_records.ParentPullRequest
@@ -166,6 +178,7 @@ class _Setup:
         default_factory=wheresat_parents.ParentIdentification
     )
     anchor: str | None = None
+    ref_reader: _RefReader = dataclasses.field(default_factory=_RefReader)
     ref_writer: _RefWriter = dataclasses.field(default_factory=_RefWriter)
     record_writer: _RecordWriter = dataclasses.field(default_factory=_RecordWriter)
 
@@ -175,6 +188,7 @@ class _RunOutcome:
     """What one stubbed run produced and which factories it invoked."""
 
     exit_code: int
+    reader_factory_calls: tuple[Repo, ...]
     ref_factory_calls: tuple[Repo, ...]
     record_factory_calls: tuple[Repo, ...]
 
@@ -193,8 +207,14 @@ def _run_with(
         records=typ.cast("StackRecordReader", records),
         identified=setup.identified,
     )
+    reader_factory_calls: list[Repo] = []
     ref_factory_calls: list[Repo] = []
     record_factory_calls: list[Repo] = []
+
+    def make_ref_reader(selected: Repo) -> WheresatRefReader:
+        """Record a ref-reader factory call and return the double."""
+        reader_factory_calls.append(selected)
+        return typ.cast("WheresatRefReader", setup.ref_reader)
 
     def make_ref_writer(selected: Repo) -> WheresatRefWriter:
         """Record a ref-writer factory call and return the double."""
@@ -221,12 +241,14 @@ def _run_with(
         dependencies=wheresat.WheresatDependencies(
             repo=repo,
             graph=typ.cast("WheresatGraph", setup.graph),
+            ref_reader=make_ref_reader,
             ref_writer=make_ref_writer,
             record_writer=make_record_writer,
         ),
     )
     return _RunOutcome(
         exit_code=exit_code,
+        reader_factory_calls=tuple(reader_factory_calls),
         ref_factory_calls=tuple(ref_factory_calls),
         record_factory_calls=tuple(record_factory_calls),
     )
@@ -235,7 +257,8 @@ def _run_with(
 def test_a_parent_head_fetch_uses_the_injected_ref_writer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The parent-head fetch receives its writer from the command boundary."""
+    """The parent-head fetch reads through the reader and writes through the writer."""
+    ref_reader = _RefReader()
     ref_writer = _RefWriter()
     with git_repo_helpers.seed_repo(tmp_path / "repo") as repo:
         parent = parent_pull_request(head_fetched_from=None)
@@ -243,21 +266,91 @@ def test_a_parent_head_fetch_uses_the_injected_ref_writer(
             options=wheresat.WheresatOptions(branch=_BRANCH, json=True, offline=True),
             graph=_Graph(reachable=True),
             identified=wheresat_parents.ParentIdentification(parent=parent),
+            ref_reader=ref_reader,
             ref_writer=ref_writer,
         )
 
         outcome = _run_with(monkeypatch, repo, setup)
 
     assert outcome.exit_code == 0, "the stubbed assessment establishes the boundary"
+    assert outcome.reader_factory_calls == (repo,), (
+        "the ref reader factory receives the run's repository"
+    )
     assert outcome.ref_factory_calls == (repo,), (
         "the ref writer factory receives the run's repository"
     )
     assert not outcome.record_factory_calls, (
         "no record writer is built without --record"
     )
-    assert ref_writer.queried == [parent], "the cache is queried through the port"
+    assert ref_reader.queried == [parent], (
+        "the cache is queried through the reader port"
+    )
     assert ref_writer.fetches == [("origin", parent)], (
         "the reported parent head is fetched through the injected ref writer"
+    )
+
+
+def test_a_cached_parent_head_reads_without_building_a_writer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cache hit answers through the reader and requests no write capability."""
+    with git_repo_helpers.seed_repo(tmp_path / "repo") as repo:
+        parent = parent_pull_request(head_fetched_from=None)
+        ref_reader = _RefReader(cached=parent.head_sha)
+        setup = _Setup(
+            options=wheresat.WheresatOptions(branch=_BRANCH, json=True, offline=True),
+            graph=_Graph(reachable=True),
+            identified=wheresat_parents.ParentIdentification(parent=parent),
+            ref_reader=ref_reader,
+        )
+
+        outcome = _run_with(monkeypatch, repo, setup)
+
+    assert outcome.exit_code == 0, "the stubbed assessment establishes the boundary"
+    assert outcome.reader_factory_calls == (repo,), (
+        "the read-only reader is still constructed from the run's repository"
+    )
+    assert not outcome.ref_factory_calls, (
+        "a cache hit needs no ref writer to fetch or retain anything"
+    )
+    assert not outcome.record_factory_calls, (
+        "no record writer is built without --record"
+    )
+    assert ref_reader.queried == [parent], (
+        "the cache hit is read through the reader port"
+    )
+
+
+def test_a_no_fetch_cache_miss_reads_without_building_a_writer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A declined fetch whose cache misses likewise requests no write capability."""
+    with git_repo_helpers.seed_repo(tmp_path / "repo") as repo:
+        parent = parent_pull_request(head_fetched_from=None)
+        ref_reader = _RefReader()
+        setup = _Setup(
+            options=wheresat.WheresatOptions(
+                branch=_BRANCH, no_fetch=True, json=True, offline=True
+            ),
+            graph=_Graph(reachable=True),
+            identified=wheresat_parents.ParentIdentification(parent=parent),
+            ref_reader=ref_reader,
+        )
+
+        outcome = _run_with(monkeypatch, repo, setup)
+
+    assert outcome.exit_code == 0, "the stubbed assessment establishes the boundary"
+    assert outcome.reader_factory_calls == (repo,), (
+        "the read-only reader is constructed to answer the cache question"
+    )
+    assert not outcome.ref_factory_calls, (
+        "a declined fetch never builds a ref writer without another write"
+    )
+    assert not outcome.record_factory_calls, (
+        "no record writer is built without --record"
+    )
+    assert ref_reader.queried == [parent], (
+        "the cache miss is read through the reader port"
     )
 
 
@@ -348,8 +441,8 @@ def test_a_read_only_run_builds_no_writer(
         outcome = _run_with(monkeypatch, repo, setup)
 
     assert outcome.exit_code == 0, "the stubbed assessment establishes the boundary"
+    assert not outcome.reader_factory_calls, "a run with no parent builds no ref reader"
     assert not outcome.ref_factory_calls, "a read-only run builds no ref writer"
     assert not outcome.record_factory_calls, "a read-only run builds no record writer"
-    assert not ref_writer.queried, "the ref writer is never queried"
     assert not ref_writer.fetches, "the ref writer is never asked to fetch"
     assert not record_writer.refreshed, "the record writer is never touched"

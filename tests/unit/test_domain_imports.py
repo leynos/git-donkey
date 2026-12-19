@@ -85,6 +85,7 @@ _PURE_MODULES: typ.Final = (
     "wheresat_ports",
     "wheresat_payload",
     "wheresat_boundary_retention",
+    "wheresat_dependencies",
 )
 
 

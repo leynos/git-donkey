@@ -282,13 +282,13 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   Git adapter layers Git's ref-path rule on top of `validate_op_id()` and owns
   `backup_ref()`.
 - `git_donkey.wheresat_ports` is the pure port vocabulary: the `WheresatGraph`,
-  `WheresatCheckout`, `WheresatGitHub`, and `WheresatRefWriter` protocols, the
-  `AssociationPage` value the forge returns, and `PullRequestHeadFetch`, the
-  domain-named result of fetching a pull request's head. Decision modules
-  import these protocols rather than the adapters that implement them, so a
-  domain module cannot reach GitPython or an HTTP session through the type it
-  is handed. The concrete adapters stay in `wheresat_graph`,
-  `wheresat_checkout`, `wheresat_github`, and `wheresat_refs`.
+  `WheresatCheckout`, `WheresatGitHub`, `WheresatRefReader`, and
+  `WheresatRefWriter` protocols, the `AssociationPage` value the forge returns,
+  and `PullRequestHeadFetch`, the domain-named result of fetching a pull
+  request's head. Decision modules import these protocols rather than the
+  adapters that implement them, so a domain module cannot reach GitPython or an
+  HTTP session through the type it is handed. The concrete adapters stay in
+  `wheresat_graph`, `wheresat_checkout`, `wheresat_github`, and `wheresat_refs`.
 - `git_donkey.wheresat_errors` is the failure vocabulary, and holds nothing
   that reads anything: `WheresatGraphError` and its `ShallowHistoryError`
   subclass, `WheresatGitHubError`, `WheresatUsageError` and its
@@ -336,16 +336,18 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   none. Keeping the checkout facts in this adapter rather than in the history
   graph is what lets the pure request module depend on ports rather than on
   GitPython.
-- `git_donkey.wheresat_refs` is the Git adapter for the `WheresatRefWriter`
-  port, and a run constructs it only when it has to write. It owns the three
-  evidence namespaces — `refs/wheresat/op/<op-id>/` for a transported
-  boundary's evidence, `refs/wheresat/parent-head/<owner>/<repo>/<n>` caching a
-  fetched parent head, and `refs/wheresat/boundary/<branch>` for a boundary no
-  other ref reaches — and the `GitWheresatRefWriter` implementation. A console
-  run writes the parent-head cache and boundary namespaces; no console run
-  creates a per-run namespace today, and the namespace remains the surface a
-  run that transported a boundary into it would use. The ref builder validates
-  operation ids through `validate_operation_id()`, which combines
+- `git_donkey.wheresat_refs` holds the Git adapters for the
+  `WheresatRefReader` and `WheresatRefWriter` ports. `GitWheresatRefReader`
+  answers cache queries without write capability; `GitWheresatRefWriter`
+  extends it with fetching and retention, and a run constructs that writer only
+  when it has to write. The module owns the three evidence namespaces —
+  `refs/wheresat/op/<op-id>/` for a transported boundary's evidence,
+  `refs/wheresat/parent-head/<owner>/<repo>/<n>` caching a fetched parent head,
+  and `refs/wheresat/boundary/<branch>` for a boundary no other ref reaches. A
+  console run writes the parent-head cache and boundary namespaces; no console
+  run creates a per-run namespace today, and the namespace remains the surface
+  a run that transported a boundary into it would use. The ref builder
+  validates operation ids through `validate_operation_id()`, which combines
   `wheresat_records.validate_op_id()`'s pure alphabet with Git's ref-path rule;
   the command-line check calls the same function. `release()` deletes the
   per-run namespace and nothing else; the namespace is never swept wholesale,
@@ -358,16 +360,19 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   `WheresatWrites(context, writer, records)` composes the record refresh and
   boundary retention over an injected `WheresatRefWriter` and the narrow
   `StackRecordRefresher` port instead of constructing Git objects itself. The
-  orchestrator receives writer factories through `WheresatDependencies`, builds
-  the concrete writers only on the paths that write — a parent-head fetch, a
-  `--record` refresh, or an unreachable boundary's retention — and passes them
-  in; a read-only run never builds one, which
+  orchestrator receives reader and writer factories through
+  `WheresatDependencies`, reads the parent-head cache through the read-only
+  reader, and builds concrete writers only on the paths that write — a
+  parent-head fetch after a cache miss, a `--record` refresh, or an unreachable
+  boundary's retention. A read-only run never builds a writer, and a cache hit
+  or `--no-fetch` miss builds no writer either, which
   `tests/unit/test_wheresat_command_writes.py` observes through recording
   doubles injected at the command boundary.
 - `git_donkey.wheresat_parent_head` owns the fetch of the identified parent's
-  head into its durable cache ref. It accepts a `WheresatRefWriter` port and a
-  resolved remote name rather than a bare repository, so the fetch unit is
-  exercised through the port and refspec spelling stays in the adapter. A
+  head into its durable cache ref. It accepts `ParentHeadRefs` — a read-only
+  `WheresatRefReader` and a writer factory called only once a fetch is needed —
+  and a resolved remote name rather than a bare repository, so the fetch unit
+  is exercised through the ports and refspec spelling stays in the adapter. A
   fetched head is reported as a domain `ParentHeadFault` whose kind names the
   refusal; operator wording, including any command-line option that resolves
   it, is produced by `wheresat_output`. A cached head is answered before the
@@ -632,10 +637,12 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   fetches the identified parent head through `wheresat_parent_head`, evaluates
   the evidence, applies record and retention writes through `WheresatWrites`
   and its injected concrete writers, writes the result through
-  `wheresat_output`, and returns the exit code. Writer factories arrive through
-  `WheresatDependencies`, and concrete writers are built only on write paths,
-  so the default read-only run constructs none. `git_donkey.cli` exposes it as
-  the `git-wheresat` console script, from which Git discovers `git wheresat`.
+  `wheresat_output`, and returns the exit code. Reader and writer factories
+  arrive through `WheresatDependencies`, which lives in `wheresat_dependencies`
+  and is re-exported by `git_donkey.wheresat`; cache questions use the reader,
+  and concrete writers are built only on write paths, so the default read-only
+  run constructs no writer. `git_donkey.cli` exposes it as the `git-wheresat`
+  console script, from which Git discovers `git wheresat`.
 
 The report is deliberately wider than the verdict. A boundary that no durable
 ref reaches is retained under `refs/wheresat/boundary/<branch>` before it is

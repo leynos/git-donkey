@@ -1,9 +1,10 @@
-"""The only writing surface ``git wheresat`` holds, built only when it writes.
+"""The evidence ref adapters: read-only cache queries and guarded writes.
 
-A run that neither fetches evidence nor records a result constructs no object
-from this module, so the default path holds nothing that could change the
-repository (INV-1). A run that does construct one reaches only three ref
-namespaces:
+``GitWheresatRefReader`` answers durable cache questions without offering any
+write. ``GitWheresatRefWriter`` adds fetching and retention, and a run
+constructs that writer only when it has to write, so the default path holds
+nothing that could change the repository (INV-1). A run that does construct a
+writer reaches only three ref namespaces:
 
 - ``refs/wheresat/op/<op-id>/`` is where a transported boundary's evidence
   would be fetched to, one namespace per run.
@@ -226,15 +227,14 @@ def _slug_parts(repository: str) -> tuple[str, str]:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class GitWheresatRefWriter:
-    """Git-backed evidence fetches and boundary retainers.
+class GitWheresatRefReader:
+    """Git-backed read-only queries of the durable cache namespace.
 
     Parameters
     ----------
     repo : Repo
-        Repository to write to. This is the one object in the command that
-        may change a repository, and a run builds it only when it has
-        something to fetch or to retain.
+        Repository to read cache refs from. Constructing this adapter cannot
+        change the repository.
 
     """
 
@@ -260,6 +260,60 @@ class GitWheresatRefWriter:
 
         """
         return self.commit_at(self._cache_ref(parent))
+
+    @staticmethod
+    def _cache_ref(parent: ParentPullRequest) -> EvidenceRef:
+        """Return the durable cache ref for ``parent``'s head."""
+        try:
+            return parent_head_ref(parent.identity)
+        except ValueError as exc:
+            raise WheresatRefError(str(exc)) from exc
+
+    def commit_at(self, ref: str) -> str | None:
+        """Return the commit ``ref`` names, or ``None`` when it names none.
+
+        The question is asked of the object store rather than of the ref, so a
+        ref that exists but names something other than a commit answers the
+        same way as a ref that is not there: neither is evidence a run may
+        reason from, and the two are the same absence to a caller.
+
+        Parameters
+        ----------
+        ref : str
+            Ref, or any revision, to resolve.
+
+        Returns
+        -------
+        str | None
+            The full object ID of the commit, or ``None`` when the revision
+            does not name one.
+
+        """
+        status, output, _ = self.repo.git.rev_parse(
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            f"{ref}^{{commit}}",
+            with_extended_output=True,
+            with_exceptions=False,
+        )
+        if status != GIT_ANSWERED_YES:
+            return None
+        return str(output).strip()
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class GitWheresatRefWriter(GitWheresatRefReader):
+    """Git-backed evidence fetches and boundary retainers.
+
+    Parameters
+    ----------
+    repo : Repo
+        Repository to write to. This is the one object in the command that
+        may change a repository, and a run builds it only when it has
+        something to fetch or to retain.
+
+    """
 
     def fetch_pull_request_head(
         self, remote: str, parent: ParentPullRequest
@@ -313,14 +367,6 @@ class GitWheresatRefWriter:
             mismatched = mismatched or commit
             failures.append(f"{source_ref}: fetched {commit}, not the reported head")
         return PullRequestHeadFetch(commit=mismatched, failures=tuple(failures))
-
-    @staticmethod
-    def _cache_ref(parent: ParentPullRequest) -> EvidenceRef:
-        """Return the durable cache ref for ``parent``'s head."""
-        try:
-            return parent_head_ref(parent.identity)
-        except ValueError as exc:
-            raise WheresatRefError(str(exc)) from exc
 
     def fetch_evidence(
         self,
@@ -458,38 +504,6 @@ class GitWheresatRefWriter:
         """
         for ref in self._refs_under(_per_run_namespace(op_id)):
             self._delete_ref(ref)
-
-    def commit_at(self, ref: str) -> str | None:
-        """Return the commit ``ref`` names, or ``None`` when it names none.
-
-        The question is asked of the object store rather than of the ref, so a
-        ref that exists but names something other than a commit answers the
-        same way as a ref that is not there: neither is evidence a run may
-        reason from, and the two are the same absence to a caller.
-
-        Parameters
-        ----------
-        ref : str
-            Ref, or any revision, to resolve.
-
-        Returns
-        -------
-        str | None
-            The full object ID of the commit, or ``None`` when the revision
-            does not name one.
-
-        """
-        status, output, _ = self.repo.git.rev_parse(
-            "--verify",
-            "--quiet",
-            "--end-of-options",
-            f"{ref}^{{commit}}",
-            with_extended_output=True,
-            with_exceptions=False,
-        )
-        if status != GIT_ANSWERED_YES:
-            return None
-        return str(output).strip()
 
     def _delete_ref(self, ref: str) -> None:
         """Delete one ref of this module's own namespaces.

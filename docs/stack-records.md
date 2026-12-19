@@ -129,21 +129,24 @@ case-insensitive and the canonical spellings above are the lower-case ones. The
 object IDs are full, never abbreviated; a record that named an abbreviation
 would stop resolving as soon as an unrelated object shared the prefix.
 
-The branch name in a `v1:branch:` value is a ref name, not a branch short name.
-It is stored as the base resolved, after the one rewriting step the resolver
-applies to a value it is going to store: a qualified base such as `origin/main`
-whose remote-tracking ref exists is rewritten to its canonical form
-`refs/remotes/origin/main`, while a `refs/` value, a local branch name such as
-`main`, or a tag is stored as it was selected. Reads treat the stored value as
-the name of a ref, which is what it is, and never as a name to be looked up in
-one particular namespace.
+The `v1:branch:` value is a ref-safe branch spelling. `git donkey` stores the
+base it selected when that base is a local branch the record can name: a bare
+branch name such as `main` or `release/fix`, or a fully qualified
+`refs/heads/<branch>` value. A bare name that exists only on the principal
+remote is localized into a local tracking branch before creation, and its
+record stores that bare branch name.
 
-A remote-tracking base produces no record. Birth records require a local branch
-or a `refs/heads/` value, which is what `git donkey` compares against the trunk
-and names as the record's parent; a `refs/remotes/` base fails that test, so
-the branch is created unrecorded, as the base-resolution section above states.
-The rewrite therefore applies only to a value the record then stores, and the
-remote-tracking spelling reaches no reader from here.
+A remote-qualified base such as `origin/main` is normalized to its canonical
+remote-tracking ref `refs/remotes/origin/main`. Because that spelling is not a
+local branch, `_resolve_base` classifies it as ineligible and no birth record
+is written; the branch is created unrecorded. This differs from a bare
+remote-only `main`, which is localized and recorded. Tags, object IDs, and
+revision expressions are likewise ineligible and create the branch unrecorded.
+
+Readers classify a stored value by its spelling: a `refs/remotes/` value names
+a remote-tracking ref and is read directly, while any other value names a local
+branch, with a leading `refs/heads/` removed for the branch name. The birth
+writer does not itself write a remote-tracking parent.
 
 ## Who writes what
 

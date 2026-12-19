@@ -6716,9 +6716,14 @@ Stop and escalate rather than improvising when any of these is reached.
   surviving evidence; refusing the creation would break the base contract, and
   widening the parent grammar to accept a revision expression would make a
   record's parent something no reader could reconcile against a branch. The
-  base a record does store is the one the explicit-base resolver left, so a
-  remote-qualified `origin/main` is stored as the tracking ref it normalized
-  to. Date/Author: 2026-12-14, merge integration, EP-M10.
+  base a record does store is a local branch the record can name: a bare branch
+  name (including one the principal remote had, which creation localizes into a
+  local tracking branch) or a `refs/heads/` value, stored in the form selected.
+  A remote-qualified `origin/main` normalizes to `refs/remotes/origin/main`,
+  which `_resolve_base` classifies as not a local branch, so no birth record is
+  written and the branch is created unrecorded; a bare remote-only branch
+  remains localized and recorded. Date/Author: 2026-12-14, merge integration,
+  EP-M10; corrected 2026-12-19, review remediation.
 
 - Decision: distinguish a reused parent branch's incarnations in recovery and
   preserve the earlier tombstone when the new tip does not descend from it.
@@ -9306,19 +9311,24 @@ can run.
 
 ### `git_donkey/wheresat_refs.py`
 
-The Git adapter implementing the `WheresatRefWriter` port. The protocol lives
-in the pure :mod:`git_donkey.wheresat_ports` module, and `run_git_wheresat`
-constructs the adapter when a fetch or a boundary retention is required, and
-not otherwise, so the default path has no object that can write. Record refresh
-reaches its own injected `StackRecordRefresher` port and is never a method of
-the ref writer.
+The Git adapters implementing the `WheresatRefReader` and `WheresatRefWriter`
+ports. The protocols live in the pure :mod:`git_donkey.wheresat_ports` module.
+`run_git_wheresat` constructs the read-only reader for a parent cache question,
+and constructs the writer only when a fetch, boundary retention, or record
+refresh requires one, so the default path holds no object that can write.
+Record refresh reaches its own injected `StackRecordRefresher` port and is
+never a method of the ref writer.
 
 ```python
-class WheresatRefWriter(typ.Protocol):
-    """The ref-writing surface the command reaches through a port."""
+class WheresatRefReader(typ.Protocol):
+    """The read-only cache surface the command reaches through a port."""
 
     def cached_pull_request_head(self, parent: ParentPullRequest) -> str | None:
         """Return the cached head commit for the parent, or None when uncached."""
+
+
+class WheresatRefWriter(typ.Protocol):
+    """The ref-writing surface the command reaches through a port."""
 
     def fetch_pull_request_head(
         self, remote: str, parent: ParentPullRequest
@@ -10885,3 +10895,55 @@ were addressed in source, tests, and documentation.
   ambrleaks clean; skylos gate passed), `make typecheck` (ty 0.0.79, all checks
   passed), `make test` (2066 passed, 48 snapshots), and `make crosshair` (9
   conditions confirmed over all paths).
+
+### Formal-review remediation, round eight (2026-12-19)
+
+The follow-up assessment of the ExecPlan at `32e67f1` found two remaining
+correctness concerns; both are fixed here. This round supersedes the
+round-seven note that `wheresat_parent_head.fetch_parent_head` takes a writer
+port and that cache reads live on the writer.
+
+- **Cache reads use a read-only port; writers are constructed lazily.** The
+  `WheresatRefReader` protocol in `wheresat_ports` now owns
+  `cached_pull_request_head`, while `WheresatRefWriter` owns only fetching,
+  retention, and release. `GitWheresatRefReader` in `wheresat_refs` implements
+  the read-only port; `GitWheresatRefWriter` extends it with the write methods.
+  `ParentHeadRefs` carries the reader and a writer factory, and
+  `fetch_parent_head` consults the reader before any fetch or `--no-fetch`
+  decision and calls the factory only when a fetch is actually needed.
+  `WheresatDependencies` accepts an optional `ref_reader` factory beside
+  `ref_writer` and `record_writer`, and `_fetch_parent_head` returns a writer
+  created by the fetch so a later retention or record step reuses it. A cache
+  hit, a `--no-fetch` cache miss, or a read-only run without a parent now
+  requests no write capability. `test_wheresat_command_writes` adds command
+  cases for a cache hit and a `--no-fetch` cache miss with no other write
+  requested; `test_wheresat_writes` pins the same lazy-writer contract for the
+  fetch unit. Because the added wiring took `wheresat.py` past Pylint's
+  800-line module limit, `WheresatDependencies` moved to the pure
+  `wheresat_dependencies` module and is re-exported from `wheresat`; it is
+  covered by the `_PURE_MODULES` import guard. A documented Skylos exception
+  records that `GitWheresatRefReader.cached_pull_request_head` is reached
+  through the protocol-typed `ParentHeadRefs.reader`.
+- **Birth-record documentation distinguishes remote-qualified and remote-only
+  bases.** `docs/default-base-and-pull-modes.md`, `docs/stack-records.md`, and
+  the earlier Decision log entry now state that a remote-qualified base such as
+  `origin/feature` normalizes to the canonical remote-tracking ref
+  `refs/remotes/origin/feature`; `_resolve_base` classifies that ref as not a
+  local branch, so no birth record is written and the branch is created
+  unrecorded. A bare `feature` that exists only on the principal remote is
+  instead localized into a local tracking branch during creation and is
+  recorded under its bare branch name. Tags, object IDs, and revision
+  expressions are likewise unrecorded. Readers still classify a stored
+  `refs/remotes/` parent as remote-tracking, but the birth writer does not
+  produce one. `docs/repository-layout.md` also documents the reader and writer
+  ports, lazy writer construction, and `wheresat_dependencies`.
+- **Validation.** The full sequential commit gates pass on CPython 3.13.13:
+  `make build`, `make check-fmt` (315 files formatted; 32 Markdown files
+  unchanged), `make spelling`, `make markdownlint` (32 files, 0 issues),
+  `make nixie`, `make test-workflow-contracts`, `make lint` (ruff clean;
+  interrogate 4142/4142 = 100%; pyscn clean; Pylint 10.00/10 on both configs;
+  ambrleaks clean; skylos gate passed), `make typecheck` (ty 0.0.79, all checks
+  passed), `make test` (2071 passed, 222 warnings, 48 snapshots), and
+  `make crosshair` (9 conditions confirmed over all paths). The first gate pass
+  found the `wheresat.py` line limit, and the second found the Skylos
+  protocol-call false positive; both were fixed before the final pass.

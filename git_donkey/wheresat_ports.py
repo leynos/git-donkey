@@ -173,14 +173,8 @@ class WheresatGitHub(typ.Protocol):
         """Return the pull requests associated with a bounded set of commits."""
 
 
-class WheresatRefWriter(typ.Protocol):
-    """The ref-writing surface ``git wheresat`` reaches through a port.
-
-    The methods speak in domain terms: a parent pull request, a branch, and a
-    commit. How those map to cache refs, source refspecs, and durable refs is
-    the adapter's business, so the use cases that call them never hold Git ref
-    spelling.
-    """
+class WheresatRefReader(typ.Protocol):
+    """The read-only cache surface ``git wheresat`` reaches through a port."""
 
     def cached_pull_request_head(self, parent: ParentPullRequest) -> str | None:
         """Return the cached head commit for ``parent``, or None when uncached.
@@ -192,6 +186,17 @@ class WheresatRefWriter(typ.Protocol):
             be named.
 
         """
+
+
+class WheresatRefWriter(typ.Protocol):
+    """The ref-writing surface ``git wheresat`` reaches through a port.
+
+    The methods speak in domain terms: a parent pull request, a branch, and a
+    commit. How those map to cache refs, source refspecs, and durable refs is
+    the adapter's business, so the use cases that call them never hold Git ref
+    spelling. Cache reads live on :class:`WheresatRefReader`, so a use case
+    can ask the cache a question without holding write capability.
+    """
 
     def fetch_pull_request_head(
         self, remote: str, parent: ParentPullRequest

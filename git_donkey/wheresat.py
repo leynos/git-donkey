@@ -36,10 +36,12 @@ nothing else reaches it, so that ``git gc`` cannot take the answer with the run
 (INV-8), and the record ``--record`` refreshes (INV-7) — go through
 :mod:`git_donkey.wheresat_writes` and the injected writers in
 :mod:`git_donkey.wheresat_refs`, whose concrete adapter is built only on a write
-path. The fetch is the one of the three a run makes without being asked, and it
-is confined to the cache ref under the namespace INV-1 permits this command's
-refs to occupy; the other two happen only when the run asks for them or when a
-boundary would otherwise be collectable.
+path. The cache question is read through the read-only ref reader port, and
+the writer for a fetch is constructed only once the cache misses and the run
+may fetch. The fetch is the one of the three writes a run makes without being
+asked, and it is confined to the cache ref under the namespace INV-1 permits
+this command's refs to occupy; the other two happen only when the run asks for
+them or when a boundary would otherwise be collectable.
 
 That order matters to INV-8 as well as to INV-1: the record write happens
 before the boundary's reachability is checked, so a run whose own record now
@@ -96,6 +98,7 @@ from git_donkey import (
     wheresat_request,
     wheresat_writes,
 )
+from git_donkey.wheresat_dependencies import WheresatDependencies
 from git_donkey.wheresat_errors import (
     DefaultBranchError,
     DetachedHeadError,
@@ -118,8 +121,8 @@ if typ.TYPE_CHECKING:
 
     from git_donkey.stack_record_ports import RefName
     from git_donkey.wheresat_ports import (
-        WheresatGitHub,
         WheresatGraph,
+        WheresatRefReader,
         WheresatRefWriter,
     )
 
@@ -287,44 +290,10 @@ class _Session:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class WheresatDependencies:
-    """Replaceable collaborators injected at the command's boundary.
+class _PortFactories:
+    """The ref and write port factories one invocation resolved."""
 
-    Parameters
-    ----------
-    repo : git.Repo | None, optional
-        Repository to read. The current directory's repository is used when it
-        is omitted.
-    graph : WheresatGraph | None, optional
-        Read-only history questions. A Git-backed graph over ``repo`` is used
-        when it is omitted.
-    github : WheresatGitHub | None, optional
-        Forge the run consults. ``None`` opens the real forge unless the run
-        is offline.
-    ref_writer : collections.abc.Callable[[Repo], WheresatRefWriter] | None, optional
-        Factory for the ref writer used when a fetch or retention needs one.
-        ``None`` uses the Git-backed writer.
-    record_writer : collections.abc.Callable[
-        [Repo], stack_record_ports.StackRecordRefresher
-    ] | None, optional
-        Factory for the record writer used when a recording run needs one.
-        ``None`` uses the Git-backed writer.
-
-    """
-
-    repo: Repo | None = None
-    graph: WheresatGraph | None = None
-    github: WheresatGitHub | None = None
-    ref_writer: cabc.Callable[[Repo], WheresatRefWriter] | None = None
-    record_writer: (
-        cabc.Callable[[Repo], stack_record_ports.StackRecordRefresher] | None
-    ) = None
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class _WriterFactories:
-    """The write-seam factories one invocation resolved."""
-
+    ref_reader: cabc.Callable[[Repo], WheresatRefReader]
     ref_writer: cabc.Callable[[Repo], WheresatRefWriter]
     record_writer: cabc.Callable[[Repo], stack_record_ports.StackRecordRefresher]
 
@@ -361,7 +330,8 @@ def run_git_wheresat(
 
     """
     selected = dependencies if dependencies is not None else WheresatDependencies()
-    factories = _WriterFactories(
+    factories = _PortFactories(
+        ref_reader=selected.ref_reader or wheresat_refs.GitWheresatRefReader,
         ref_writer=selected.ref_writer or wheresat_refs.GitWheresatRefWriter,
         record_writer=(selected.record_writer or stack_writes.GitStackRecordWriter),
     )
@@ -388,12 +358,15 @@ class _RunResult:
 def _perform(
     options: WheresatOptions,
     dependencies: WheresatDependencies,
-    factories: _WriterFactories,
+    factories: _PortFactories,
 ) -> _RunResult:
     """Resolve, fetch, assess, and apply writes for one command invocation."""
     resolved = _resolve(options, dependencies)
     writer, fetched = _fetch_parent_head(
-        options, resolved, writer_factory=factories.ref_writer
+        options,
+        resolved,
+        reader_factory=factories.ref_reader,
+        writer_factory=factories.ref_writer,
     )
     session = _session(options, resolved, fetched)
     _observe_parent(session.parent)
@@ -413,22 +386,33 @@ def _fetch_parent_head(
     options: WheresatOptions,
     resolved: _Resolved,
     *,
+    reader_factory: cabc.Callable[[Repo], WheresatRefReader],
     writer_factory: cabc.Callable[[Repo], WheresatRefWriter],
 ) -> tuple[WheresatRefWriter | None, wheresat_parent_head.ParentHeadFetch]:
     """Fetch the identified parent's head, building a writer only when needed."""
-    if resolved.identified.parent is None:
+    parent = resolved.identified.parent
+    if parent is None:
         return None, wheresat_parent_head.ParentHeadFetch()
-    writer = writer_factory(resolved.repo)
-    remote = wheresat_remotes.named_remote(
-        resolved.repo, resolved.identified.parent.head_repository
-    )
+    reader = reader_factory(resolved.repo)
+    created: list[WheresatRefWriter] = []
+
+    def make_writer() -> WheresatRefWriter:
+        """Build and remember the writer the fetch asked for, so writes reuse it."""
+        writer = writer_factory(resolved.repo)
+        created.append(writer)
+        return writer
+
+    remote = wheresat_remotes.named_remote(resolved.repo, parent.head_repository)
     fetched = wheresat_parent_head.fetch_parent_head(
-        writer,
-        resolved.identified.parent,
+        wheresat_parent_head.ParentHeadRefs(
+            reader=reader,
+            writer_factory=make_writer,
+        ),
+        parent,
         remote=remote,
         no_fetch=options.no_fetch,
     )
-    return writer, fetched
+    return (created[0] if created else None), fetched
 
 
 def _publish(options: WheresatOptions, result: _RunResult) -> None:
@@ -533,7 +517,7 @@ def _apply_writes(
     assessment: wheresat_records.Assessment,
     *,
     writer: WheresatRefWriter | None,
-    factories: _WriterFactories,
+    factories: _PortFactories,
 ) -> tuple[wheresat_records.Assessment, tuple[str, ...]]:
     """Apply the run's record and boundary-retention writes."""
     if session.options.record:

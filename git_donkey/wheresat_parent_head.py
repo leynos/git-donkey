@@ -2,11 +2,13 @@
 
 The head is the whole of what a run reasons about the parent's history from.
 This module owns the parent-head fetch and the domain faults that say why a run
-has no head, taking a :class:`~git_donkey.wheresat_ports.WheresatRefWriter`
-port and a remote name rather than a bare repository, so the fetch unit can be
-exercised with a writer double. The ref adapter owns the cache and source ref
-spelling; the operator wording that names a command-line option belongs to the
-command adapter.
+has no head, taking a read-only
+:class:`~git_donkey.wheresat_ports.WheresatRefReader` for the cache question
+and a writer factory that is called only once a fetch is needed, rather than a
+bare repository. The fetch unit can therefore be exercised with a reader and
+writer double, and a cache hit or declined fetch holds no write capability. The
+ref adapter owns the cache and source ref spelling; the operator wording that
+names a command-line option belongs to the command adapter.
 """
 
 from __future__ import annotations
@@ -20,7 +22,9 @@ from git_donkey.wheresat_errors import WheresatRefError
 from git_donkey.wheresat_write_trace import observe
 
 if typ.TYPE_CHECKING:
-    from git_donkey.wheresat_ports import WheresatRefWriter
+    import collections.abc as cabc
+
+    from git_donkey.wheresat_ports import WheresatRefReader, WheresatRefWriter
 
 _FETCH_OPERATION: typ.Final[observability.Operation] = "evidence_fetch"
 """Operation a run's fetch of the parent's head is recorded under."""
@@ -100,8 +104,26 @@ class ParentHeadFetch:
     error_kind: observability.ErrorKind | None = None
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class ParentHeadRefs:
+    """The ref ports one parent-head fetch uses.
+
+    Parameters
+    ----------
+    reader : wheresat_ports.WheresatRefReader
+        Read-only cache port queried for the parent's cached head.
+    writer_factory : collections.abc.Callable[[], wheresat_ports.WheresatRefWriter]
+        Factory for the ref writer, invoked only when the cache misses and the
+        run may fetch.
+
+    """
+
+    reader: WheresatRefReader
+    writer_factory: cabc.Callable[[], WheresatRefWriter]
+
+
 def fetch_parent_head(
-    writer: WheresatRefWriter,
+    refs: ParentHeadRefs,
     parent: wheresat_records.ParentPullRequest,
     *,
     remote: str | None,
@@ -122,8 +144,8 @@ def fetch_parent_head(
 
     Parameters
     ----------
-    writer : wheresat_ports.WheresatRefWriter
-        The command's ref-writing port.
+    refs : ParentHeadRefs
+        The read-only cache port and the lazily constructed writer factory.
     parent : wheresat_records.ParentPullRequest
         The parent pull request the ladder identified, as the forge reported
         it.
@@ -142,7 +164,7 @@ def fetch_parent_head(
 
     """
     try:
-        cached = writer.cached_pull_request_head(parent)
+        cached = refs.reader.cached_pull_request_head(parent)
     except WheresatRefError:
         return _unnamed_head(parent)
     if cached == parent.head_sha:
@@ -161,15 +183,16 @@ def fetch_parent_head(
                 repository=parent.head_repository,
             )
         )
-    return _fetch_from(writer, parent, remote)
+    return _fetch_from(refs.writer_factory, parent, remote)
 
 
 def _fetch_from(
-    writer: WheresatRefWriter,
+    writer_factory: cabc.Callable[[], WheresatRefWriter],
     parent: wheresat_records.ParentPullRequest,
     remote: str,
 ) -> ParentHeadFetch:
     """Return the result of fetching the head from the remote that holds it."""
+    writer = writer_factory()
     with observability.get_recorder().span(_FETCH_OPERATION):
         fetched = writer.fetch_pull_request_head(remote, parent)
     if fetched.commit is None:

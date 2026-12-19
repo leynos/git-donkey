@@ -96,10 +96,19 @@ each whole. The record would otherwise fail its own round-trip check — a paren
 `HEAD~2` does not parse back as a branch — and turn a working creation into a
 reported refusal.
 
-The base a record does store is the one the caller selected, in the form the
-explicit-base resolver left it: a remote-qualified base such as `origin/main`
-is stored as the remote-tracking ref it was normalized to, so `git wheresat`
-can later compare it against the same namespace.
+A record is written only when the base is a branch the record can name. A bare
+local branch name, a `refs/heads/<branch>` value, or a bare name that exists
+only on the principal remote qualifies; the record stores the branch in the
+form selected. The last form is localized into a local tracking branch before
+the worktree is created, and its record names the bare branch.
+
+A remote-qualified base such as `origin/feature` is normalized to its canonical
+remote-tracking ref `refs/remotes/origin/feature`. `_resolve_base` classifies
+that spelling as not a local branch, so no birth record is written and the
+branch is created unrecorded. This is distinct from a bare `feature` that only
+the principal remote has: that base is localized into a local branch and is
+recorded. A tag, an object ID, or a revision expression is likewise created
+unrecorded.
 
 ## Local checkout updates
 

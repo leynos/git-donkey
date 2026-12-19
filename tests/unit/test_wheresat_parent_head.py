@@ -120,7 +120,7 @@ def _checkout(root: pathlib.Path, *, url: str = _HEAD_URL) -> Repo:
 
 def _cache_ref(repo: Repo) -> str | None:
     """Return the commit the durable cache ref names, if it names one."""
-    return wheresat_refs.GitWheresatRefWriter(repo).commit_at(
+    return wheresat_refs.GitWheresatRefReader(repo).commit_at(
         wheresat_refs.parent_head_ref(PR_IDENTITY)
     )
 
@@ -129,10 +129,15 @@ def _fetch(
     repo: Repo, parent: ParentPullRequest, *, no_fetch: bool = False
 ) -> wheresat_parent_head.ParentHeadFetch:
     """Fetch the head of ``parent`` from ``repo``, or report why there is none."""
-    writer = wheresat_refs.GitWheresatRefWriter(repo)
     remote = wheresat_remotes.named_remote(repo, parent.head_repository)
     return wheresat_parent_head.fetch_parent_head(
-        writer, parent, remote=remote, no_fetch=no_fetch
+        wheresat_parent_head.ParentHeadRefs(
+            reader=wheresat_refs.GitWheresatRefReader(repo),
+            writer_factory=lambda: wheresat_refs.GitWheresatRefWriter(repo),
+        ),
+        parent,
+        remote=remote,
+        no_fetch=no_fetch,
     )
 
 
