@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import dataclasses
 import fcntl
-import hashlib
 import os
 import tempfile
 import tomllib
@@ -178,10 +177,13 @@ class Task:
     runtime: Runtime
     io: ManifestIO = ManifestIO()
 
+    def __post_init__(self) -> None:
+        """Reject invalid components before exposing a logical identifier."""
+        validate_task(self.name)
+
     @property
     def identifier(self) -> TaskId:
         """The category-qualified task name within this sidecar."""
-        validate_task(self.name)
         return TaskId(f"{self.category.value}/{self.name}")
 
     def resolve_path(self) -> Path:
@@ -199,7 +201,6 @@ class Task:
         ValueError
             If the identifier is invalid or the path is redirected.
         """
-        validate_task(self.name)
         path = validated_root(self.root) / self.category.value / self.name
         _direct(path)
         return path
@@ -379,22 +380,3 @@ def check_move(source: Path, inspect: cabc.Callable[[Path], Inspection]) -> None
     """
     _direct(source)
     check_blockers(inspect(source).hazards)
-
-
-def confirmation(path: Path, digest: str) -> str:
-    """Bind the observed contents to exactly one physical task location.
-
-    Parameters
-    ----------
-    path : Path
-        Validated task location.
-    digest : str
-        Fingerprint from a read-only observation.
-
-    Returns
-    -------
-    str
-        Confirmation token for this task and observation.
-    """
-    identity = f"{path}:{digest}"
-    return hashlib.sha256(identity.encode()).hexdigest()

@@ -19,6 +19,7 @@ from hypothesis import strategies as st
 from git_donkey import scratch_store as store
 from git_donkey.scratch_inspect import Inspection
 from git_donkey.scratch_policy import Category, Metadata
+from git_donkey.scratch_token import confirmation
 
 _NOW = dt.datetime(2026, 12, 19, tzinfo=dt.UTC)
 _RUNTIME = store.Runtime(_NOW, "session", lambda _: Inspection())
@@ -46,7 +47,7 @@ def test_lifetime(task: store.Task) -> None:
 def test_invalid_path(task: store.Task, name: str) -> None:
     """Reject names that could escape the category."""
     with pytest.raises(ValueError, match="task"):
-        dataclasses.replace(task, name=name).resolve_path()
+        dataclasses.replace(task, name=name)
 
 
 def test_redirected_category(task: store.Task) -> None:
@@ -187,10 +188,10 @@ def test_confirmation_identity(task: store.Task) -> None:
     """A matching digest alone cannot authorize a different sidecar."""
     twin = dataclasses.replace(task, root=task.root.parent / "another")
     assert task.identifier == twin.identifier, "Both have the same logical name"
-    assert store.confirmation(task.resolve_path(), "same") != store.confirmation(
+    assert confirmation(task.resolve_path(), "same") != confirmation(
         twin.resolve_path(), "same"
     ), "Bind location"
-    assert store.confirmation(task.resolve_path(), "before") != store.confirmation(
+    assert confirmation(task.resolve_path(), "before") != confirmation(
         task.resolve_path(), "after"
     ), "Bind content"
 

@@ -20,7 +20,12 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from git_donkey import observability, scratch, scratch_leases, scratch_remove
+from git_donkey import (
+    observability,
+    scratch_leases,
+    scratch_observability,
+    scratch_remove,
+)
 from git_donkey.scratch_inspect import Inspection
 from git_donkey.scratch_inventory import scan
 from git_donkey.scratch_policy import (
@@ -36,7 +41,8 @@ from git_donkey.scratch_review import (
     RecoveryAuthorizationError,
     Review,
 )
-from git_donkey.scratch_store import Runtime, Task, confirmation, locked
+from git_donkey.scratch_store import Runtime, Task, locked
+from git_donkey.scratch_token import confirmation
 
 _NOW = dt.datetime(2026, 12, 19, tzinfo=dt.UTC)
 
@@ -71,8 +77,8 @@ def review() -> Review[Path, Inspection]:
         _NOW,
         _observe,
         locked,
-        scratch._withdraw,
-        scratch._event,
+        scratch_observability._withdraw,
+        scratch_observability._event,
         confirmation,
     )
 
@@ -136,8 +142,8 @@ def test_retirement_requires_current_token(payloads: list[bytes]) -> None:
         _NOW,
         _observe,
         locked,
-        scratch._withdraw,
-        scratch._event,
+        scratch_observability._withdraw,
+        scratch_observability._event,
         confirmation,
     )
     with tempfile.TemporaryDirectory() as directory:

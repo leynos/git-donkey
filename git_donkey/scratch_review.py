@@ -60,7 +60,20 @@ class TaskReader[Location](typ.Protocol):
         ...
 
     def retention(self) -> Retention:
-        """Return the validated retention facts."""
+        """Read the retention facts for this task.
+
+        Returns
+        -------
+        Retention
+            Validated metadata used by policy.
+
+        Raises
+        ------
+        OSError
+            If the backing store cannot be read.
+        ValueError
+            If the stored record is invalid.
+        """
         ...
 
     def resolve_path(self) -> Location:
@@ -95,6 +108,13 @@ def describe(task: TaskReader[object], now: dt.datetime) -> Summary:
     -------
     Summary
         Task identity and retention status.
+
+    Raises
+    ------
+    OSError
+        If the adapter cannot complete its storage operations.
+    ValueError
+        If the task or the supplied review data is invalid.
     """
     data = task.retention()
     return Summary(
@@ -228,6 +248,13 @@ class Review[Location, T: Observation]:
         -------
         Preview
             Review fields and a token only for an eligible item.
+
+        Raises
+        ------
+        OSError
+            If the adapter cannot complete its storage operations.
+        ValueError
+            If the task or the supplied review data is invalid.
         """
         report, _ = self._review(task)
         return report
@@ -250,6 +277,15 @@ class Review[Location, T: Observation]:
         -------
         Receipt
             Removal receipt with the remaining inventory.
+
+        Raises
+        ------
+        OSError
+            If the adapter cannot complete its storage operations.
+        ValueError
+            If the task or the supplied review data is invalid.
+        RecoveryAuthorizationError
+            If the owner has not authorized removal of recovery data.
         """
         with self.lock(task.root):
             report, observation = self._review(task)
