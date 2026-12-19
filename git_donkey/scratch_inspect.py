@@ -13,7 +13,7 @@ import re
 import stat
 from pathlib import Path
 
-from git_donkey import observability, scratch_process
+from git_donkey import scratch_process
 from git_donkey.scratch_review import Observation
 
 
@@ -154,14 +154,7 @@ def inspect_tree(
         If the mount table or task tree cannot be read.
 
     """
-    with observability.get_recorder().span("scratch_inspect"):
-        return _inspect(path.absolute(), procfs, uid, reviewed_pids)
-
-
-def _inspect(
-    root: Path, procfs: Path, uid: int | None, reviewed_pids: tuple[int, ...]
-) -> Inspection:
-    """Combine filesystem and process observations at the supplied root."""
+    root = path.absolute()
     report = _tree(root, procfs)
     identities = set(report.entries.values())
     owner = os.getuid() if uid is None else uid

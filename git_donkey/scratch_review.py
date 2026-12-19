@@ -9,7 +9,6 @@ and delegates filesystem changes to the injected withdrawal adapter.
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import typing as typ
 
 from git_donkey.scratch_policy import Category, TaskId, decide
@@ -52,6 +51,11 @@ class TaskReader(typ.Protocol):
         """The owning sidecar."""
         ...
 
+    @property
+    def identifier(self) -> TaskId:
+        """The logical identifier within this sidecar."""
+        ...
+
     def retention(self) -> Retention:
         """Return the validated retention facts."""
         ...
@@ -65,7 +69,7 @@ class TaskReader(typ.Protocol):
 class Summary:
     """Identify a task and the retention decision at the observation time."""
 
-    path: TaskId
+    identifier: TaskId
     category: Category
     owner: str
     expires_at: str | None
@@ -91,7 +95,7 @@ def describe(task: TaskReader, now: dt.datetime) -> Summary:
     """
     data = task.retention()
     return Summary(
-        TaskId(str(task.resolve_path())),
+        task.identifier,
         task.category,
         data.owner,
         data.expires_at.isoformat() if data.expires_at else None,
@@ -138,17 +142,21 @@ class Receipt:
     retained: Inventory
 
 
-def _preview(item: Summary, inventory: Inventory, observation: Observation) -> Preview:
+def _preview(
+    item: Summary,
+    inventory: Inventory,
+    observation: Observation,
+    confirm: cabc.Callable[[str], str],
+) -> Preview:
     """Issue a receipt token only for an unblocked expired item."""
     blockers = observation.blockers
     if inventory.unclassified:
         blockers.append("Unclassified paths in sidecar")
     if item.reason != "expired":
         blockers.append(item.reason)
-    identity = f"{item.path}:{observation.digest}"
-    token = None if blockers else hashlib.sha256(identity.encode()).hexdigest()
+    token = None if blockers else confirm(observation.digest)
     return Preview(
-        path=item.path,
+        identifier=item.identifier,
         category=item.category,
         owner=item.owner,
         expires_at=item.expires_at,
@@ -181,6 +189,8 @@ class Review[T: Observation]:
         Isolate and verify the approved item before removing it.
     event : callable
         Receive decisions during a removal command.
+    confirmation : callable
+        Bind a location and digest to a token.
     """
 
     inventory: cabc.Callable[[Path], Inventory]
@@ -190,13 +200,17 @@ class Review[T: Observation]:
     withdraw: cabc.Callable[[Path, T, cabc.Callable[[Path], T]], None]
 
     event: cabc.Callable[[Category, str], None]
+    confirmation: cabc.Callable[[Path, str], str]
 
     def _review(self, task: TaskReader) -> tuple[Preview, T]:
         """Collect read-only observations separately from authorization."""
         item = describe(task, self.now)
         inventory = self.inventory(task.root)
-        observation = self.inspect(task.resolve_path())
-        report = _preview(item, inventory, observation)
+        path = task.resolve_path()
+        observation = self.inspect(path)
+        report = _preview(
+            item, inventory, observation, lambda digest: self.confirmation(path, digest)
+        )
         return report, observation
 
     def preview(self, task: TaskReader) -> Preview:
@@ -243,7 +257,7 @@ class Review[T: Observation]:
             self.withdraw(task.resolve_path(), observation, self.inspect)
             remaining = self.inventory(task.root)
         self.event(task.category, "removed")
-        return Receipt(report.path, report.size, report, remaining)
+        return Receipt(report.identifier, report.size, report, remaining)
 
     def _authorize(
         self,

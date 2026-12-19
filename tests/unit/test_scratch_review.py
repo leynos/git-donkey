@@ -22,10 +22,9 @@ from hypothesis import strategies as st
 from git_donkey import observability, scratch, scratch_remove
 from git_donkey.scratch_inspect import Inspection
 from git_donkey.scratch_inventory import scan
-from git_donkey.scratch_policy import Category, Metadata, Retention
-from git_donkey.scratch_remove import withdraw
+from git_donkey.scratch_policy import Category, Metadata, Retention, TaskId
 from git_donkey.scratch_review import Inventory, Observation, Review
-from git_donkey.scratch_store import Runtime, Task, locked
+from git_donkey.scratch_store import Runtime, Task, confirmation, locked
 
 _NOW = dt.datetime(2026, 12, 19, tzinfo=dt.UTC)
 
@@ -60,8 +59,9 @@ def review() -> Review[Inspection]:
         _NOW,
         _observe,
         locked,
-        withdraw,
+        scratch._withdraw,
         scratch._event,
+        confirmation,
     )
 
 
@@ -92,7 +92,9 @@ def test_recovery_receipt(tmp_path: Path, review: Review[Inspection]) -> None:
         review.remove(task, token, authorize_recovery=False)
     receipt = review.remove(task, token, authorize_recovery=True)
     assert not task.resolve_path().exists(), "Remove exactly the authorized task"
-    assert str(other.resolve_path()) in str(receipt.retained), "Report retained tasks"
+    assert [entry.identifier for entry in receipt.retained.tasks] == [
+        other.identifier
+    ], "Report retained tasks"
 
 
 def test_late_write_survives(tmp_path: Path, review: Review[Inspection]) -> None:
@@ -122,8 +124,9 @@ def test_retirement_requires_current_token(payloads: list[bytes]) -> None:
         _NOW,
         _observe,
         locked,
-        withdraw,
+        scratch._withdraw,
         scratch._event,
+        confirmation,
     )
     with tempfile.TemporaryDirectory() as directory:
         task = _task(Path(directory))
@@ -186,7 +189,7 @@ def test_expired_lease(
     """Force loss of the lease between its last check and the unlink."""
     task = _task(tmp_path)
     token = str(review.preview(task).token)
-    original = scratch_remove._check_lease
+    original = scratch_remove.check_lease
 
     def expire(path: Path, leases: dict[Path, int]) -> None:
         """Simulate a delayed unlink after the kernel released the lease."""
@@ -199,7 +202,7 @@ def test_expired_lease(
             with pytest.raises(PermissionError):
                 path.write_bytes(b"late")
 
-    monkeypatch.setattr(scratch_remove, "_check_lease", expire)
+    monkeypatch.setattr(scratch_remove, "check_lease", expire)
     review.remove(task, token, authorize_recovery=False)
 
 
@@ -209,7 +212,7 @@ def test_lost_lease(tmp_path: Path) -> None:
     with path.open("wb") as stream:
         for leases in ({}, {path: stream.fileno()}):
             with pytest.raises(ValueError, match="writer"):
-                scratch_remove._check_lease(path, leases)
+                scratch_remove.check_lease(path, leases)
 
 
 def test_linked_payload(tmp_path: Path, review: Review[Inspection]) -> None:
@@ -332,7 +335,13 @@ def test_memory_preview() -> None:
     class Reader:
         """Supply a task without opening a file."""
 
+        identifier: TaskId
         root: Path = Path("memory")
+
+        def confirmation(self, digest: str) -> str:
+            """Include the observation in a deterministic test token."""
+            return f"{self.identifier}-{digest}"
+
         category: Category = Category.EXPERIMENTS
 
         def retention(self) -> Retention:
@@ -347,6 +356,7 @@ def test_memory_preview() -> None:
         """Fail on writes or emitted events."""
         pytest.fail("A preview must only query")
 
+    reader = Reader(TaskId("experiments/example"))
     service = Review(
         lambda _: Inventory(),
         _NOW,
@@ -354,7 +364,11 @@ def test_memory_preview() -> None:
         forbidden,
         forbidden,
         forbidden,
+        lambda _path, digest: reader.confirmation(digest),
     )
-    preview = service.preview(Reader())
-    assert preview.token, "In-memory item is eligible"
+    preview = service.preview(reader)
+    assert preview.token == reader.confirmation("first"), (
+        "Use the supplied token adapter"
+    )
+    assert preview.identifier == reader.identifier, "Keep logical identity"
     assert preview.reason == "expired", "Review the supplied snapshot"
