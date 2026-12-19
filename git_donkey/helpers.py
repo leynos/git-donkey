@@ -278,6 +278,8 @@ def _base_not_found_message(repo: Repo, base_branch: str, remote: str) -> str:
         that was also checked.
 
     """
+    if not remote:
+        return f"local base '{base_branch}' not found"
     if base_branch.startswith("refs/") or (
         incoming_outgoing_policy.remote_name_for_ref(
             _configured_remote_names(repo), base_branch
@@ -297,7 +299,7 @@ def _local_branch_exists(repo: Repo, branch: str) -> bool:
 
 def _remote_branch_exists(repo: Repo, remote: str, branch: str) -> bool:
     """Return True if the remote branch exists."""
-    return _ref_exists(repo, f"refs/remotes/{remote}/{branch}")
+    return bool(remote) and _ref_exists(repo, f"refs/remotes/{remote}/{branch}")
 
 
 def _ensure_local_tracking_branch(

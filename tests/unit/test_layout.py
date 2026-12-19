@@ -32,8 +32,9 @@ type _CollectionFactory = cabc.Callable[..., tuple[Repo, Path]]
 
 
 @pytest.fixture
-def collection(tmp_path: Path) -> _CollectionFactory:
+def collection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _CollectionFactory:
     """Return a builder for a bare repository with one linked worktree."""
+    monkeypatch.setenv("HOME", str(tmp_path))
 
     def build(bare_name: str = "bare.git") -> tuple[Repo, Path]:
         """Clone the seeded remote into a bare collection."""
@@ -69,18 +70,37 @@ def _raising_layout_error(
     [
         (LayoutKind.MAIN_WORKTREE, "/src/repo", "/src/repo.worktrees"),
         (LayoutKind.MAIN_WORKTREE, "/src/repo.git", "/src/repo.git.worktrees"),
-        (LayoutKind.BARE, "/src/repo.git", "/src/repo.worktrees"),
-        (LayoutKind.BARE, "/lody/project/bare.git", "/lody/project/bare.worktrees"),
-        (LayoutKind.BARE, "/src/project/.bare", "/src/project/.bare.worktrees"),
-        (LayoutKind.BARE, "/src/project", "/src/project.worktrees"),
-        (LayoutKind.BARE, "/src/.git", "/src/.git.worktrees"),
+        (
+            LayoutKind.BARE,
+            "/src/repo.git",
+            "~/.local/state/git-donkey/worktrees/src.worktrees",
+        ),
+        (
+            LayoutKind.BARE,
+            "/lody/project/bare.git",
+            "~/.local/state/git-donkey/worktrees/project.worktrees",
+        ),
+        (
+            LayoutKind.BARE,
+            "/src/project/.bare",
+            "~/.local/state/git-donkey/worktrees/project.worktrees",
+        ),
+        (
+            LayoutKind.BARE,
+            "/src/project",
+            "~/.local/state/git-donkey/worktrees/src.worktrees",
+        ),
+        (
+            LayoutKind.BARE,
+            "/src/.git",
+            "~/.local/state/git-donkey/worktrees/src.worktrees",
+        ),
     ],
 )
 def test_default_worktrees_root(kind: LayoutKind, anchor: str, expected: str) -> None:
-    """The default root is a sibling named after the anchor directory."""
+    """Bare collections without remotes use the parent directory name."""
     assert layout.default_worktrees_root(Path(anchor), kind) == Path(expected), (
-        "expected the default root to be a '.worktrees' sibling of the anchor, "
-        "without a bare repository's '.git' suffix"
+        "expected the layout-specific default root"
     )
 
 
@@ -88,7 +108,11 @@ def test_default_worktrees_root(kind: LayoutKind, anchor: str, expected: str) ->
     ("anchor", "kind", "expected"),
     [
         ("/src/repo", LayoutKind.MAIN_WORKTREE, "/src/repo.worktrees"),
-        ("/src/repo.git", LayoutKind.BARE, "/src/repo.worktrees"),
+        (
+            "/src/repo.git",
+            LayoutKind.BARE,
+            "~/.local/state/git-donkey/worktrees/src.worktrees",
+        ),
     ],
 )
 def test_select_layout_uses_the_default_root_when_unset(
@@ -96,7 +120,7 @@ def test_select_layout_uses_the_default_root_when_unset(
     kind: LayoutKind,
     expected: str,
 ) -> None:
-    """An unset override selects the default sibling root without Git I/O."""
+    """An unset override selects the default worktree root without Git I/O."""
     selected = layout.select_layout(Path(anchor), kind, None)
 
     assert selected == layout.RepositoryLayout(
@@ -165,8 +189,8 @@ def test_bare_layout_is_resolved_from_a_linked_worktree(
     assert resolved == layout.RepositoryLayout(
         anchor_dir=container / "bare.git",
         kind=LayoutKind.BARE,
-        worktrees_root=container / "bare.worktrees",
-    ), "expected the bare directory to anchor the layout and name its root"
+        worktrees_root=tmp_path / ".local/state/git-donkey/worktrees/remote.worktrees",
+    ), "expected the remote to name the bare collection root"
 
 
 def test_bare_layout_is_resolved_from_the_bare_directory(
@@ -345,4 +369,55 @@ def test_boundary_exits_on_a_layout_error(
     )
     assert "layout exploded" in capsys.readouterr().err, (
         "expected the boundary to print the policy message"
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "git@github.com:org/project.git",
+        "host:project.git",
+        "https://user@github.com/org/project.git/?ref=main",
+        "ssh://git@host:2222/org/project",
+        "file:///src/project.git",
+        "../project",
+    ],
+)
+def test_bare_remote_name(url: str) -> None:
+    """Only the final repository component names the collection."""
+    root = layout.default_worktrees_root(
+        Path("/src/container/bare.git"), LayoutKind.BARE, url
+    )
+    assert root == Path("~/.local/state/git-donkey/worktrees/project.worktrees"), (
+        "Use the repository name from the fetch URL"
+    )
+
+
+@pytest.mark.parametrize(
+    "url", ["", "https://user@host", "ssh://host/..", "git@host:", "https://[broken"]
+)
+def test_unavailable_remote_name(url: str) -> None:
+    """An unusable URL cannot contribute a host or parent traversal."""
+    root = layout.default_worktrees_root(
+        Path("/src/container/.git"), LayoutKind.BARE, url
+    )
+    assert root.name == "container.worktrees", "Use the bare directory's parent"
+
+
+def test_first_remote_names_bare_root(collection: _CollectionFactory) -> None:
+    """The first fetch remote owns the layout even if origin is later added."""
+    repo, _session = collection()
+    repo.remote().rename("upstream")
+    repo.create_remote("origin", "https://example.org/other.git")
+    assert _resolve(repo).worktrees_root.name == "remote.worktrees", (
+        "Use the first remote"
+    )
+
+
+def test_missing_remote_uses_container(collection: _CollectionFactory) -> None:
+    """An offline collection still has a stable local root."""
+    repo, _session = collection()
+    repo.delete_remote(repo.remote("origin"))
+    assert _resolve(repo).worktrees_root.name == "container.worktrees", (
+        "Fall back to the container"
     )

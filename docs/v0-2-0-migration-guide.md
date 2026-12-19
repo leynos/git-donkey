@@ -251,6 +251,9 @@ trusted, and there is no fallback to local `main`. This is the same trunk
 `git donkey` bases new worktrees on, so the two commands cannot disagree about
 which branch is the repository's trunk.
 
+For the current bare default and the override for existing collections, see
+[worktree layouts](worktree-layouts.md). The following describes version 0.2.0.
+
 Both commands now resolve one shared layout. In a bare repository the worktree
 root is the `<bare-name>.worktrees` sibling of the bare directory, with a
 trailing `.git` dropped from the name, so worktrees another tool keeps

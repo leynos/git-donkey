@@ -45,7 +45,7 @@ class _WorktreeContext:
     repo_home
         Source repository that owns the branches and worktrees.
     remote
-        Remote name used for branch discovery and upstream tracking.
+        Remote for branch discovery and tracking, empty for local-only use.
     branch_to_worktree
         Existing branch-to-worktree mapping for collision checks.
     caller_repo
@@ -245,12 +245,13 @@ def _add_worktree_for_existing_local_branch(
     helpers._eprint(
         f"Creating worktree for existing local branch '{request.branch_name}'"
     )
-    _ensure_upstream_for_branch(
-        context.repo_home,
-        branch=request.branch_name,
-        remote=context.remote,
-        prefix=_GIT_DONKEY_PREFIX,
-    )
+    if context.remote:
+        _ensure_upstream_for_branch(
+            context.repo_home,
+            branch=request.branch_name,
+            remote=context.remote,
+            prefix=_GIT_DONKEY_PREFIX,
+        )
     try:
         context.repo_home.git.worktree(
             "add",
@@ -355,7 +356,7 @@ def _ensure_base_branch_available(
             1,
         )
 
-    if helpers._remote_branch_exists(
+    if context.remote and helpers._remote_branch_exists(
         context.repo_home,
         context.remote,
         base_branch,
@@ -581,7 +582,7 @@ def create_worktree(
     ):
         return
 
-    if _add_worktree_for_remote_branch(
+    if context.remote and _add_worktree_for_remote_branch(
         context=context,
         request=request,
     ):

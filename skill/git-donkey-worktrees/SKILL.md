@@ -54,13 +54,14 @@ authorization; creating a worktree does not authorize later cleanup.
    A detached `HEAD` requires an explicit decision about the calling checkout;
    the current donkey workflow expects a checked-out branch even when the base
    argument is omitted. Do not switch a shared checkout to make it proceed.
-4. Identify the anchor and the principal remote. The anchor is the main
+4. Identify the anchor and configured remotes. The anchor is the main
    worktree, or the bare repository when the first inventory entry is marked
-   `bare`. Donkey and plonk both select the first configured remote, not
-   necessarily `origin`, and both discover the default branch it advertises
-   rather than assuming `main`. Do not change remote configuration to make an
-   assumption fit. Donkey reports `Using remote: ...`; verify that this agrees
-   with the intended remote.
+   `bare`. When configured, donkey and plonk select the first remote, not
+   necessarily `origin`. Donkey uses its advertised default branch. A bare
+   repository with no remotes uses local `HEAD` or an explicit base without
+   fetching or pulling. Plonk still requires a remote. Do not change remote
+   configuration to make an assumption fit. Donkey reports `Using remote: ...`
+   when it has selected one; verify that this agrees with the intended remote.
 5. Coordinate with other agents before changing shared branch or worktree state.
    Worktrees have separate working files but share repository refs and other
    Git metadata. A new checkout is not a separate clone or a permission
@@ -96,10 +97,11 @@ checkout's branch, local `main`, a stale remote `HEAD` alias, or the invoking
 feature branch. A missing remote default is an error, not permission to
 substitute local `main`.
 
-The normal workflow fetches but does not pull, rebase, or prompt to update a
-base checkout. `--no-pull` explicitly selects that same behaviour; it is not an
-offline mode, and an explicit local base still does not bypass the initial
-fetch.
+With a configured remote, the normal workflow fetches but does not pull,
+rebase, or prompt to update a base checkout. `--no-pull` explicitly selects
+that same behaviour; it is not an offline mode, and an explicit local base
+still does not bypass the initial fetch. The no-remote bare-repository path is
+the exception and uses local refs without fetching.
 
 New branches do not automatically track the remote default branch. Publishing
 and setting a feature branch's upstream are separate, authorized actions; do
@@ -189,14 +191,18 @@ second checkout to bypass the conflict.
 
 The layout is a sibling of the **main worktree**:
 `<main-parent>/<main-name>.worktrees/<branch>`. A bare repository has no main
-worktree, so the layout is a sibling of the bare directory, with a trailing
-`.git` dropped from its name: `<container>/bare.git` gives
-`<container>/bare.worktrees/<branch>`. A session manager's own directory, such
-as `<container>/worktrees/`, is never used. `git config donkey.worktreesRoot`
-overrides either default; read it, but do not set or change it without the
-user's instruction. Branch slashes create nested path components. It is not
-necessarily relative to the shell's current directory. After creation, read the
-inventory again and select the path for the exact `refs/heads/<branch>` entry:
+worktree, so its default is
+`~/.local/state/git-donkey/worktrees/{repo_remote_name}.worktrees/<branch>`.
+The name is the last component of the first remote URL, with `.git` removed. If
+that is unavailable, use the parent directory name of the bare `.git`
+directory. Name collisions are accepted for now. A session manager's own
+directory, such as `<container>/worktrees/`, is never used. An explicit
+`git config donkey.worktreesRoot` value and the normal main-worktree default
+keep their existing behaviour. Read the setting, but do not change it without
+the user's instruction. Branch slashes create nested path components. The
+default is not necessarily relative to the shell's current directory. After
+creation, read the inventory again and select the path for the exact
+`refs/heads/<branch>` entry:
 
 ```bash
 git worktree list --porcelain

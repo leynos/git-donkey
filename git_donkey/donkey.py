@@ -1,6 +1,7 @@
 """Implement the git-donkey worktree workflow.
 
-New branches use the principal remote's default branch unless a base is supplied.
+New branches default to the principal remote's default branch or, for a bare
+collection without a remote, the anchor's HEAD.
 Existing base checkouts are only updated when a pull mode is explicitly enabled.
 
 Usage
@@ -313,6 +314,17 @@ def _require_fetch_refspec(repo: Repo, remote: str) -> None:
         helpers._die(_GIT_DONKEY_PREFIX, refusal, 2)
 
 
+def _prepare_remote(repo_home: Repo) -> str:
+    """Reserve the empty remote name for a local-only bare repository."""
+    if repo_home.bare and not repo_home.remotes:
+        return ""
+    remote = helpers._first_remote_name(repo_home, _GIT_DONKEY_PREFIX)
+    helpers._eprint(f"Using remote: {remote}")
+    _require_fetch_refspec(repo_home, remote)
+    helpers._fetch_remote(repo_home, remote, _GIT_DONKEY_PREFIX)
+    return remote
+
+
 def _load_donkey_context() -> tuple[_DonkeyContext, str]:
     """Load and return the git-donkey repository context and current branch."""
     repo_cwd = helpers._find_repo(_GIT_DONKEY_PREFIX)
@@ -329,10 +341,7 @@ def _load_donkey_context() -> tuple[_DonkeyContext, str]:
     os.chdir(resolved.anchor_dir)
     repo_home = Repo(resolved.anchor_dir)
 
-    remote = helpers._first_remote_name(repo_home, _GIT_DONKEY_PREFIX)
-    helpers._eprint(f"Using remote: {remote}")
-    _require_fetch_refspec(repo_home, remote)
-    helpers._fetch_remote(repo_home, remote, _GIT_DONKEY_PREFIX)
+    remote = _prepare_remote(repo_home)
 
     context = _DonkeyContext(
         repo_home=repo_home,
@@ -400,9 +409,10 @@ def _apply_template_overlay(context: _DonkeyContext, target_path: Path) -> bool:
 def _choose_base(
     context: _DonkeyContext,
     *,
+    pull_mode: _PullMode | None,
     saved_cwd_branch: str,
     origin_branch: str | None,
-) -> tuple[str, str]:
+) -> tuple[str, str, observability.BaseKind]:
     """Return the trunk and the start point the new branch is cut from.
 
     The base is chosen from the request alone. An implicit base is the remote's
@@ -417,6 +427,8 @@ def _choose_base(
     ----------
     context : _DonkeyContext
         Resolved repository state, including the remote and its refs.
+    pull_mode : _PullMode | None
+        Requested update, which requires a configured remote.
     saved_cwd_branch : str
         The branch checked out in the caller's working directory, which a base
         of ``.`` names.
@@ -426,8 +438,9 @@ def _choose_base(
 
     Returns
     -------
-    tuple[str, str]
-        The trunk ref, and the base ref the worktree is created from.
+    tuple[str, str, observability.BaseKind]
+        The trunk name, base ref and selection kind. An empty trunk disables
+        stack recording when no remote can establish a trunk.
 
     Raises
     ------
@@ -436,12 +449,16 @@ def _choose_base(
         the branch it names cannot be fetched.
 
     """
-    if origin_branch is None:
-        return _fetch_remote_default_ref(context)
-    return _remote_head_alias(context), _normalize_explicit_base(
-        context,
-        choose_base_branch(saved_cwd_branch, origin_branch),
-    )
+    if not context.remote and pull_mode is not None:
+        helpers._die(_GIT_DONKEY_PREFIX, "cannot pull without a remote", 2)
+    if origin_branch is not None:
+        selected = choose_base_branch(saved_cwd_branch, origin_branch)
+        trunk = _remote_head_alias(context) if context.remote else ""
+        return trunk, _normalize_explicit_base(context, selected), "explicit"
+    if context.remote:
+        trunk, base = _fetch_remote_default_ref(context)
+        return trunk, base, "implicit_remote_default"
+    return "", context.repo_home.head.reference.path, "implicit_local_default"
 
 
 def run_git_donkey(
@@ -461,7 +478,8 @@ def run_git_donkey(
         Explicit base, or '.' for the CWD branch. A base may be a local
         branch name, a remote-qualified branch such as ``origin/main``, a tag,
         or any revision Git resolves to a commit. When omitted, use the
-        fetched default branch on the first configured remote.
+        fetched default branch on the first configured remote, or the bare
+        HEAD without a remote.
     no_pull : bool
         Backwards-compatible explicit no-pull flag. Cannot be combined with
         an enabled pull option.
@@ -485,11 +503,9 @@ def run_git_donkey(
     """
     pull_mode = _pull_mode(options, no_pull=no_pull)
     context, saved_cwd_branch = _load_donkey_context()
-    base_kind: observability.BaseKind = (
-        "implicit_remote_default" if origin_branch is None else "explicit"
-    )
-    default_branch, base_branch = _choose_base(
+    default_branch, base_branch, base_kind = _choose_base(
         context,
+        pull_mode=pull_mode,
         saved_cwd_branch=saved_cwd_branch,
         origin_branch=origin_branch,
     )

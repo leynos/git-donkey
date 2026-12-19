@@ -21,8 +21,11 @@ DESCRIPTION
 Create a linked worktree at ``../{repo}.worktrees/{branch}``, a sibling of the
 main worktree.
 In a bare repository, whose checkouts are all linked worktrees, the worktree is
-created beside the bare directory instead, at ``{name}.worktrees/{branch}``
-with a trailing ``.git`` dropped from the directory name.
+created at ``~/.local/state/git-donkey/worktrees/{repo_remote_name}.worktrees/{branch}``.
+The name is the final component of the first remote URL with ``.git`` removed.
+When no remote URL is available, the parent directory name of the bare
+``.git`` directory is used, or ``.git`` if that name is unavailable. Name
+collisions are accepted for now.
 The ``donkey.worktreesRoot`` Git configuration value replaces either
 directory; a relative value is resolved against the main worktree or the bare
 repository.
@@ -33,9 +36,11 @@ remote-qualified branch such as ``origin/main``, a tag, or any revision Git
 resolves to a commit.
 The default branch need not be named ``main``, and the remote need not be
 named ``origin``.
-The command fetches the first configured remote before resolving an explicit
-base; a ref belonging to another configured remote is resolved as that fetch
-left it.
+When a remote is configured, the command fetches the first configured remote
+before resolving an explicit base; a ref belonging to another configured
+remote is resolved as that fetch left it. A bare repository without remotes
+uses its local ``HEAD`` as the default base, or the supplied explicit base,
+without fetching. Pull options have no effect without a remote.
 Reuse an existing local or remote branch rather than create it again.
 
 An explicit base is interpreted in this order: a fully qualified ``refs/``

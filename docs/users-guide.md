@@ -188,11 +188,17 @@ the command exits with a ⚔️ conflict message.
 `git donkey` also runs in a bare repository whose checkouts are all linked
 worktrees, such as a collection that keeps `bare.git` beside a `worktrees`
 directory. It can be invoked from any linked worktree or from the bare
-directory itself. With no main worktree to sit beside, new worktrees are
-created at `<bare-name>.worktrees/{branch}` beside the bare repository, with a
-trailing `.git` dropped from the name: `demo.git` uses `demo.worktrees`, and
-`bare.git` uses `bare.worktrees`. A directory another tool fills with its own
-worktrees is never used, so `git plonk` cannot reach those worktrees.
+directory itself. By default, new worktrees are created under
+`~/.local/state/git-donkey/worktrees/{repo_remote_name}.worktrees/{branch}`.
+The repository name comes from the last component of the first remote URL, with
+`.git` removed. When there is no remote URL, it uses the parent directory name
+of the bare `.git` directory, or `.git` if that name is unavailable. Name
+collisions are possible and accepted for now. This root is separate from
+directories a session manager maintains.
+
+A bare repository with no remotes can still create a worktree from its local
+`HEAD`, or from an explicit base. In that case `git donkey` does not fetch or
+offer pulls. Bare repositories with a remote keep the fetch-refspec check below.
 
 Set `donkey.worktreesRoot` to choose a different directory in either kind of
 repository. A relative value is resolved against the main worktree, or against
@@ -202,14 +208,17 @@ the bare repository when there is no main worktree:
 git config donkey.worktreesRoot ../donkeys
 ```
 
-`git plonk` cleans the same directory, so choose one that holds only worktrees
-`git plonk` may remove. Changing the value does not move existing worktrees.
+`git plonk` resolves the same directory, so the state directory must hold only
+worktrees `git plonk` may remove. Changing the value does not move existing
+worktrees. `git plonk` still requires a remote even when `git donkey` can use
+local `HEAD` without one.
 
-The principal remote must have a fetch refspec, which `git clone --bare` does
-not configure. Without one `git donkey` exits with code `2` and prints the
-`git config` command that adds it, because remote branches could not otherwise
-be found and reused. The [worktree layout design](worktree-layouts.md) records
-the reasoning.
+When a principal remote is configured, it must have a fetch refspec, which
+`git clone --bare` does not configure. Without one `git donkey` exits with code
+`2` and prints the `git config` command that adds it, because remote branches
+could not otherwise be found and reused. A bare repository with no remotes has
+no fetch-refspec requirement. The [worktree layout design](worktree-layouts.md)
+records the reasoning.
 
 ```shell
 # Create from the principal remote's default branch without updating checkouts
@@ -514,11 +523,12 @@ git fafo demo-repo python --trust
 
 Clean up worktrees created by `git donkey`. The command must be run inside a
 Git repository. It resolves the worktree root `git donkey` uses, which is the
-`../{repo}.worktrees` sibling of the main worktree, the `<bare-name>.worktrees`
-sibling of a bare repository, or the directory named by `donkey.worktreesRoot`.
-It only operates on linked worktrees listed by Git under that directory. In a
-bare repository collection, worktrees another tool keeps elsewhere, such as
-session worktrees, are never removed or cleaned.
+`../{repo}.worktrees` sibling of the main worktree, the repository-specific
+directory under `~/.local/state/git-donkey/worktrees/` for a bare repository,
+or the directory named by `donkey.worktreesRoot`. It only operates on linked
+worktrees listed by Git under that directory. In a bare repository collection,
+worktrees another tool keeps elsewhere, such as session worktrees, are never
+removed or cleaned.
 
 ```shell
 # Remove completed git-donkey worktrees

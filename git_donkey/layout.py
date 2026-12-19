@@ -7,8 +7,9 @@ repository with a main worktree anchors on that worktree. A bare repository has
 none, as in a collection that keeps ``bare.git`` beside a directory of linked
 worktrees, so it anchors on the bare directory itself.
 
-The root is ``donkey.worktreesRoot`` when that is configured, and otherwise a
-``.worktrees`` sibling of the anchor. Scope in ``git plonk`` is decided by path
+The root is ``donkey.worktreesRoot`` when configured. Main worktrees default
+to a sibling and bare collections to a remote-named directory in user state.
+Scope in ``git plonk`` is decided by path
 under this root, so the default for a bare repository deliberately avoids any
 directory another tool fills with its own worktrees.
 
@@ -39,13 +40,15 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from git import GitCommandError, Repo
 
 WORKTREES_ROOT_CONFIG_KEY = "donkey.worktreesRoot"
 _WORKTREES_SUFFIX = ".worktrees"
-_BARE_DIRECTORY_SUFFIX = ".git"
+_BARE_ROOT = Path("~/.local/state/git-donkey/worktrees")
 # `git config --get` exits 1 when the key is unset, and with other statuses
 # when the configuration cannot be read or the value cannot be converted.
 _CONFIG_KEY_UNSET_STATUS = 1
@@ -89,13 +92,26 @@ class RepositoryLayout:
     worktrees_root: Path
 
 
-def default_worktrees_root(anchor_dir: Path, kind: LayoutKind) -> Path:
+def _remote_name(url: str) -> str:
+    """Extract a single repository component without retaining URL credentials."""
+    try:
+        # Git also accepts scp-like host:path, which has no URL authority.
+        path = urlsplit(url).path if "://" in url else re.sub(r"^[^/:]+:", "", url)
+    except ValueError:
+        return ""
+    name = path.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+    if name in {".", ".."} or re.search(r"[\\\x00-\x1f]", name):
+        return ""
+    return name
+
+
+def default_worktrees_root(
+    anchor_dir: Path, kind: LayoutKind, remote_url: str = ""
+) -> Path:
     """Return the worktrees root used when none is configured.
 
-    The root is a sibling of the anchor named ``<anchor>.worktrees``. A bare
-    repository's conventional ``.git`` suffix is dropped first, so ``repo.git``
-    and a non-bare ``repo`` in the same directory would share
-    ``repo.worktrees``.
+    Bare collections use the remote repository name, falling back to the
+    containing directory. The adapter expands the home prefix.
 
     Parameters
     ----------
@@ -103,6 +119,8 @@ def default_worktrees_root(anchor_dir: Path, kind: LayoutKind) -> Path:
         The main worktree, or the bare repository directory.
     kind : LayoutKind
         Whether ``anchor_dir`` is a main worktree or a bare repository.
+    remote_url : str, optional
+        First fetch URL, when available.
 
     Returns
     -------
@@ -114,20 +132,20 @@ def default_worktrees_root(anchor_dir: Path, kind: LayoutKind) -> Path:
     >>> default_worktrees_root(Path("/src/repo"), LayoutKind.MAIN_WORKTREE)
     PosixPath('/src/repo.worktrees')
     >>> default_worktrees_root(Path("/lody/project/bare.git"), LayoutKind.BARE)
-    PosixPath('/lody/project/bare.worktrees')
+    PosixPath('~/.local/state/git-donkey/worktrees/project.worktrees')
 
     """
-    name = anchor_dir.name
     if kind is LayoutKind.BARE:
-        # A directory named exactly ".git" has no stem to fall back on.
-        name = name.removesuffix(_BARE_DIRECTORY_SUFFIX) or name
-    return anchor_dir.parent / f"{name}{_WORKTREES_SUFFIX}"
+        name = _remote_name(remote_url) or anchor_dir.parent.name
+        return _BARE_ROOT / f"{name}{_WORKTREES_SUFFIX}"
+    return anchor_dir.parent / f"{anchor_dir.name}{_WORKTREES_SUFFIX}"
 
 
 def select_layout(
     anchor_dir: Path,
     kind: LayoutKind,
     configured_root: str | None,
+    remote_url: str = "",
 ) -> RepositoryLayout:
     """Return the layout the precedence and naming rules imply.
 
@@ -148,6 +166,8 @@ def select_layout(
         The ``donkey.worktreesRoot`` value, or ``None`` when it is unset. A
         relative value is joined to ``anchor_dir``; the Git adapter has already
         expanded a leading ``~``.
+    remote_url : str, optional
+        Principal fetch URL for a bare collection.
 
     Returns
     -------
@@ -179,7 +199,7 @@ def select_layout(
         )
         raise LayoutError(msg)
     worktrees_root = (
-        default_worktrees_root(anchor_dir, kind)
+        default_worktrees_root(anchor_dir, kind, remote_url)
         if configured_root is None
         else anchor_dir / configured_root
     )
@@ -218,6 +238,14 @@ def _configured_worktrees_root(repo: Repo) -> str | None:
     return value
 
 
+def _first_fetch_url(repo: Repo) -> str:
+    """Use the principal fetch remote, even when another remote is named origin."""
+    remotes = repo.remotes
+    if not remotes:
+        return ""
+    return remotes[0].config_reader.get("url", fallback="")
+
+
 def resolve_layout(
     repo: Repo,
     stanzas: list[dict[str, object]],
@@ -252,8 +280,12 @@ def resolve_layout(
 
     """
     anchor_dir, kind = _anchor_from_stanzas(stanzas)
-    selected = select_layout(anchor_dir, kind, _configured_worktrees_root(repo))
+    configured = _configured_worktrees_root(repo)
+    url = ""
+    if kind is LayoutKind.BARE and configured is None:
+        url = _first_fetch_url(repo)
+    selected = select_layout(anchor_dir, kind, configured, url)
     return dataclasses.replace(
         selected,
-        worktrees_root=selected.worktrees_root.resolve(),
+        worktrees_root=selected.worktrees_root.expanduser().resolve(),
     )

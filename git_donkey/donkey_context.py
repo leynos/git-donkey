@@ -45,7 +45,7 @@ class _DonkeyContext:
     """
 
     repo_home: Repo
-    remote: str
+    remote: str  # Empty only for local-only bare collections.
     branch_to_worktree: dict[str, Path]
     worktrees_root: Path
     caller_repo: Repo
