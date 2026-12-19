@@ -3,6 +3,42 @@
 This guide records local tooling and test conventions for contributors working
 on `git-donkey`.
 
+## Scratch command boundaries
+
+The `git scratch` entrypoint uses Cyclopts as its command adapter. Its public
+commands create, migrate, update, inventory, audit and clean emit JSON. The
+command adapter maps options to metadata edits and renders logical task
+identifiers as absolute paths in reports.
+
+See the [module map](repository-layout.md#git-scratch-module-boundaries) for
+canonical module responsibilities and contract ownership.
+
+The command boundary records structured INFO observations with bounded
+operation and result labels. They omit paths, confirmation tokens and file
+content. Duration spans cover `scratch_inspect` and `scratch_withdraw`, using
+the existing `observability.get_recorder()` seam. The default recorder is
+`NullRecorder`; `LoggingRecorder` emits the structured records.
+
+Scratch creation defaults to a 48-hour expiry and reports the resulting
+timestamp. Cleanup is an explicit preview-and-confirm operation. Expiry only
+makes an item eligible for review, recovery data needs additional
+authorization, and repository contents are retained for manual inspection.
+Process inspection is best-effort and must never stop another task's process.
+Permission errors while inspecting a same-user PID block migration, update and
+cleanup unless that PID is manually reviewed for each invocation through
+`--reviewed-pid`. This does not waive known activity. Stop writers throughout
+migration and cleanup. See [scratch retention](scratch-retention-policy.md) for
+authorization, locking, process inspection and quarantine decisions. Linux
+procfs, including readable `mountinfo`, is required for process checks.
+
+Cyclopts reports parsing failures with its own diagnostic and exit status 2.
+The CLI emits JSON on standard error for operational failures. Each includes an
+`error_kind` of `refusal`, `io`, `git` or `overflow`, allowing callers to
+distinguish a safety refusal from an operational failure.
+
+The runtime `tomli-w` dependency writes the task manifests. It is separate from
+Docutils and `hatch-build-scripts`, which remain build-only dependencies.
+
 ## Spelling policy
 
 Run `make spelling` to enforce en-GB-oxendict prose spelling. The gate
@@ -1036,9 +1072,11 @@ installed pages.
 The hook's single entry in
 `[[tool.hatch.build.targets.wheel.hooks.build-scripts.scripts]]` runs Docutils'
 `rst2man` once per console script, reading `<command>.rst` and writing
-`<command>.1`. Generation is bounded to `docs/man/` by that entry's `work_dir`
-and `out_dir`, with cleanup and artefact registration disabled, so the plugin
-never scans the checkout root and cannot race with uv pruning its build cache.
+`<command>.1`. The `git-scratch` source and generated manual are included in
+the console-script inventory, `rst2man` command list and wheel `shared-data`
+mapping. Generation is bounded to `docs/man/` by that entry's `work_dir` and
+`out_dir`, with cleanup and artefact registration disabled, so the plugin never
+scans the checkout root and cannot race with uv pruning its build cache.
 `tests/unit/test_manpage_sources.py` pins those settings, the `rst2man` command
 list, and the one-source-per-console-script inventory, so a revert to the
 plugin's defaults fails the suite.

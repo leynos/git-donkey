@@ -199,6 +199,59 @@ skips rather than forcing removal are recorded in the
 `syrupy` pins the exact summary rendering. Hypothesis checks marker-shape
 invariants in the pure policy layer.
 
+## git-scratch module boundaries
+
+`git-scratch` organizes task data under a repository sidecar. The module map is
+the canonical source for responsibilities and contract ownership:
+
+- `git_donkey.scratch` defines the Cyclopts commands and binds a lazy checkout
+  locator per invocation. Placement and provenance share the same checkout.
+  Callers can inject an observation time, process table, owner, user ID and
+  directory listing query. Flat inventory and help need no checkout.
+- `git_donkey.scratch_render` shapes JSON reports and maps exceptions to
+  diagnostics, including recovery authorization guidance.
+- `git_donkey.scratch_observability` records bounded outcomes and measures
+  inspection and withdrawal duration.
+- `git_donkey.scratch_token` binds a confirmation to one physical task
+  location and the digest of the inspected contents.
+- `git_donkey.scratch_manifest` maps TOML records to the typed `Manifest`
+  schema, validates schema shape, and preserves unknown fields during edits.
+- `git_donkey.scratch_policy` owns category and typed `Retention` values,
+  metadata edits, expiry and promotion rules, plus pure migration blocker
+  policy. It does not own manifest schema validation or authorize removal.
+- `git_donkey.scratch_persistence` supplies exclusive creation, validated
+  reads and atomic replacement of TOML manifests.
+- `git_donkey.scratch_store` reads and writes task manifests, validates task
+  paths and exposes a read-only task handle. Creation and update check policy
+  before handing installation and rollback to storage helpers. The commands
+  share an injected root lock with cleanup.
+- `git_donkey.scratch_inventory` scans sidecar paths and combines filesystem
+  entries with classified task records. It also classifies immediate children
+  for the flat inventory command.
+- `git_donkey.scratch_inspect` classifies and fingerprints trees and records
+  Git state without removing files.
+- `git_donkey.scratch_process` checks Linux process directories, descriptors,
+  file-backed mappings and inotify watches. It reports inaccessible same-user
+  processes as blockers unless their PIDs were manually reviewed.
+- `git_donkey.scratch_review` consumes typed task and observation values to
+  build `Preview` and `Receipt` values. It enforces confirmation and recovery
+  authorization, holds the lock for removal, and calls the withdrawal port.
+  Adapters supply opaque location handles. Review keeps expiry instants and
+  typed retention reasons until the CLI renders JSON and recovery guidance.
+  Blockers carry reason codes and relative entry names or process IDs.
+  Inventory keeps unclassified names relative to the sidecar. Rendering
+  restores absolute paths for operators.
+- `git_donkey.scratch_leases` manages permission changes and Linux read leases
+  while retaining descriptors through withdrawal. It restores permissions on
+  retained files when normal error handling runs.
+- `git_donkey.scratch_remove` quarantines a candidate, verifies its identity
+  and inspection, then removes only inventoried entries through the review
+  withdrawal port.
+
+The command names and JSON reports remain stable. The
+[scratch retention policy](scratch-retention-policy.md) records expiry,
+authorization, process review, serialization and withdrawal decisions.
+
 ## git-incoming and git-outgoing module boundaries
 
 `git-incoming` and `git-outgoing` answer the two questions a developer asks

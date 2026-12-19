@@ -1,0 +1,155 @@
+"""Observe Linux processes that depend on a scratch task.
+
+The read-only ``users`` adapter supplies blockers to ``scratch_inspect``.
+It checks accessible working directories, file descriptors, file-backed
+mappings and inotify watches for the specified user.
+"""
+
+import collections.abc as cabc
+import contextlib
+import dataclasses
+import os
+import re
+from pathlib import Path
+
+from git_donkey.scratch_policy import Blocker, BlockerKind
+
+_WATCH = re.compile(rb"inotify wd:\w+ ino:(\w+) sdev:(\w+) ")
+
+
+def _watches(info: Path, identities: set[tuple[int, int]]) -> bool:
+    """Compare the kernel's raw device numbers and inode pairs."""
+    return any(
+        (int(device, 16), int(inode, 16)) in identities
+        for inode, device in _WATCH.findall(info.read_bytes())
+    )
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Identities:
+    """Separate stat device numbers from the kernel encoding in fdinfo."""
+
+    files: set[tuple[int, int]]
+    watches: set[tuple[int, int]]
+
+
+def _uses_task(fd: Path, root: Path, identities: _Identities) -> bool:
+    """Resolve ordinary descriptors by path and anonymous watches by inode."""
+    target = fd.readlink()
+    if str(target) == "anon_inode:inotify":
+        return _watches(fd.parent.parent / "fdinfo" / fd.name, identities.watches)
+    if target.is_relative_to(root):
+        return True
+    info = fd.stat()
+    return (info.st_dev, info.st_ino) in identities.files
+
+
+_MAPPING = re.compile(
+    rb"^[0-9a-f]+-[0-9a-f]+ \S+ [0-9a-f]+ ([0-9a-f]+):([0-9a-f]+) ([1-9][0-9]*) ",
+    re.MULTILINE,
+)
+
+
+def _mapped(proc: Path, identities: set[tuple[int, int]]) -> bool:
+    """Match file-backed mappings by device and inode, even after a rename."""
+    mappings = _MAPPING.findall((proc / "maps").read_bytes())
+    return any(
+        (os.makedev(int(major, 16), int(minor, 16)), int(inode)) in identities
+        for major, minor, inode in mappings
+    )
+
+
+def _watch_identity(identity: tuple[int, int]) -> tuple[int, int]:
+    """Convert userspace dev_t to the kernel representation in fdinfo."""
+    device, inode = identity
+    return (os.major(device) << 20) | os.minor(device), inode
+
+
+@contextlib.contextmanager
+def _probe(gaps: set[str], pid: str) -> cabc.Generator[None]:
+    """Ignore exits and vanished descriptors, but remember permission gaps."""
+    try:
+        yield
+    except (FileNotFoundError, ProcessLookupError):
+        return
+    except PermissionError:
+        gaps.add(pid)
+
+
+def _busy(proc: Path, root: Path, identities: _Identities, gaps: set[str]) -> bool:
+    """Continue checking other evidence even after an inaccessible probe."""
+    with _probe(gaps, proc.name):
+        if proc.joinpath("cwd").readlink().is_relative_to(root):
+            return True
+    with _probe(gaps, proc.name):
+        for fd in (proc / "fd").iterdir():
+            with _probe(gaps, proc.name):
+                if _uses_task(fd, root, identities):
+                    return True
+    return False
+
+
+def _owned_processes(procfs: Path, uid: int) -> cabc.Iterator[Path]:
+    """Filter accessible PID directories before checking live resources."""
+    for proc in procfs.iterdir():
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            if proc.name.isdecimal() and proc.stat().st_uid == uid:
+                yield proc
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Scope:
+    """Select the process owner and the gaps reviewed by the operator.
+
+    Attributes
+    ----------
+    uid : int
+        Account whose processes are checked.
+    reviewed_pids : tuple of int
+        Manually reviewed permission gaps for this invocation.
+    """
+
+    uid: int
+    reviewed_pids: tuple[int, ...] = ()
+
+
+def users(
+    root: Path,
+    identities: set[tuple[int, int]],
+    procfs: Path,
+    scope: Scope,
+) -> cabc.Iterator[Blocker]:
+    """Report observable users of a task at the time of inspection.
+
+    Parameters
+    ----------
+    root : Path
+        Absolute task location.
+    identities : set[tuple[int, int]]
+        Device and inode pairs from the inspected tree.
+    procfs : Path
+        Linux process filesystem.
+    scope : Scope
+        Account and manually reviewed gaps. Observed activity always blocks.
+
+    Yields
+    ------
+    Blocker
+        Activity and unreviewed permission gaps. Exited processes and
+        vanished descriptors are ignored.
+    """
+    watched = _Identities(
+        identities, {_watch_identity(identity) for identity in identities}
+    )
+    if not (procfs / "self/fd").is_dir():
+        yield Blocker(BlockerKind.PROCFS)
+        return
+    for proc in _owned_processes(procfs, scope.uid):
+        gaps: set[str] = set()
+        busy = _busy(proc, root, watched, gaps)
+        with _probe(gaps, proc.name):
+            busy = busy or _mapped(proc, identities)
+        if busy:
+            yield Blocker(BlockerKind.PROCESS, proc.name)
+        elif gaps and int(proc.name) not in scope.reviewed_pids:
+            yield Blocker(BlockerKind.INCOMPLETE, proc.name)
