@@ -89,23 +89,6 @@ class PayloadCache:
 
     entries: _PayloadCache = dataclasses.field(default_factory=dict)
 
-    def get(
-        self, identity: stack_records.PullRequestIdentity
-    ) -> cabc.Mapping[str, object] | None:
-        """Return the cached payload for ``identity``, if one was read."""
-        try:
-            return self.entries[identity]
-        except KeyError:
-            return None
-
-    def put(
-        self,
-        identity: stack_records.PullRequestIdentity,
-        payload: cabc.Mapping[str, object],
-    ) -> None:
-        """Remember ``payload`` as the answer for ``identity``."""
-        self.entries[identity] = payload
-
 
 def open_github() -> ApiWheresatGitHub:
     """Return the GitHub adapter, drawing its credential from where one is kept.
@@ -343,11 +326,11 @@ class ApiWheresatGitHub:
             If the request did not produce a ``200`` with a JSON object body.
 
         """
-        cached = self.cache.get(identity)
+        cached = self.cache.entries.get(identity)
         if cached is not None:
             return cached
         payload = mapping(self.get(*_pull_path(identity)))
-        self.cache.put(identity, payload)
+        self.cache.entries[identity] = payload
         return payload
 
     def _stack_members(

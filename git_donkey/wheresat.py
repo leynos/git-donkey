@@ -319,44 +319,81 @@ def run_git_wheresat(
 
     """
     try:
-        resolved = _resolve(options, repo=repo, graph=graph, github=github)
-        writer: wheresat_refs.WheresatRefWriter | None = None
-        fetched = wheresat_parent_head.ParentHeadFetch()
-        if resolved.identified.parent is not None:
-            writer = wheresat_refs.GitWheresatRefWriter(resolved.repo)
-            remote = wheresat_remotes.named_remote(
-                resolved.repo, resolved.identified.parent.head_repository
-            )
-            fetched = wheresat_parent_head.fetch_parent_head(
-                writer,
-                resolved.identified.parent,
-                remote=remote,
-                no_fetch=options.no_fetch,
-            )
-        session = _session(options, resolved, fetched)
-        _observe_parent(session.parent)
-        assessment, caveats = _assess(session)
-        assessment, recorded = _apply_writes(
-            session,
-            assessment,
-            writer=writer,
-        )
+        result = _perform(options, repo=repo, graph=graph, github=github)
     except WheresatRequestError as exc:
         return _failed(options, _usage_message(exc))
     except WheresatUsageError as exc:
         return _failed(options, str(exc))
-    _observe(assessment)
-    warnings = _warnings(session) + caveats + recorded
+    _publish(options, result)
+    return wheresat_report.EXIT_CODES[type(result.assessment)]
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _RunResult:
+    """What a run that reached an assessment produced for the report."""
+
+    session: _Session
+    assessment: wheresat_records.Assessment
+    caveats: tuple[str, ...]
+    recorded: tuple[str, ...]
+
+
+def _perform(
+    options: WheresatOptions,
+    *,
+    repo: Repo | None,
+    graph: WheresatGraph | None,
+    github: WheresatGitHub | None,
+) -> _RunResult:
+    """Resolve, fetch, assess, and apply writes for one command invocation."""
+    resolved = _resolve(options, repo=repo, graph=graph, github=github)
+    writer, fetched = _fetch_parent_head(options, resolved)
+    session = _session(options, resolved, fetched)
+    _observe_parent(session.parent)
+    assessment, caveats = _assess(session)
+    assessment, recorded = _apply_writes(session, assessment, writer=writer)
+    return _RunResult(
+        session=session,
+        assessment=assessment,
+        caveats=caveats,
+        recorded=recorded,
+    )
+
+
+def _fetch_parent_head(
+    options: WheresatOptions, resolved: _Resolved
+) -> tuple[
+    wheresat_refs.WheresatRefWriter | None, wheresat_parent_head.ParentHeadFetch
+]:
+    """Fetch the identified parent's head, building a writer only when needed."""
+    if resolved.identified.parent is None:
+        return None, wheresat_parent_head.ParentHeadFetch()
+    writer = wheresat_refs.GitWheresatRefWriter(resolved.repo)
+    remote = wheresat_remotes.named_remote(
+        resolved.repo, resolved.identified.parent.head_repository
+    )
+    fetched = wheresat_parent_head.fetch_parent_head(
+        writer,
+        resolved.identified.parent,
+        remote=remote,
+        no_fetch=options.no_fetch,
+    )
+    return writer, fetched
+
+
+def _publish(options: WheresatOptions, result: _RunResult) -> None:
+    """Record the completed assessment and write its rendered report."""
+    _observe(result.assessment)
+    warnings = _warnings(result.session) + result.caveats + result.recorded
     wheresat_output.write_assessment(
-        assessment,
-        session.context.request,
+        result.assessment,
+        result.session.context.request,
         style=wheresat_output.OutputStyle(
             json_output=options.json,
             explain=options.explain,
         ),
         warnings=warnings,
     )
-    return wheresat_report.EXIT_CODES[type(assessment)]
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

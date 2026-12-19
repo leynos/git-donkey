@@ -598,11 +598,11 @@ def test_an_injected_payload_cache_is_visible_and_replaceable() -> None:
     client = ApiWheresatGitHub(typ.cast("requests.Session", session), cache=cache)
 
     assert client.cache is cache, "the supplied cache is the one the client holds"
-    assert cache.get(identity) is None, "a fresh cache holds no payload"
+    assert identity not in cache.entries, "a fresh cache holds no payload"
 
     payload = client._payload(identity)
 
-    assert cache.get(identity) == payload, "the read payload is stored in the cache"
+    assert cache.entries[identity] == payload, "the read payload is stored in the cache"
     assert len(session.calls) == 1, "the payload was requested once"
 
     replacement = PayloadCache()

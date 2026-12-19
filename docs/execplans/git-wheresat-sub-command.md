@@ -10775,10 +10775,11 @@ and tests.
   about the warning section. `wheresat_facts` merge-fault tests moved to their
   own module so the facts module stays within the line limit.
 - **Lint compliance.** The df12 Pylint rules were cleared without
-  suppressions: `PayloadCache.get` handles absence explicitly, the adapter's
-  association method composes the bound and search, test doubles record calls
-  rather than return a bare attribute, assertions carry failure messages, and
-  the warning test uses structural line assertions beside the snapshot.
+  suppressions: the payload cache keeps its entries as an explicit field, the
+  adapter's association method composes the bound and search, test doubles
+  record calls rather than return a bare attribute, assertions carry failure
+  messages, and the warning test uses structural line assertions beside the
+  snapshot.
 - **Validation.** The full sequential commit gates pass on CPython 3.13.13
   (`UV_PYTHON=3.13`): `make build`, `make check-fmt` (312 Python files and 32
   Markdown files unchanged), `make spelling` (`typos.toml` current),
@@ -10787,3 +10788,15 @@ and tests.
   Pylint 10.00/10 on both configs, ambrleaks clean, skylos gate passed),
   `make typecheck` (`ty` 0.0.79, all checks passed), `make test` (2041 passed,
   48 snapshots), and `make crosshair` (9 conditions confirmed over all paths).
+- **Hosted CI follow-up.** Hosted `lint-test` on `4fb54c2` reported
+  `PayloadCache.get` and `PayloadCache.put` as unused under `df12-skylos`, and
+  CodeScene flagged `run_git_wheresat` as a large method. The cache is now a
+  plain explicit `entries` field used directly by the adapter and its test, and
+  the orchestrator delegates to `_perform`, `_fetch_parent_head`, and
+  `_publish`. The local `cs check git_donkey/wheresat.py` reports code health
+  10.00, and all ten local commit gates pass again on the repaired tree:
+  `make build`, `make check-fmt`, `make spelling`, `make markdownlint`,
+  `make nixie`, `make test-workflow-contracts`, `make lint` (interrogate
+  100.0%, pyscn clean, Pylint 10.00/10 on both configs, ambrleaks clean, skylos
+  gate passed), `make typecheck`, `make test` (2041 passed, 48 snapshots), and
+  `make crosshair` (9 conditions confirmed over all paths).
