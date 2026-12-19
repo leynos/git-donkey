@@ -11,7 +11,8 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from git_donkey.scratch_policy import Category, decide, validate_manifest, validate_task
+from git_donkey.scratch_manifest import retention, validate_manifest
+from git_donkey.scratch_policy import Category, Retention, decide, validate_task
 
 _NOW = dt.datetime(2026, 9, 22, 12, tzinfo=dt.UTC)
 _EXPIRED = "2026-09-22T12:00:00Z"
@@ -42,7 +43,9 @@ def test_open_ended_experiment(manifest: dict[str, object]) -> None:
     """The plural directory maps to singular retention without assuming expiry."""
     validate_task("issue-456-parser-probe")
     record = validate_manifest(manifest, Category.EXPERIMENTS)
-    assert decide(record, _NOW) == "no-expiry", "Missing expiry must retain data"
+    assert decide(retention(record, Category.EXPERIMENTS), _NOW) == "no-expiry", (
+        "Missing expiry must retain data"
+    )
 
 
 @pytest.mark.parametrize(
@@ -59,6 +62,10 @@ def test_open_ended_experiment(manifest: dict[str, object]) -> None:
         ("retention", "experiments"),
         ("reproducible", 1),
         ("related_issues", [True]),
+        ("related_issues", [0]),
+        ("related_issues", [-1]),
+        ("related_pull_requests", [0]),
+        ("related_pull_requests", [-1]),
         ("related_pull_requests", "42"),
         ("provenance", "text"),
     ],
@@ -87,9 +94,7 @@ def test_unreproducible_cache(manifest: dict[str, object]) -> None:
     manifest.update(retention="cache", expires_at=_EXPIRED)
     with pytest.raises(ValueError, match="reproducible"):
         validate_manifest(manifest, Category.CACHE)
-    manifest["reproducible"] = True
-    record = validate_manifest(manifest, Category.CACHE)
-    record["reproducible"] = False
+    record = Retention(Category.CACHE, "session", _NOW, reproducible=False)
     assert decide(record, _NOW) == "not-reproducible", "Retain unique cache data"
 
 
@@ -115,7 +120,9 @@ def test_expiry_boundary(
         related_issues=[1, 2],
     )
     record = validate_manifest(manifest, category)
-    assert decide(record, _NOW) == expected, "Review must respect retention"
+    assert decide(retention(record, category), _NOW) == expected, (
+        "Review must respect retention"
+    )
 
 
 @given(task=st.text())
@@ -155,4 +162,6 @@ def test_review_deadline(
         category,
     )
     expected = "expired" if expiry <= now else "unexpired"
-    assert decide(record, now) == expected, "Review deadline must be inclusive"
+    assert decide(retention(record, category), now) == expected, (
+        "Review deadline must be inclusive"
+    )

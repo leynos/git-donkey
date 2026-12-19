@@ -10,10 +10,9 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
-import logging
 import typing as typ
 
-from git_donkey.scratch_policy import Category, decide
+from git_donkey.scratch_policy import Category, TaskId, decide
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -21,11 +20,23 @@ if typ.TYPE_CHECKING:
     import datetime as dt
     from pathlib import Path
 
-    from git_donkey.scratch_inspect import Inspection
-    from git_donkey.scratch_policy import Manifest
+    from git_donkey.scratch_policy import Retention
 
 
-_LOGGER = logging.getLogger(__name__)
+@dataclasses.dataclass(slots=True)
+class Observation:
+    """Supply the fingerprint, review evidence and reasons to retain a task."""
+
+    size: int = 0
+    digest: str = ""
+    git_state: list[str] = dataclasses.field(default_factory=list)
+    hazards: list[str] = dataclasses.field(default_factory=list)
+    publication: list[str] = dataclasses.field(default_factory=list)
+
+    @property
+    def blockers(self) -> list[str]:
+        """All reasons for retaining this tree during cleanup."""
+        return self.hazards + self.publication
 
 
 class TaskReader(typ.Protocol):
@@ -41,8 +52,8 @@ class TaskReader(typ.Protocol):
         """The owning sidecar."""
         ...
 
-    def read(self) -> Manifest:
-        """Return the validated task manifest."""
+    def retention(self) -> Retention:
+        """Return the validated retention facts."""
         ...
 
     def resolve_path(self) -> Path:
@@ -54,7 +65,7 @@ class TaskReader(typ.Protocol):
 class Summary:
     """Identify a task and the retention decision at the observation time."""
 
-    path: str
+    path: TaskId
     category: Category
     owner: str
     expires_at: str | None
@@ -68,7 +79,7 @@ def describe(task: TaskReader, now: dt.datetime) -> Summary:
 
     Parameters
     ----------
-    task : TaskReaderReader
+    task : TaskReader
         Read-only access to the selected task.
     now : datetime.datetime
         Observation time in UTC.
@@ -78,13 +89,13 @@ def describe(task: TaskReader, now: dt.datetime) -> Summary:
     Summary
         Task identity and retention status.
     """
-    data = task.read()
+    data = task.retention()
     return Summary(
-        str(task.resolve_path()),
+        TaskId(str(task.resolve_path())),
         task.category,
-        data["owner"],
-        data.get("expires_at"),
-        data["reproducible"],
+        data.owner,
+        data.expires_at.isoformat() if data.expires_at else None,
+        data.reproducible,
         task.category is Category.RECOVERY,
         decide(data, now),
     )
@@ -121,25 +132,13 @@ class Preview(Summary):
 class Receipt:
     """Report one completed withdrawal and the surviving inventory."""
 
-    removed: str
+    removed: TaskId
     bytes_removed: int
     review: Preview
     retained: Inventory
 
 
-def _event(category: Category, result: str) -> None:
-    """Report the decision without exposing identifiers or credentials."""
-    _LOGGER.info(
-        "Scratch review",
-        extra={
-            "operation": "scratch_review",
-            "category": category.value,
-            "result": result,
-        },
-    )
-
-
-def _preview(item: Summary, inventory: Inventory, observation: Inspection) -> Preview:
+def _preview(item: Summary, inventory: Inventory, observation: Observation) -> Preview:
     """Issue a receipt token only for an unblocked expired item."""
     blockers = observation.blockers
     if inventory.unclassified:
@@ -164,22 +163,8 @@ def _preview(item: Summary, inventory: Inventory, observation: Inspection) -> Pr
     )
 
 
-def _authorize(
-    task: TaskReader, report: Preview, confirm: str, *, authorize_recovery: bool
-) -> None:
-    """Require an unchanged review and separate consent for recovery items."""
-    if confirm != report.token:
-        _event(task.category, "token_mismatch")
-        msg = f"Blocked or changed candidate: {report.blockers}"
-        raise ValueError(msg)
-    if task.category is Category.RECOVERY and not authorize_recovery:
-        _event(task.category, "recovery_refused")
-        msg = "Recovery removal requires --authorize-recovery"
-        raise ValueError(msg)
-
-
 @dataclasses.dataclass(frozen=True, slots=True)
-class Review:
+class Review[T: Observation]:
     """Apply retention and authorization rules using supplied filesystem ports.
 
     Parameters
@@ -194,21 +179,24 @@ class Review:
         Exclude competing task commands.
     withdraw : callable
         Isolate and verify the approved item before removing it.
+    event : callable
+        Receive decisions during a removal command.
     """
 
     inventory: cabc.Callable[[Path], Inventory]
     now: dt.datetime
-    inspect: cabc.Callable[[Path], Inspection]
+    inspect: cabc.Callable[[Path], T]
     lock: cabc.Callable[[Path], contextlib.AbstractContextManager[None]]
-    withdraw: cabc.Callable[[Path, Inspection, cabc.Callable[[Path], Inspection]], None]
+    withdraw: cabc.Callable[[Path, T, cabc.Callable[[Path], T]], None]
 
-    def _review(self, task: TaskReader) -> tuple[Preview, Inspection]:
+    event: cabc.Callable[[Category, str], None]
+
+    def _review(self, task: TaskReader) -> tuple[Preview, T]:
         """Collect read-only observations separately from authorization."""
         item = describe(task, self.now)
         inventory = self.inventory(task.root)
         observation = self.inspect(task.resolve_path())
         report = _preview(item, inventory, observation)
-        _event(task.category, "blocked" if report.blockers else "eligible")
         return report, observation
 
     def preview(self, task: TaskReader) -> Preview:
@@ -248,8 +236,29 @@ class Review:
         """
         with self.lock(task.root):
             report, observation = self._review(task)
-            _authorize(task, report, confirm, authorize_recovery=authorize_recovery)
+            self.event(task.category, "blocked" if report.blockers else "eligible")
+            self._authorize(
+                task, report, confirm, authorize_recovery=authorize_recovery
+            )
             self.withdraw(task.resolve_path(), observation, self.inspect)
             remaining = self.inventory(task.root)
-        _event(task.category, "removed")
+        self.event(task.category, "removed")
         return Receipt(report.path, report.size, report, remaining)
+
+    def _authorize(
+        self,
+        task: TaskReader,
+        report: Preview,
+        confirm: str,
+        *,
+        authorize_recovery: bool,
+    ) -> None:
+        """Require an unchanged review and separate consent for recovery items."""
+        if confirm != report.token:
+            self.event(task.category, "token_mismatch")
+            msg = f"Blocked or changed candidate: {report.blockers}"
+            raise ValueError(msg)
+        if task.category is Category.RECOVERY and not authorize_recovery:
+            self.event(task.category, "recovery_refused")
+            msg = "Recovery removal requires --authorize-recovery"
+            raise ValueError(msg)

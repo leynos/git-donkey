@@ -10,6 +10,7 @@ import fcntl
 import hashlib
 import logging
 import os
+import stat
 import tempfile
 import typing as typ
 from pathlib import Path
@@ -18,12 +19,12 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from git_donkey import observability, scratch_remove
+from git_donkey import observability, scratch, scratch_remove
 from git_donkey.scratch_inspect import Inspection
 from git_donkey.scratch_inventory import scan
-from git_donkey.scratch_policy import Category, Metadata
+from git_donkey.scratch_policy import Category, Metadata, Retention
 from git_donkey.scratch_remove import withdraw
-from git_donkey.scratch_review import Review
+from git_donkey.scratch_review import Inventory, Observation, Review
 from git_donkey.scratch_store import Runtime, Task, locked
 
 _NOW = dt.datetime(2026, 12, 19, tzinfo=dt.UTC)
@@ -52,7 +53,7 @@ def _task(root: Path, category: Category = Category.EXPERIMENTS) -> Task:
 
 
 @pytest.fixture
-def review() -> Review:
+def review() -> Review[Inspection]:
     """Use production inventory, locking and withdrawal."""
     return Review(
         lambda path: scan(path, Runtime(_NOW, "test", _observe)),
@@ -60,10 +61,13 @@ def review() -> Review:
         _observe,
         locked,
         withdraw,
+        scratch._event,
     )
 
 
-def test_scan_and_preview_preserve_loose_items(tmp_path: Path, review: Review) -> None:
+def test_scan_and_preview_preserve_loose_items(
+    tmp_path: Path, review: Review[Inspection]
+) -> None:
     """Unclassified items block review without altering the inventory."""
     task = _task(tmp_path)
     (tmp_path / "README.md").touch()
@@ -79,7 +83,7 @@ def test_scan_and_preview_preserve_loose_items(tmp_path: Path, review: Review) -
     assert before == _observe(tmp_path), "Inventory and preview must be read-only"
 
 
-def test_recovery_receipt(tmp_path: Path, review: Review) -> None:
+def test_recovery_receipt(tmp_path: Path, review: Review[Inspection]) -> None:
     """A matching digest alone cannot release recovery data."""
     task = _task(tmp_path, Category.RECOVERY)
     other = _task(tmp_path)
@@ -91,7 +95,7 @@ def test_recovery_receipt(tmp_path: Path, review: Review) -> None:
     assert str(other.resolve_path()) in str(receipt.retained), "Report retained tasks"
 
 
-def test_late_write_survives(tmp_path: Path, review: Review) -> None:
+def test_late_write_survives(tmp_path: Path, review: Review[Inspection]) -> None:
     """Insert a file after confirmation inspection and before withdrawal."""
     task = _task(tmp_path)
     token = str(review.preview(task).token)
@@ -119,6 +123,7 @@ def test_retirement_requires_current_token(payloads: list[bytes]) -> None:
         _observe,
         locked,
         withdraw,
+        scratch._event,
     )
     with tempfile.TemporaryDirectory() as directory:
         task = _task(Path(directory))
@@ -132,7 +137,9 @@ def test_retirement_requires_current_token(payloads: list[bytes]) -> None:
         assert not task.resolve_path().exists(), "The latest token should succeed"
 
 
-def test_in_place_change_after_isolation(tmp_path: Path, review: Review) -> None:
+def test_in_place_change_after_isolation(
+    tmp_path: Path, review: Review[Inspection]
+) -> None:
     """Preserve even a same-size edit after the quarantine inspection."""
     task = _task(tmp_path)
     payload = task.resolve_path() / "data"
@@ -153,7 +160,7 @@ def test_in_place_change_after_isolation(tmp_path: Path, review: Review) -> None
 
 
 def test_writer_blocked_at_unlink(
-    tmp_path: Path, review: Review, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, review: Review[Inspection], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A writer cannot acquire an existing file during the final unlink."""
     task = _task(tmp_path)
@@ -174,7 +181,7 @@ def test_writer_blocked_at_unlink(
 
 
 def test_expired_lease(
-    tmp_path: Path, review: Review, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, review: Review[Inspection], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Force loss of the lease between its last check and the unlink."""
     task = _task(tmp_path)
@@ -186,6 +193,8 @@ def test_expired_lease(
         original(path, leases)
         fcntl.fcntl(leases[path], fcntl.F_SETLEASE, fcntl.F_UNLCK)
         assert not path.stat().st_mode & 0o222, "Writers must remain excluded"
+        # Root can bypass ordinary permissions. The mode assertion above
+        # still exercises write exclusion for unprivileged writers under root.
         if os.getuid():
             with pytest.raises(PermissionError):
                 path.write_bytes(b"late")
@@ -203,7 +212,7 @@ def test_lost_lease(tmp_path: Path) -> None:
                 scratch_remove._check_lease(path, leases)
 
 
-def test_linked_payload(tmp_path: Path, review: Review) -> None:
+def test_linked_payload(tmp_path: Path, review: Review[Inspection]) -> None:
     """A hard link must not expose permission changes outside the task."""
     task = _task(tmp_path)
     path = task.resolve_path() / "data"
@@ -217,7 +226,7 @@ def test_linked_payload(tmp_path: Path, review: Review) -> None:
 
 def test_rollback_events(
     tmp_path: Path,
-    review: Review,
+    review: Review[Inspection],
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -257,7 +266,7 @@ def test_rollback_events(
     ), "Time the removal boundary"
 
 
-def test_preview_never_mutates(tmp_path: Path, review: Review) -> None:
+def test_preview_never_mutates(tmp_path: Path, review: Review[Inspection]) -> None:
     """Preview needs neither lock nor withdrawal capability."""
 
     def forbidden(*_args: object) -> typ.Never:
@@ -281,7 +290,7 @@ def test_inventory_read_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         scan(tmp_path, task.runtime)
 
 
-def test_substitution(tmp_path: Path, review: Review) -> None:
+def test_substitution(tmp_path: Path, review: Review[Inspection]) -> None:
     """An identical replacement after inspection must survive withdrawal."""
     task = _task(tmp_path)
     (task.resolve_path() / "data").touch()
@@ -299,3 +308,53 @@ def test_substitution(tmp_path: Path, review: Review) -> None:
     with pytest.raises(ValueError, match="changed"):
         service.remove(task, token, authorize_recovery=False)
     assert (task.resolve_path() / "data").exists(), "Keep the replacement"
+
+
+@pytest.mark.parametrize("flag", [stat.S_ISUID, stat.S_ISGID])
+def test_privileged_payload(
+    tmp_path: Path, review: Review[Inspection], flag: int
+) -> None:
+    """Never modify or remove a privileged payload."""
+    task = _task(tmp_path)
+    payload = task.resolve_path() / "data"
+    payload.touch()
+    payload.chmod(0o750 | flag)
+    token = str(review.preview(task).token)
+    with pytest.raises(ValueError, match="privileged"):
+        review.remove(task, token, authorize_recovery=False)
+    assert payload.stat().st_mode & flag, "Keep the privileged file intact"
+
+
+def test_memory_preview() -> None:
+    """A review can classify a task using only values and read ports."""
+
+    @dataclasses.dataclass(frozen=True, slots=True)
+    class Reader:
+        """Supply a task without opening a file."""
+
+        root: Path = Path("memory")
+        category: Category = Category.EXPERIMENTS
+
+        def retention(self) -> Retention:
+            """Return an expired experiment."""
+            return Retention(self.category, "session", _NOW, reproducible=False)
+
+        def resolve_path(self) -> Path:
+            """Supply a logical address for the observation port."""
+            return self.root / "example"
+
+    def forbidden(*_args: object) -> typ.Never:
+        """Fail on writes or emitted events."""
+        pytest.fail("A preview must only query")
+
+    service = Review(
+        lambda _: Inventory(),
+        _NOW,
+        lambda _: Observation(digest="first"),
+        forbidden,
+        forbidden,
+        forbidden,
+    )
+    preview = service.preview(Reader())
+    assert preview.token, "In-memory item is eligible"
+    assert preview.reason == "expired", "Review the supplied snapshot"

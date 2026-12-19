@@ -43,8 +43,9 @@ COMMANDS
 
 ``migrate CATEGORY TASK SOURCE --purpose TEXT``
     Move one file or directory into a newly manifested task on the same
-    filesystem. Accepts the creation metadata options. The source must be a
-    single classified item, not an inventory sweep.
+    filesystem. Accepts the creation metadata options and repeatable
+    ``--reviewed-pid PID`` options. The source must be a single classified
+    item, not an inventory sweep.
 
 ``inventory DIRECTORY``
     Classify the immediate contents of a directory before migration or
@@ -54,7 +55,8 @@ COMMANDS
 ``update CATEGORY TASK [--purpose TEXT]``
     Update task metadata. Omitted metadata is preserved. ``--to CATEGORY``
     promotes or reclassifies a task, and ``--hours`` resets its expiry from
-    the current time. Recovery material cannot be downgraded.
+    the current time. Recovery material cannot be downgraded. Accepts
+    repeatable ``--reviewed-pid PID`` options.
 
 ``audit``
     Report manifested and unclassified items in the sidecar, including
@@ -66,7 +68,8 @@ COMMANDS
     work remains, and no active process or review depends on the data. Recovery
     material also requires ``--authorize-recovery``. Git repositories are
     retained for manual review. Process inspection is best-effort. The command
-    never stops processes.
+    never stops processes. Repeatable ``--reviewed-pid PID`` options are
+    accepted on both preview and confirmation.
 
 OPTIONS
 ========
@@ -74,6 +77,13 @@ OPTIONS
 ``--root PATH``
     Override the default sidecar root. Supported by every command except
     ``inventory``.
+
+``--reviewed-pid PID``
+    On ``migrate``, ``update`` and ``clean``, record that an inaccessible
+    same-user process was manually checked and found unrelated. Repeat the
+    option for each process, on each invocation including cleanup preview and
+    confirmation. Recheck the process before every invocation. Known activity
+    remains a blocker and cannot be waived.
 
 ``-h``, ``--help``
     Display command help and exit.

@@ -22,7 +22,7 @@ def test_preview_binds_file_contents(tmp_path: Path) -> None:
     """A same-size rewrite invalidates an otherwise repeatable receipt."""
     item = tmp_path / "log"
     item.write_bytes(b"first")
-    before = scan.inspect_tree(tmp_path)
+    before = scan.inspect_tree(tmp_path, uid=-1)
     assert not before.blockers, before.blockers
     assert before.size == item.stat().st_size, "Report payload bytes"
     assert before.digest == scan.inspect_tree(tmp_path).digest, "Stable preview"

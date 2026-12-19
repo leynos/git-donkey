@@ -7,6 +7,7 @@ mappings and inotify watches for the specified user.
 
 import collections.abc as cabc
 import contextlib
+import dataclasses
 import os
 import re
 from pathlib import Path
@@ -51,32 +52,61 @@ def _watch_identity(identity: tuple[int, int]) -> tuple[int, int]:
     return (os.major(device) << 20) | os.minor(device), inode
 
 
-def _busy(proc: Path, root: Path, watches: set[tuple[int, int]]) -> bool:
-    """Check accessible files and watches, tolerating disappearing descriptors."""
-    with contextlib.suppress(FileNotFoundError, ProcessLookupError, PermissionError):
+@contextlib.contextmanager
+def _probe(gaps: set[str], pid: str) -> cabc.Generator[None]:
+    """Ignore exits and vanished descriptors, but remember permission gaps."""
+    try:
+        yield
+    except (FileNotFoundError, ProcessLookupError):
+        return
+    except PermissionError:
+        gaps.add(pid)
+
+
+def _busy(
+    proc: Path, root: Path, watches: set[tuple[int, int]], gaps: set[str]
+) -> bool:
+    """Continue checking other evidence even after an inaccessible probe."""
+    with _probe(gaps, proc.name):
         if proc.joinpath("cwd").readlink().is_relative_to(root):
             return True
-    for fd in (proc / "fd").iterdir():
-        try:
-            if _uses_task(fd, root, watches):
-                return True
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
-            continue
+    with _probe(gaps, proc.name):
+        for fd in (proc / "fd").iterdir():
+            with _probe(gaps, proc.name):
+                if _uses_task(fd, root, watches):
+                    return True
     return False
 
 
 def _owned_processes(procfs: Path, uid: int) -> cabc.Iterator[Path]:
     """Filter accessible PID directories before checking live resources."""
     for proc in procfs.iterdir():
-        with contextlib.suppress(
-            FileNotFoundError, ProcessLookupError, PermissionError
-        ):
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
             if proc.name.isdecimal() and proc.stat().st_uid == uid:
                 yield proc
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class Scope:
+    """Select the process owner and the gaps reviewed by the operator.
+
+    Attributes
+    ----------
+    uid : int
+        Account whose processes are checked.
+    reviewed_pids : tuple of int
+        Manually reviewed permission gaps for this invocation.
+    """
+
+    uid: int
+    reviewed_pids: tuple[int, ...] = ()
+
+
 def users(
-    root: Path, identities: set[tuple[int, int]], procfs: Path, uid: int
+    root: Path,
+    identities: set[tuple[int, int]],
+    procfs: Path,
+    scope: Scope,
 ) -> cabc.Iterator[str]:
     """Report observable users of a task at the time of inspection.
 
@@ -88,22 +118,25 @@ def users(
         Device and inode pairs from the inspected tree.
     procfs : Path
         Linux process filesystem.
-    uid : int
-        Owner whose processes are checked.
+    scope : Scope
+        Account and manually reviewed gaps. Observed activity always blocks.
 
     Yields
     ------
     str
-        Reasons to retain a task. Inaccessible processes still need manual
-        review.
+        Activity and unreviewed permission gaps. Exited processes and
+        vanished descriptors are ignored.
     """
     watches = {_watch_identity(identity) for identity in identities}
     if not (procfs / "self/fd").is_dir():
         yield "Process inspection requires procfs"
         return
-    for proc in _owned_processes(procfs, uid):
-        try:
-            if _busy(proc, root, watches) or _mapped(proc, identities):
-                yield f"Process {proc.name} uses {root}"
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
-            continue
+    for proc in _owned_processes(procfs, scope.uid):
+        gaps: set[str] = set()
+        busy = _busy(proc, root, watches, gaps)
+        with _probe(gaps, proc.name):
+            busy = busy or _mapped(proc, identities)
+        if busy:
+            yield f"Process {proc.name} uses {root}"
+        elif gaps and int(proc.name) not in scope.reviewed_pids:
+            yield f"Process inspection incomplete for PID {proc.name}"

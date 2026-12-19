@@ -12,6 +12,7 @@ import datetime as dt
 import functools
 import getpass
 import json
+import logging
 import os
 import sys
 import typing as typ
@@ -26,6 +27,21 @@ from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_remove import withdraw
 from git_donkey.scratch_review import Review
 from git_donkey.scratch_store import Runtime, Task, locked, validated_root
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _event(category: Category, result: str) -> None:
+    """Report the decision without exposing identifiers or credentials."""
+    _LOGGER.info(
+        "Scratch review",
+        extra={
+            "operation": "scratch_review",
+            "category": category.value,
+            "result": result,
+        },
+    )
+
 
 _app = App(name="git scratch", help="Manage scratch tasks and review retention.")
 _OPTIONS = Metadata()
@@ -48,9 +64,13 @@ def _root(root: Path | None) -> Path:
     return validated_root(path)
 
 
-def _runtime() -> Runtime:
+def _runtime(reviewed_pids: tuple[int, ...] = ()) -> Runtime:
     """Capture one observation time and user for each command."""
-    return Runtime(dt.datetime.now(dt.UTC), getpass.getuser(), inspect_tree)
+    return Runtime(
+        dt.datetime.now(dt.UTC),
+        getpass.getuser(),
+        functools.partial(inspect_tree, reviewed_pids=reviewed_pids),
+    )
 
 
 @_app.command(name="create")
@@ -71,6 +91,7 @@ class _Migration(Metadata):
     """Include the sidecar override with creation metadata."""
 
     root: Path | None = None
+    reviewed_pid: tuple[int, ...] = ()
 
 
 _MIGRATION_DEFAULT = _Migration()
@@ -85,7 +106,7 @@ def _migrate(
     options: typ.Annotated[_Migration, Parameter(name="*")] = _MIGRATION_DEFAULT,
 ) -> None:
     """Move one inactive file or directory into a new task."""
-    item = Task(_root(options.root), category, task, _runtime())
+    item = Task(_root(options.root), category, task, _runtime(options.reviewed_pid))
     print(json.dumps(item.create(options, _checkout(), source.absolute())))
 
 
@@ -107,7 +128,7 @@ def _update(
     options: typ.Annotated[_Update, Parameter(name="*")] = _UPDATE_DEFAULT,
 ) -> None:
     """Edit a task or promote it with --to CATEGORY."""
-    item = Task(_root(options.root), category, task, _runtime())
+    item = Task(_root(options.root), category, task, _runtime(options.reviewed_pid))
     print(json.dumps(item.update(options, options.to)))
 
 
@@ -133,6 +154,7 @@ class _Review:
     """Separate preview from item-specific confirmation."""
 
     root: Path | None = None
+    reviewed_pid: tuple[int, ...] = ()
     confirm: str | None = None
     authorize_recovery: bool = False
 
@@ -148,13 +170,14 @@ def _clean(
     options: typ.Annotated[_Review, Parameter(name="*")] = _REVIEW_DEFAULT,
 ) -> None:
     """Preview removal, or attest inactivity and release using --confirm TOKEN."""
-    item = Task(_root(options.root), category, task, _runtime())
+    item = Task(_root(options.root), category, task, _runtime(options.reviewed_pid))
     service = Review(
         functools.partial(scan, runtime=item.runtime),
         item.runtime.now,
         item.runtime.inspect,
         locked,
         withdraw,
+        _event,
     )
     if options.confirm is None:
         result = service.preview(item)

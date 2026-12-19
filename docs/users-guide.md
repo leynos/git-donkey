@@ -63,6 +63,13 @@ writers before migrating or cleaning data. Migration records a best-effort
 snapshot of the source, so ongoing writes can make the captured state
 inconsistent.
 
+A permission error while inspecting a same-user process blocks `migrate`,
+`update` and `clean`. After manually checking that an inaccessible process is
+unrelated, pass `--reviewed-pid PID` to record that review. Repeat the option
+for each process and on every command invocation, including both the cleanup
+preview and confirmation. Recheck each PID before using it again. The option
+does not waive known process activity, and inspection remains best-effort.
+
 Cleanup takes Linux read leases and one descriptor per ordinary file. It
 temporarily clears file write-permission bits before leasing, which blocks
 ordinary unprivileged writers that honour filesystem permissions, including

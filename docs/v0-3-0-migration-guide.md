@@ -45,8 +45,15 @@ active process or review depends on the data, repeat the command with
 Git repositories are retained for manual review, and process inspection is
 best-effort. The tool does not stop processes.
 
+A permission error while inspecting a same-user process blocks `migrate`,
+`update` and `clean`. After manually checking that an inaccessible process is
+unrelated, pass `--reviewed-pid PID` to each affected command invocation. Use
+it on both cleanup preview and confirmation, and recheck each PID every time.
+Known process activity cannot be waived. The check is best-effort and requires
+Linux procfs, including readable `mountinfo`.
+
 ## Compatibility
 
-All commands available in 0.2.0 remain available with their existing names. The
-scratch command adds a separate workflow and does not change the defaults or
-options of existing commands.
+All commands available in 0.2.0 remain available with their existing names and
+defaults. `--reviewed-pid` adds an explicit process-inspection review option to
+`git scratch migrate`, `update` and `clean`.
