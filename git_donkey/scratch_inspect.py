@@ -14,10 +14,11 @@ import stat
 from pathlib import Path
 
 from git_donkey import observability, scratch_process
+from git_donkey.scratch_review import Observation
 
 
 @dataclasses.dataclass(slots=True)
-class Inspection:
+class Inspection(Observation):
     """Bind the cleanup review to one observed tree.
 
     Attributes
@@ -39,18 +40,8 @@ class Inspection:
 
     """
 
-    size: int = 0
-    digest: str = ""
     entries: dict[Path, tuple[int, int]] = dataclasses.field(default_factory=dict)
     contents: dict[Path, bytes] = dataclasses.field(default_factory=dict)
-    git_state: list[str] = dataclasses.field(default_factory=list)
-    hazards: list[str] = dataclasses.field(default_factory=list)
-    publication: list[str] = dataclasses.field(default_factory=list)
-
-    @property
-    def blockers(self) -> list[str]:
-        """All reasons for retaining this tree during cleanup."""
-        return self.hazards + self.publication
 
 
 def _directory_kind(path: Path) -> str:
@@ -132,7 +123,11 @@ def _walk(root: Path, procfs: Path) -> cabc.Iterator[tuple[Path, str]]:
 
 
 def inspect_tree(
-    path: Path, *, procfs: Path = Path("/proc"), uid: int | None = None
+    path: Path,
+    *,
+    procfs: Path = Path("/proc"),
+    uid: int | None = None,
+    reviewed_pids: tuple[int, ...] = (),
 ) -> Inspection:
     """Inspect one task or migration source without modifying it.
 
@@ -144,6 +139,8 @@ def inspect_tree(
         Process filesystem for user and watcher checks.
     uid : int, optional
         User to inspect. Defaults to the current user.
+    reviewed_pids : tuple of int
+        Permission gaps the operator has checked independently.
 
     Returns
     -------
@@ -158,15 +155,21 @@ def inspect_tree(
 
     """
     with observability.get_recorder().span("scratch_inspect"):
-        return _inspect(path.absolute(), procfs, uid)
+        return _inspect(path.absolute(), procfs, uid, reviewed_pids)
 
 
-def _inspect(root: Path, procfs: Path, uid: int | None) -> Inspection:
+def _inspect(
+    root: Path, procfs: Path, uid: int | None, reviewed_pids: tuple[int, ...]
+) -> Inspection:
     """Combine filesystem and process observations at the supplied root."""
     report = _tree(root, procfs)
     identities = set(report.entries.values())
     owner = os.getuid() if uid is None else uid
-    report.hazards.extend(scratch_process.users(root, identities, procfs, owner))
+    report.hazards.extend(
+        scratch_process.users(
+            root, identities, procfs, scratch_process.Scope(owner, reviewed_pids)
+        )
+    )
     return report
 
 

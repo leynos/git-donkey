@@ -41,6 +41,14 @@ before migration or cleanup and resolve uncertainty before authorizing removal.
 Migration captures only a best-effort snapshot. Ongoing writes can make its
 copy inconsistent.
 
+A permission error while inspecting a same-user process blocks `migrate`,
+`update` and `clean`. After manually checking that an inaccessible process is
+unrelated, pass `--reviewed-pid PID` to record that review. Repeat the option
+for each PID and for every invocation. Cleanup requires it on both preview and
+confirmation. Recheck each PID before every use. The option only accounts for
+an inaccessible process. Known activity cannot be waived, and inspection
+remains best-effort.
+
 ## Serialization and removal
 
 Mutating operations for a sidecar serialize on an exclusive lock associated

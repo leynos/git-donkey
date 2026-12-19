@@ -1,10 +1,10 @@
-"""Classify scratch manifests and determine when their retention needs review.
+"""Determine scratch retention, migration eligibility and edit deadlines.
 
-This pure module supplies the rules for the scratch store and review workflow.
-``validate_task`` checks a task identifier. ``validate_manifest`` checks the
-decoded record against its directory and returns a typed ``Manifest``.
-``decide`` reports retention status. It never authorizes removal.
+This module accepts typed observations and performs no filesystem access.
+The manifest adapter handles schema parsing and preservation of unknown keys.
 """
+
+from __future__ import annotations
 
 import dataclasses
 import datetime as dt
@@ -12,58 +12,11 @@ import enum
 import re
 import typing as typ
 
-type Record = dict[str, object]
+if typ.TYPE_CHECKING:
+    from pathlib import PurePath
+
 DEFAULT_HOURS = 48
-
-_TIMESTAMP = re.compile(
-    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|\+00:00)"
-)
-
-
-class Manifest(typ.TypedDict):
-    """Version 1 scratch record returned by ``validate_manifest``.
-
-    Attributes
-    ----------
-    schema_version : int
-        Format version, currently 1.
-    owner : str
-        Person or session responsible for the task.
-    purpose : str
-        Reason for keeping the data.
-    source_repository : str
-        Repository from which the task originated.
-    created_at : str
-        RFC 3339 creation time in UTC.
-    retention : str
-        Retention class corresponding to the category directory.
-    reproducible : bool
-        Whether the task data can be regenerated.
-    expires_at : str, optional
-        RFC 3339 review deadline in UTC.
-    related_issues : list[int], optional
-        Linked issue numbers.
-    related_pull_requests : list[int], optional
-        Linked pull request numbers.
-    provenance : dict[str, object], optional
-        Capture details, including mandatory verification for recovery data.
-    """
-
-    schema_version: typ.Literal[1]
-    owner: str
-    purpose: str
-    source_repository: str
-    created_at: str
-    retention: str
-    reproducible: bool
-    expires_at: typ.NotRequired[str]
-    related_issues: typ.NotRequired[list[int]]
-    related_pull_requests: typ.NotRequired[list[int]]
-    provenance: typ.NotRequired[dict[str, object]]
-
-
-class ManifestError(ValueError):
-    """An invalid manifest value prevents classification of the task."""
+TaskId = typ.NewType("TaskId", str)
 
 
 class Category(enum.StrEnum):
@@ -105,109 +58,23 @@ def validate_task(task: str) -> None:
         raise ValueError(msg)
 
 
-def _require_text(value: object, key: str) -> None:
-    """Reject missing and whitespace-only metadata."""
-    if not isinstance(value, str) or not value.strip():
-        msg = f"{key} must be a non-empty string"
-        raise ManifestError(msg)
+@dataclasses.dataclass(frozen=True, slots=True)
+class Retention:
+    """Supply the validated facts needed to decide whether review is due."""
+
+    category: Category
+    owner: str
+    expires_at: dt.datetime | None
+    reproducible: bool
 
 
-def _timestamp(value: object, key: str) -> dt.datetime:
-    """Reject the non-RFC 3339 forms also accepted by fromisoformat."""
-    msg = f"{key} must be an RFC 3339 UTC timestamp"
-    if not isinstance(value, str) or not _TIMESTAMP.fullmatch(value):
-        raise ManifestError(msg)
-    try:
-        return dt.datetime.fromisoformat(value)
-    except ValueError as exc:
-        raise ManifestError(msg) from exc
-
-
-def _require(message: str, *, condition: bool) -> None:
-    """Preserve the field-specific rejection reason for each failed invariant."""
-    if not condition:
-        raise ManifestError(message)
-
-
-def _positive_number(number: object) -> bool:
-    """Exclude booleans even though Python treats them as integers."""
-    return type(number) is int and number > 0
-
-
-def _validate_references(data: dict[str, object]) -> None:
-    """Require positive issue and pull request numbers where supplied."""
-    for key in ("related_issues", "related_pull_requests"):
-        numbers = data.get(key, [])
-        msg = f"{key} must be a list of positive integers"
-        if not isinstance(numbers, list):
-            raise ManifestError(msg)
-        _require(msg, condition=all(map(_positive_number, numbers)))
-
-
-def _validate_retention(data: dict[str, object], category: Category) -> None:
-    """Check directory agreement and category-specific retention safeguards."""
-    _require(
-        f"Expected retention {category.retention} under {category.value}",
-        condition=data.get("retention") == category.retention,
-    )
-    _require(
-        "reproducible must be a boolean",
-        condition=isinstance(data.get("reproducible"), bool),
-    )
-    if category is Category.CACHE:
-        _require(
-            "Cache data must be reproducible", condition=data["reproducible"] is True
-        )
-    provenance = data.get("provenance", {})
-    if not isinstance(provenance, dict):
-        msg = "provenance must be a table"
-        raise ManifestError(msg)
-    if category is Category.RECOVERY:
-        _require_text(provenance.get("verification"), "provenance.verification")
-
-
-def validate_manifest(data: dict[str, object], category: Category) -> Manifest:
-    """Check a version 1 scratch record against its containing directory.
-
-    Parameters
-    ----------
-    data : dict[str, object]
-        Decoded task manifest.
-    category : Category
-        Directory in which the task resides.
-
-    Returns
-    -------
-    Manifest
-        The checked record, preserving additional TOML fields.
-
-    Raises
-    ------
-    ManifestError
-        If a required field is missing or the metadata is inconsistent.
-    """
-    version = data.get("schema_version")
-    if type(version) is not int or version != 1:
-        msg = "Expected schema_version 1"
-        raise ManifestError(msg)
-    for key in ("owner", "purpose", "source_repository"):
-        _require_text(data.get(key), key)
-    _timestamp(data.get("created_at"), "created_at")
-    if "expires_at" in data:
-        _timestamp(data["expires_at"], "expires_at")
-    _validate_references(data)
-    _validate_retention(data, category)
-    # Every declared field has now been checked, including optional fields.
-    return typ.cast("Manifest", data)
-
-
-def decide(data: Manifest, now: dt.datetime) -> str:
+def decide(data: Retention, now: dt.datetime) -> str:
     """Determine when an item is due for review without authorizing removal.
 
     Parameters
     ----------
-    data : Manifest
-        Validated task manifest.
+    data : Retention
+        Validated retention facts.
     now : datetime.datetime
         Timezone-aware observation time.
 
@@ -216,14 +83,13 @@ def decide(data: Manifest, now: dt.datetime) -> str:
     str
         Retention reason or ``expired`` once review is due.
     """
-    if data["retention"] == "active":
+    if data.category is Category.ACTIVE:
         return "active"
-    if data["retention"] == "cache" and data.get("reproducible") is not True:
+    if data.category is Category.CACHE and not data.reproducible:
         return "not-reproducible"
-    if "expires_at" not in data:
+    if data.expires_at is None:
         return "no-expiry"
-    expiry = _timestamp(data["expires_at"], "expires_at")
-    return "expired" if expiry <= now else "unexpired"
+    return "expired" if data.expires_at <= now else "unexpired"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -265,58 +131,57 @@ class Metadata:
     issue: int | None = None
     pr: int | None = None
 
-    def apply(self, data: Record, category: Category, now: dt.datetime) -> Manifest:
-        """Apply explicit edits and validate the resulting record.
+    def deadline(self, now: dt.datetime, *, creating: bool) -> dt.datetime | None:
+        """Calculate a new expiry only for creation or explicit renewal.
 
         Parameters
         ----------
-        data : Record
-            Working copy of the manifest.
-        category : Category
-            Intended destination.
         now : datetime.datetime
-            UTC origin for the requested lifetime.
+            UTC observation time.
+        creating : bool
+            Whether this is the initial edit.
 
         Returns
         -------
-        Manifest
-            Validated version of the edited data.
+        datetime.datetime or None
+            New deadline, or None to preserve any existing deadline.
 
         Raises
         ------
         ValueError
-            If the request or task is unsafe or invalid.
+            For a negative requested lifetime.
         """
-        data["retention"] = category.retention
-        for key in ("owner", "purpose", "reproducible"):
-            value = getattr(self, key)
-            if value is not None:
-                data[key] = value
-        if self.issue is not None:
-            data["related_issues"] = [self.issue]
-        if self.pr is not None:
-            data["related_pull_requests"] = [self.pr]
-        self._lifetime(data, now)
-        self._provenance(data)
-        return validate_manifest(data, category)
+        if self.hours is None and not creating:
+            return None
+        hours = DEFAULT_HOURS if self.hours is None else self.hours
+        if hours < 0:
+            msg = "Lifetime cannot be negative"
+            raise ValueError(msg)
+        return now + dt.timedelta(hours=hours)
 
-    def _lifetime(self, data: Record, now: dt.datetime) -> None:
-        """Apply the default once and reset expiry only on explicit renewal."""
-        if self.hours is not None or "created_at" not in data:
-            hours = DEFAULT_HOURS if self.hours is None else self.hours
-            if hours < 0:
-                msg = "Lifetime cannot be negative"
-                raise ValueError(msg)
-            data["expires_at"] = (now + dt.timedelta(hours=hours)).isoformat()
-        data.setdefault("created_at", now.isoformat())
 
-    def _provenance(self, data: Record) -> None:
-        """Merge supplied verification details without losing other provenance."""
-        for key in ("verification", "capture", "source_ref", "source_commit"):
-            value = getattr(self, key)
-            if value is not None:
-                table = typ.cast("Record", data.setdefault("provenance", {}))
-                table[key] = value
+def validate_source(source: PurePath, root: PurePath, repo: PurePath) -> None:
+    """Keep manifests, sidecars and the source checkout in place.
+
+    Parameters
+    ----------
+    source, root, repo : pathlib.PurePath
+        Absolute migration source, sidecar and checkout paths.
+
+    Raises
+    ------
+    ValueError
+        If moving this source would capture a protected location.
+    """
+    if source.name == "scratch.toml":
+        msg = "Cannot migrate an existing manifest"
+        raise ValueError(msg)
+    if source.is_relative_to(root) or root.is_relative_to(source):
+        msg = "Cannot migrate from or around the sidecar"
+        raise ValueError(msg)
+    if repo.is_relative_to(source):
+        msg = "Cannot migrate the checkout or a parent"
+        raise ValueError(msg)
 
 
 def check_promotion(source: Category) -> None:

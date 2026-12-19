@@ -5,7 +5,9 @@ Check the JSON reports against the manifests, payloads and migration sources
 that survive each operation.
 """
 
+import collections.abc as cabc
 import datetime as dt
+import functools
 import json
 import tomllib
 import typing as typ
@@ -15,6 +17,7 @@ import pytest
 import tomli_w
 from git import Repo
 
+from git_donkey import scratch
 from git_donkey.scratch import main
 
 
@@ -22,6 +25,12 @@ from git_donkey.scratch import main
 def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Start in a subdirectory so placement must use Git discovery."""
     monkeypatch.delenv("WORKTREE_PATH", raising=False)
+    procfs = tmp_path / "proc"
+    (procfs / "self/fd").mkdir(parents=True)
+    (procfs / "self/mountinfo").touch()
+    monkeypatch.setattr(
+        scratch, "inspect_tree", functools.partial(scratch.inspect_tree, procfs=procfs)
+    )
     repo = tmp_path / "checkout"
     Repo.init(repo).close()
     nested = repo / "src"
@@ -279,3 +288,52 @@ def test_edit_preserves_expiry(
     data = tomllib.loads((checkout / "experiments/demo/scratch.toml").read_text())
     assert data["expires_at"] == created["expires_at"], "Keep the original deadline"
     assert data["purpose"] == "new", "Apply the requested metadata edit"
+
+
+def test_overflow(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Distinguish an out-of-range lifetime from malformed input."""
+    with pytest.raises(SystemExit) as failure:
+        main([
+            "create",
+            "experiments",
+            "overflow",
+            "--purpose",
+            "test",
+            "--hours",
+            str(10**15),
+        ])
+    assert failure.value.code == 1, "Report a command failure"
+    assert json.loads(capsys.readouterr().err)["error_kind"] == "overflow", (
+        "Identify overflow"
+    )
+    assert not checkout.exists(), "Fail before creating the sidecar"
+
+
+def test_incomplete_process_review(
+    checkout: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An opaque process needs manual review and cannot hide observed use."""
+    proc = checkout.parent / "proc/124"
+    (proc / "fd").mkdir(parents=True)
+    (proc / "maps").touch()
+    original = Path.iterdir
+
+    def denied(path: Path) -> cabc.Iterator[Path]:
+        """Simulate an inaccessible descriptor directory."""
+        if path == proc / "fd":
+            raise PermissionError
+        return original(path)
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    _run(capsys, "create", "experiments", "demo", "--purpose", "try", "--hours", "0")
+    args = ["clean", "experiments", "demo"]
+    report = _run(capsys, *args)
+    assert report["token"] is None, report
+    assert "124" in str(report["blockers"]), report
+    assert _run(capsys, *args, "--reviewed-pid", "124")["token"], (
+        "Allow a reviewed inspection gap"
+    )
+    (proc / "cwd").symlink_to(checkout / "experiments/demo")
+    assert _run(capsys, *args, "--reviewed-pid", "124")["token"] is None, (
+        "Known activity always blocks"
+    )

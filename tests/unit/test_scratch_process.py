@@ -7,6 +7,8 @@ and inotify records. These tests need no live watcher or privileged user.
 import os
 from pathlib import Path
 
+import pytest
+
 from git_donkey import scratch_process as processes
 
 
@@ -28,10 +30,16 @@ def test_process_owner_and_cwd(tmp_path: Path) -> None:
     (proc / "cwd").symlink_to(root)
     (proc / "maps").touch()
     uid = os.getuid()
-    assert list(processes.users(root, set(), procfs, uid)), "Task owner"
-    assert not list(processes.users(root, set(), procfs, uid + 1)), "Another user"
+    assert list(processes.users(root, set(), procfs, processes.Scope(uid))), (
+        "Task owner"
+    )
+    assert not list(processes.users(root, set(), procfs, processes.Scope(uid + 1))), (
+        "Another user"
+    )
     (proc / "cwd").unlink()
-    assert not list(processes.users(root, set(), procfs, uid)), "Exited process"
+    assert not list(processes.users(root, set(), procfs, processes.Scope(uid))), (
+        "Exited process"
+    )
 
 
 def test_inotify_owner(tmp_path: Path) -> None:
@@ -45,5 +53,38 @@ def test_inotify_owner(tmp_path: Path) -> None:
     (proc / "fdinfo/5").write_text("inotify wd:1 ino:fa sdev:800002 mask:fff\n")
     for major, matches in ((8, True), (9, False)):
         watch = {(os.makedev(major, 2), 0xFA)}
-        owners = processes.users(tmp_path / "task", watch, tmp_path, os.getuid())
+        owners = processes.users(
+            tmp_path / "task", watch, tmp_path, processes.Scope(os.getuid())
+        )
         assert bool(list(owners)) == matches, "Match both device and inode"
+
+
+@pytest.mark.parametrize("target", ["cwd", "fd", "fdinfo", "maps"])
+def test_permission_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """Report each denied observation unless that PID has been reviewed."""
+    proc = tmp_path / "321"
+    (proc / "fd").mkdir(parents=True)
+    (tmp_path / "self").symlink_to(proc)
+    (proc / "fd/4").symlink_to("anon_inode:inotify")
+    (proc / "fdinfo").mkdir()
+    (proc / "fdinfo/4").touch()
+    (proc / "maps").touch()
+    method = "readlink" if target in {"cwd", "fd"} else "read_bytes"
+    original = getattr(Path, method)
+
+    def limited(path: Path) -> object:
+        """Deny one part of the process snapshot."""
+        if target in path.parts:
+            raise PermissionError
+        return original(path)
+
+    monkeypatch.setattr(Path, method, limited)
+    args = (tmp_path / "task", set(), tmp_path)
+    assert any(
+        "321" in note for note in processes.users(*args, processes.Scope(os.getuid()))
+    ), target
+    assert not list(processes.users(*args, processes.Scope(os.getuid(), (321,)))), (
+        target
+    )

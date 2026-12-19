@@ -18,13 +18,14 @@ from pathlib import Path
 
 import tomli_w
 
+from git_donkey.scratch_manifest import Manifest, apply, retention, validate_manifest
 from git_donkey.scratch_policy import (
     Category,
-    Manifest,
     Metadata,
+    Retention,
     check_blockers,
     check_promotion,
-    validate_manifest,
+    validate_source,
     validate_task,
 )
 
@@ -109,19 +110,6 @@ class Runtime:
     inspect: cabc.Callable[[Path], Inspection]
 
 
-def _validate_source(source: Path, root: Path, repo: Path) -> None:
-    """Keep manifests, sidecars and the source checkout in place."""
-    if source.name == _MANIFEST:
-        msg = "Cannot migrate an existing manifest"
-        raise ValueError(msg)
-    if source.is_relative_to(root) or root.is_relative_to(source):
-        msg = "Cannot migrate from or around the sidecar"
-        raise ValueError(msg)
-    if repo.is_relative_to(source):
-        msg = "Cannot migrate the checkout or a parent"
-        raise ValueError(msg)
-
-
 @dataclasses.dataclass(frozen=True, slots=True)
 class Task:
     """A single named item in a sidecar, with no glob expansion.
@@ -184,6 +172,16 @@ class Task:
         data = tomllib.loads(manifest.read_text(encoding="utf-8"))
         return validate_manifest(data, self.category)
 
+    def retention(self) -> Retention:
+        """Read the typed review facts for this item.
+
+        Returns
+        -------
+        Retention
+            Validated owner, deadline and category policy inputs.
+        """
+        return retention(self.read(), self.category)
+
     def _report(self, data: Manifest) -> Record:
         """Return paths and retention details without exposing arbitrary metadata."""
         return {
@@ -236,11 +234,11 @@ class Task:
             "owner": self.runtime.owner,
             "reproducible": False,
         }
-        manifest = metadata.apply(data, self.category, self.runtime.now)
+        manifest = apply(metadata, data, self.category, self.runtime.now)
         root = validated_root(self.root)
         if source is not None:
             source = source.absolute()
-            _validate_source(source, root, repo.absolute())
+            validate_source(source, root, repo.absolute())
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         with locked(root):
             if source is not None:
@@ -291,7 +289,7 @@ class Task:
         """
         target = dataclasses.replace(self, category=to or self.category)
         with locked(self.root):
-            data = metadata.apply(dict(self.read()), target.category, self.runtime.now)
+            data = apply(metadata, dict(self.read()), target.category, self.runtime.now)
             self._promote(target, data)
             return target._report(data)
 
