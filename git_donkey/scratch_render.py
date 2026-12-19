@@ -13,7 +13,7 @@ from git import GitError
 from git_donkey.scratch_inspect import explain
 from git_donkey.scratch_manifest import Manifest
 from git_donkey.scratch_review import RecoveryAuthorizationError
-from git_donkey.scratch_store import Task
+from git_donkey.scratch_store import MoveRefusedError, Task
 
 
 def _report(item: Task, path: Path, data: Manifest) -> dict[str, object]:
@@ -69,9 +69,11 @@ def _error_kind(exc: Exception) -> str:
 
 def _diagnostic(exc: Exception) -> dict[str, str]:
     """Explain a domain refusal using the command's option spelling."""
-    message = (
-        "Recovery removal requires --authorize-recovery"
-        if isinstance(exc, RecoveryAuthorizationError)
-        else str(exc)
-    )
+    match exc:
+        case RecoveryAuthorizationError():
+            message = "Recovery removal requires --authorize-recovery"
+        case MoveRefusedError():
+            message = ", ".join(explain(exc.source, exc.reasons))
+        case _:
+            message = str(exc)
     return {"error": message, "error_kind": _error_kind(exc)}

@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 
 from git_donkey import observability
-from git_donkey.scratch_inspect import Inspection, inspect_tree
+from git_donkey.scratch_inspect import Inspection, inspect_source
 from git_donkey.scratch_policy import Category
 from git_donkey.scratch_remove import withdraw
 
@@ -48,4 +48,4 @@ def _inspect(
 ) -> Inspection:
     """Record inspection duration independently of the read adapter."""
     with observability.get_recorder().span("scratch_inspect"):
-        return inspect_tree(path, procfs=procfs, uid=uid, reviewed_pids=reviewed_pids)
+        return inspect_source(path, procfs=procfs, uid=uid, reviewed_pids=reviewed_pids)

@@ -1,6 +1,6 @@
 """Protect verified scratch payloads against ordinary concurrent writers.
 
-The permission and lease context retains all descriptors
+The permission and lease context used by scratch_remove retains descriptors
 until the last unlink and restores modes on files left after a failure.
 """
 

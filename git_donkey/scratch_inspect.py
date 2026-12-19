@@ -1,8 +1,8 @@
 """Read-only filesystem and process observations for scratch retirement.
 
 ``classify`` identifies migration sources. ``inspect_tree`` fingerprints their
-contents and collects process blockers from ``scratch_process``. The
-``scratch_review`` module consumes the resulting ``Inspection``.
+contents. The source probe combines Git policy with process observations.
+The ``scratch_review`` module consumes the resulting ``Inspection``.
 """
 
 import collections.abc as cabc
@@ -14,7 +14,7 @@ import stat
 from pathlib import Path
 
 from git_donkey import scratch_process
-from git_donkey.scratch_policy import Blocker, BlockerKind
+from git_donkey.scratch_policy import Blocker, BlockerKind, git_blocker
 from git_donkey.scratch_review import Observation
 
 
@@ -86,17 +86,6 @@ def classify(path: Path) -> str:
     return "special"
 
 
-def _note_git(path: Path, kind: str, report: Inspection, root: Path) -> None:
-    """Never execute Git in an untrusted tree or infer publication from refs."""
-    if kind == "worktree" or (path / "worktrees").exists():
-        reason = Blocker(BlockerKind.WORKTREE, str(path.relative_to(root)))
-        report.hazards.append(reason)
-    else:
-        reason = Blocker(BlockerKind.PUBLICATION, str(path.relative_to(root)))
-        report.publication.append(reason)
-    report.git_state.append(reason)
-
-
 def _mounts(procfs: Path) -> set[Path]:
     """Include same-device bind mounts omitted by the portable mount probe."""
     table = procfs / "self/mountinfo"
@@ -123,7 +112,7 @@ def _walk(root: Path, procfs: Path) -> cabc.Iterator[tuple[Path, str]]:
         pending.extend(sorted(path.iterdir(), reverse=True))
 
 
-def inspect_tree(
+def inspect_source(
     path: Path,
     *,
     procfs: Path,
@@ -156,7 +145,16 @@ def inspect_tree(
 
     """
     root = path.absolute()
-    report = _tree(root, procfs)
+    report, repositories = inspect_tree(root, procfs)
+    for entry in repositories:
+        reason = git_blocker(
+            entry.reference, linked=entry.linked, registrations=entry.registrations
+        )
+        report.git_state.append(reason)
+        if reason.kind is BlockerKind.WORKTREE:
+            report.hazards.append(reason)
+        else:
+            report.publication.append(reason)
     identities = set(report.entries.values())
     report.hazards.extend(
         scratch_process.users(
@@ -166,8 +164,36 @@ def inspect_tree(
     return report
 
 
-def _tree(root: Path, procfs: Path) -> Inspection:
-    """Return blockers and a fingerprint that survives quarantine renames."""
+@dataclasses.dataclass(frozen=True, slots=True)
+class _GitEntry:
+    """Record the Git markers found during traversal."""
+
+    reference: str
+    linked: bool
+    registrations: bool
+
+
+def inspect_tree(root: Path, procfs: Path) -> tuple[Inspection, list[_GitEntry]]:
+    """Observe tree contents and Git markers without applying Git policy.
+
+    Parameters
+    ----------
+    root : Path
+        Absolute path to inspect.
+    procfs : Path
+        Process filesystem containing the mount table.
+
+    Returns
+    -------
+    tuple
+        Filesystem observations and relative Git marker facts.
+
+    Raises
+    ------
+    OSError
+        If traversal or fingerprinting fails.
+    """
+    repositories = []
     report = Inspection()
     digest = hashlib.sha256()
     for entry, kind in _walk(root, procfs):
@@ -177,7 +203,13 @@ def _tree(root: Path, procfs: Path) -> Inspection:
             )
             continue
         if kind in {"worktree", "repository"}:
-            _note_git(entry, kind, report, root)
+            repositories.append(
+                _GitEntry(
+                    str(entry.relative_to(root)),
+                    kind == "worktree",
+                    (entry / "worktrees").exists(),
+                )
+            )
         info = entry.lstat()
         report.entries[entry] = (info.st_dev, info.st_ino)
         digest.update(os.fsencode(entry.relative_to(root)) + b"\0")
@@ -192,7 +224,7 @@ def _tree(root: Path, procfs: Path) -> Inspection:
                 report.contents[entry] = content
                 digest.update(content)
     report.digest = digest.hexdigest()
-    return report
+    return report, repositories
 
 
 def _no_links(name: Path, flags: int) -> int:

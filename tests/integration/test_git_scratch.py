@@ -180,7 +180,7 @@ def test_preview_is_bound_to_contents(
     preview = run_scratch(*args)
     task = checkout / "cache/demo"
     (task / "extra").touch()
-    refuse("Blocked or changed candidate: []", *args, "--confirm", preview["token"])
+    refuse("Blocked or changed candidate", *args, "--confirm", preview["token"])
     (checkout / "loose").touch()
     assert run_scratch("audit")["unclassified"], "loose data must be visible"
     assert not run_scratch(*args)["token"], "loose data blocks authorization"
@@ -228,7 +228,7 @@ def test_unexpired_experiment(
     assert review["token"] is None, "A live experiment cannot be released"
     assert "unexpired" in review["blockers"], "The preview must explain retention"
     refuse(
-        "Blocked or changed candidate: ['unexpired']",
+        "Blocked or changed candidate: unexpired",
         *args,
         "--confirm",
         "unreviewed",
@@ -285,7 +285,7 @@ def test_migration_with_symlink(checkout: Path, refuse: _Refuse) -> None:
     link = source / "link"
     link.symlink_to(checkout.parent)
     refuse(
-        str([f"Unsafe entry or mount at {link}"]),
+        f"Unsafe entry or mount at {link}",
         "migrate",
         "evidence",
         "gate",
@@ -429,7 +429,7 @@ def test_identity_projection(
         "Use consistent absolute paths"
     )
     refuse(
-        "Blocked or changed candidate: []",
+        "Blocked or changed candidate",
         "clean",
         *args,
         "--root",

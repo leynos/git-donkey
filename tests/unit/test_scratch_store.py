@@ -82,8 +82,9 @@ def test_migration_blockers(task: store.Task) -> None:
     )
     runtime = dataclasses.replace(_RUNTIME, inspect=lambda _: result)
     candidate = dataclasses.replace(task, runtime=runtime)
-    with pytest.raises(ValueError, match="Process 123 uses"):
+    with pytest.raises(store.MoveRefusedError) as failure:
         store.create(candidate, _DETAILS, task.root.parent / "checkout", source)
+    assert failure.value.reasons == result.hazards, "Retain the typed observation"
     result.hazards.pop()
     store.create(candidate, _DETAILS, task.root.parent / "checkout", source)
     assert (task.resolve_path() / source.name).is_dir(), "Move intact Git data"
@@ -211,12 +212,15 @@ def test_metadata_only_gap(task: store.Task) -> None:
         _RUNTIME,
         inspect=lambda _: Inspection(hazards=[Blocker(BlockerKind.INCOMPLETE, "123")]),
     )
-    with pytest.raises(ValueError, match="incomplete for PID 123"):
+    with pytest.raises(store.MoveRefusedError) as failure:
         store.update(
             dataclasses.replace(task, runtime=runtime),
             Metadata(purpose="changed"),
             None,
         )
+    assert failure.value.reasons == [Blocker(BlockerKind.INCOMPLETE, "123")], (
+        "Preserve the PID"
+    )
     assert task.read() == original, "Refusal must preserve the manifest"
 
 

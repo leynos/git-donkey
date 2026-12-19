@@ -10,17 +10,14 @@ from __future__ import annotations
 import dataclasses
 import fcntl
 import os
-import tempfile
-import tomllib
 import typing as typ
 from contextlib import contextmanager
 from pathlib import Path
 
-import tomli_w
-
-from git_donkey.scratch_inspect import explain
-from git_donkey.scratch_manifest import Manifest, apply, retention, validate_manifest
+from git_donkey.scratch_manifest import Manifest, apply, retention
+from git_donkey.scratch_persistence import _MANIFEST, ManifestIO, _direct
 from git_donkey.scratch_policy import (
+    Blocker,
     Category,
     Metadata,
     MoveBlockedError,
@@ -41,14 +38,6 @@ if typ.TYPE_CHECKING:
     from git_donkey.scratch_inspect import Inspection
 
 type Record = dict[str, object]
-_MANIFEST = "scratch.toml"
-
-
-def _direct(path: Path) -> None:
-    """Reject redirected sidecar components, including dangling links."""
-    if path.is_symlink() or path.resolve() != path:
-        msg = f"Refusing redirected path {path}"
-        raise ValueError(msg)
 
 
 def validated_root(root: Path) -> Path:
@@ -121,62 +110,6 @@ class Runtime:
     rename: cabc.Callable[[Path, Path], object] = Path.rename
 
 
-def _read(path: Path, category: Category) -> Manifest:
-    """Load the selected manifest without following redirections."""
-    manifest = path / _MANIFEST
-    _direct(manifest)
-    if not manifest.is_file():
-        msg = f"Missing regular manifest at {manifest}"
-        raise ValueError(msg)
-    data = tomllib.loads(manifest.read_text(encoding="utf-8"))
-    return validate_manifest(data, category)
-
-
-def _exclusive(path: Path, data: Manifest) -> None:
-    """Remove only a partial manifest that this call created."""
-    manifest = path / _MANIFEST
-    stream = manifest.open("xb")
-    try:
-        with stream:
-            tomli_w.dump(data, stream)
-    except (OSError, ValueError):
-        manifest.unlink(missing_ok=True)
-        raise
-
-
-def _replace(path: Path, data: Manifest) -> None:
-    """Make the atomic replacement the last fallible installation step."""
-    pending = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path, delete=False) as stream:
-            pending = Path(stream.name)
-            tomli_w.dump(data, stream)
-        pending.replace(path / _MANIFEST)
-    except (OSError, ValueError):
-        if pending is not None:
-            pending.unlink(missing_ok=True)
-        raise
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class ManifestIO:
-    """Supply the manifest operations used under the sidecar lock.
-
-    Attributes
-    ----------
-    read : callable
-        Load and validate a task by directory and category.
-    replace : callable
-        Atomically install an updated manifest at a task directory.
-    install : callable
-        Create a new manifest exclusively and remove partial writes.
-    """
-
-    read: cabc.Callable[[Path, Category], Manifest] = _read
-    replace: cabc.Callable[[Path, Manifest], None] = _replace
-    install: cabc.Callable[[Path, Manifest], None] = _exclusive
-
-
 @dataclasses.dataclass(frozen=True, slots=True)
 class Task:
     """A single named item in a sidecar, with no glob expansion.
@@ -199,7 +132,7 @@ class Task:
     category: Category
     name: str
     runtime: Runtime
-    io: ManifestIO = ManifestIO()
+    io: ManifestIO = dataclasses.field(default_factory=ManifestIO)
 
     def __post_init__(self) -> None:
         """Reject invalid components before exposing a logical identifier."""
@@ -413,6 +346,16 @@ def _promote(task: Task, target: Task, data: Manifest) -> None:
         raise
 
 
+class MoveRefusedError(ValueError):
+    """Attach the inspected source to a typed policy refusal."""
+
+    def __init__(self, source: Path, reasons: list[Blocker]) -> None:
+        """Preserve the observations for rendering by the caller."""
+        super().__init__("Move refused")
+        self.source = source
+        self.reasons = reasons
+
+
 def check_move(source: Path, inspect: cabc.Callable[[Path], Inspection]) -> None:
     """Check a best-effort activity snapshot before moving a source intact.
 
@@ -425,6 +368,8 @@ def check_move(source: Path, inspect: cabc.Callable[[Path], Inspection]) -> None
 
     Raises
     ------
+    MoveRefusedError
+        If the inspection identifies an active dependency.
     ValueError
         If the request or task is unsafe or invalid.
     OSError
@@ -435,4 +380,4 @@ def check_move(source: Path, inspect: cabc.Callable[[Path], Inspection]) -> None
     try:
         check_blockers(hazards)
     except MoveBlockedError as exc:
-        raise ValueError(explain(source, hazards)) from exc
+        raise MoveRefusedError(source, hazards) from exc
