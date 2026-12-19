@@ -9321,13 +9321,15 @@ can run.
 
 The Git adapters implementing the `WheresatRefReader` and `WheresatRefWriter`
 ports. The protocols live in the pure :mod:`git_donkey.wheresat_ports` module.
-`run_git_wheresat` constructs the read-only reader for a parent cache question,
-and constructs the writer only when a fetch, boundary retention, or record
-refresh requires one. A cache hit, a `--no-fetch` cache miss, and a read-only
-run with no parent or write request therefore hold no object that can write; a
-run that may fetch after a cache miss constructs a writer for that fetch.
-Record refresh reaches its own injected `StackRecordRefresher` port and is
-never a method of the ref writer.
+`run_git_wheresat` constructs the read-only reader for a parent cache question.
+A cache hit or a `--no-fetch` cache miss does not construct a writer for the
+fetch; a later record refresh or boundary-retention write can still require its
+own writer. The record refresher and ref writer are constructed independently
+and only when their write is needed. A read-only run with no parent or write
+request therefore holds no object that can write; a run that may fetch after a
+cache miss constructs a ref writer for that fetch. Record refresh reaches its
+own injected `StackRecordRefresher` port and is never a method of the ref
+writer.
 
 ```python
 class WheresatRefReader(typ.Protocol):
@@ -10921,19 +10923,22 @@ port and that cache reads live on the writer.
   `ParentHeadRefs` carries the reader and a writer factory, and
   `fetch_parent_head` consults the reader before any fetch or `--no-fetch`
   decision and calls the factory only when a fetch is actually needed.
-  `WheresatDependencies` accepts an optional `ref_reader` factory beside
-  `ref_writer` and `record_writer`, and `_fetch_parent_head` returns a writer
-  created by the fetch so a later retention or record step reuses it. A cache
-  hit, a `--no-fetch` cache miss, or a read-only run without a parent now
-  requests no write capability. `test_wheresat_command_writes` adds command
-  cases for a cache hit and a `--no-fetch` cache miss with no other write
-  requested; `test_wheresat_writes` pins the same lazy-writer contract for the
-  fetch unit. Because the added wiring took `wheresat.py` past Pylint's
-  800-line module limit, `WheresatDependencies` moved to the pure
-  `wheresat_dependencies` module and is re-exported from `wheresat`; it is
-  covered by the `_PURE_MODULES` import guard. A documented Skylos exception
-  records that `GitWheresatRefReader.cached_pull_request_head` is reached
-  through the protocol-typed `ParentHeadRefs.reader`.
+  `WheresatDependencies` accepts optional `ref_reader`, `ref_writer`, and
+  `record_writer` factories, and `_fetch_parent_head` returns a ref writer
+  created by the fetch so a later retention step reuses it. A cache hit, a
+  `--no-fetch` cache miss, or a read-only run without a parent constructs no
+  writer for the fetch; a later record refresh or boundary-retention write can
+  still require its own writer, with the record refresher and ref writer
+  constructed independently and only when their write is needed.
+  `test_wheresat_command_writes` adds command cases for a cache hit and a
+  `--no-fetch` cache miss with no other write requested; `test_wheresat_writes`
+  pins the same lazy-writer contract for the fetch unit. Because the added
+  wiring took `wheresat.py` past Pylint's 800-line module limit,
+  `WheresatDependencies` moved to the pure `wheresat_dependencies` module and
+  is re-exported from `wheresat`; it is covered by the `_PURE_MODULES` import
+  guard. A documented Skylos exception records that
+  `GitWheresatRefReader.cached_pull_request_head` is reached through the
+  protocol-typed `ParentHeadRefs.reader`.
 - **Birth-record documentation distinguishes remote-qualified and remote-only
   bases.** `docs/default-base-and-pull-modes.md`, `docs/stack-records.md`, and
   the earlier Decision log entry now state that a remote-qualified base such as
@@ -11071,6 +11076,11 @@ closes the others and also repairs a hosted CodeScene finding.
   9.39 after round nine added `sweep_outcome`; extracting the
   disposition-grouping helper `_branches_with` restored local and hosted
   CodeScene code health to 10.00 without changing behaviour.
+- **No-writer claims are qualified.** The `wheresat_refs` interface paragraph
+  and the round-eight summary now state that a cache hit or `--no-fetch` cache
+  miss constructs no writer for the fetch, while a later record refresh or
+  boundary-retention write can still require its own writer. The record
+  refresher and ref writer remain distinct and independently lazy.
 - **Validation.** Full sequential local gates pass on CPython 3.13.13:
   `make build`, `make check-fmt`, `make spelling`, `make markdownlint` (32
   files, 0 issues), `make nixie`, `make test-workflow-contracts`, `make lint`
