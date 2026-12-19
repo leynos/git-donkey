@@ -57,7 +57,19 @@ def validate_task(task: str) -> None:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class Retention:
-    """Supply the validated facts needed to decide whether review is due."""
+    """Supply the validated facts needed to decide whether review is due.
+
+    Attributes
+    ----------
+    category : Category
+        Directory that determines the retention rules.
+    owner : str
+        Person or session responsible for the task.
+    expires_at : datetime.datetime or None
+        Review deadline, or None when no deadline is recorded.
+    reproducible : bool
+        Whether a cache can be regenerated without unique data.
+    """
 
     category: Category
     owner: str
@@ -171,7 +183,17 @@ class Metadata:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class Source:
-    """Describe protected locations relative to a proposed migration."""
+    """Describe protected locations relative to a proposed migration.
+
+    Attributes
+    ----------
+    is_manifest : bool
+        Whether the source is itself a scratch manifest.
+    overlaps_sidecar : bool
+        Whether the source contains, equals or lies inside the sidecar.
+    contains_checkout : bool
+        Whether moving the source would also move the checkout.
+    """
 
     is_manifest: bool
     overlaps_sidecar: bool
@@ -237,7 +259,16 @@ class BlockerKind(enum.Enum):
 
 
 class Blocker(typ.NamedTuple):
-    """Record a reason with an optional relative entry, PID or retention code."""
+    """Record a reason with an optional relative entry, PID or retention code.
+
+    Attributes
+    ----------
+    kind : BlockerKind
+        Reason the operation needs attention.
+    reference : str
+        Relative entry name, process ID or retention code for this kind.
+        Empty when the reason applies without a specific reference.
+    """
 
     kind: BlockerKind
     reference: str = ""

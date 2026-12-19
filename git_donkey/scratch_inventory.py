@@ -39,7 +39,8 @@ def scan(root: Path, now: dt.datetime, reader: Reader) -> Inventory:
         If a directory or task cannot be read.
     """
     result = Inventory()
-    if not validated_root(root).exists():
+    root = validated_root(root)
+    if not root.exists():
         return result
     for path in sorted(root.iterdir()):
         if path.name == "README.md" and path.is_file(follow_symlinks=False):

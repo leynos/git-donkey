@@ -35,8 +35,9 @@ these as `git <subcommand>` when `git-<subcommand>` is available on the `PATH`.
 `git scratch` keeps task data together in a visible sibling directory. The
 default root is `${WORKTREE_PATH}.scratch` when `WORKTREE_PATH` is set, or the
 current repository path with `.scratch` appended. Pass `--root PATH` to
-override it. The tool records each task in `scratch.toml` and prints its expiry
-when created. The default lifetime is 48 hours.
+override it. Relative paths may include `..`. The tool rejects symlinks even
+before a `..` component. The tool records each task in `scratch.toml` and
+prints its expiry when created. The default lifetime is 48 hours.
 
 ```shell
 git scratch create experiments issue-42-probe \
@@ -85,7 +86,8 @@ or set-group-ID bits are refused. On normal errors, permissions are restored
 for retained files. Abrupt termination can leave retained files read-only. This
 protection assumes writers cannot deliberately change permissions or replace
 paths. Stop writers and inspect the sidecar again after a failed cleanup.
-Command failures are reported as JSON on standard error. The `error_kind` field
+Invalid command syntax produces a Cyclopts diagnostic and exit status 2.
+Operational failures produce JSON on standard error. The `error_kind` field
 distinguishes safety refusals, filesystem errors, Git errors and arithmetic
 overflow. The `error` string describes the refusal, including any observed
 dependencies that block migration or removal.

@@ -13,15 +13,19 @@ import functools
 import os
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from syrupy.assertion import SnapshotAssertion
 
+from git_donkey import scratch_persistence as persistence
 from git_donkey import scratch_store as store
 from git_donkey.scratch_inspect import Inspection
 from git_donkey.scratch_inventory import scan
 from git_donkey.scratch_policy import Blocker, BlockerKind, Category, Metadata
+from git_donkey.scratch_render import _diagnostic
 from git_donkey.scratch_token import confirmation
 
 _NOW = dt.datetime(2026, 12, 19, tzinfo=dt.UTC)
@@ -311,3 +315,68 @@ def test_failed_migration(task: store.Task) -> None:
         store.create(candidate, _DETAILS, task.root.parent / "repo", source)
     assert source.exists(), "Keep the original payload"
     assert not task.resolve_path().exists(), "Remove the incomplete task"
+
+
+def test_redirected_manifest(task: store.Task) -> None:
+    """Reject an external manifest even when its contents are valid."""
+    store.create(task, _DETAILS, task.root.parent)
+    manifest = task.resolve_path() / "scratch.toml"
+    outside = manifest.rename(task.root.parent / "external.toml")
+    manifest.symlink_to(outside)
+    with pytest.raises(ValueError, match="Refusing redirected path"):
+        task.read()
+    inventory = scan(
+        task.root, _NOW, functools.partial(store.Task, runtime=task.runtime)
+    )
+    assert not inventory.tasks, "Do not classify the redirected manifest"
+    assert inventory.unclassified == [task.identifier], "Surface the unclassified item"
+    with pytest.raises(ValueError, match="Refusing redirected path"):
+        store.update(task, _DETAILS, None)
+    assert manifest.is_symlink(), "Do not replace an external reference"
+
+
+def test_failed_replacement_cleanup(task: store.Task) -> None:
+    """A failed write preserves the original and discards the temporary file."""
+    store.create(task, _DETAILS, task.root.parent)
+    path = task.resolve_path()
+    manifest = path / "scratch.toml"
+    before = manifest.read_bytes()
+    with (
+        mock.patch.object(
+            persistence.tomli_w, "dump", side_effect=OSError("write failed")
+        ),
+        pytest.raises(OSError, match="write failed"),
+    ):
+        store.update(task, Metadata(purpose="changed"), None)
+    assert manifest.read_bytes() == before, "Preserve the previous version"
+    assert list(path.iterdir()) == [manifest], "Remove all staging files"
+
+
+def test_failed_exclusive_cleanup(task: store.Task) -> None:
+    """Exclusive creation must remove its own incomplete manifest after failure."""
+    with (
+        mock.patch.object(
+            persistence.tomli_w, "dump", side_effect=OSError("write failed")
+        ),
+        pytest.raises(OSError, match="write failed"),
+    ):
+        store.create(task, _DETAILS, task.root.parent)
+    assert not task.resolve_path().exists(), "Remove the partial manifest and directory"
+
+
+@pytest.mark.parametrize("dangling", [True, False])
+def test_parent_after_link(tmp_path: Path, *, dangling: bool) -> None:
+    """Normalizing parent components must never hide a redirected ancestor."""
+    link = tmp_path / "alias"
+    link.symlink_to(tmp_path / "missing" if dangling else tmp_path)
+    with pytest.raises(ValueError, match="Refusing redirected path"):
+        store.validated_root(link / ".." / "scratch")
+
+
+def test_migration_diagnostic(snapshot: SnapshotAssertion) -> None:
+    """Render multiple reasons in observation order at the CLI boundary."""
+    reasons = [Blocker(BlockerKind.PROCESS, "123"), Blocker(BlockerKind.UNSAFE, "link")]
+    error = store.MoveRefusedError(Path("/payload"), reasons)
+    assert _diagnostic(error) == snapshot, (
+        "Render all reasons without Python list syntax"
+    )

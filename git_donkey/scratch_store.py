@@ -59,8 +59,14 @@ def validated_root(root: Path) -> Path:
         If a path component redirects access.
     """
     path = root.absolute()
-    _direct(path)
-    return path
+    # Check before collapsing parents so that alias/.. cannot hide a link.
+    for component in (*reversed(path.parents), path):
+        if component.is_symlink():
+            msg = f"Refusing redirected path {path}"
+            raise ValueError(msg)
+    normalized = Path(os.path.normpath(path))
+    _direct(normalized)
+    return normalized
 
 
 @contextmanager
@@ -140,7 +146,13 @@ class Task:
 
     @property
     def identifier(self) -> TaskId:
-        """The category-qualified task name within this sidecar."""
+        """Identify the task within this sidecar.
+
+        Returns
+        -------
+        TaskId
+            Category and task name separated by a slash.
+        """
         return TaskId(f"{self.category.value}/{self.name}")
 
     def resolve_path(self) -> Path:
@@ -347,7 +359,15 @@ def _promote(task: Task, target: Task, data: Manifest) -> None:
 
 
 class MoveRefusedError(ValueError):
-    """Attach the inspected source to a typed policy refusal."""
+    """Attach the inspected source to a typed policy refusal.
+
+    Attributes
+    ----------
+    source : Path
+        Location that cannot be moved or updated.
+    reasons : list of Blocker
+        Dependencies and inspection gaps observed at that location.
+    """
 
     def __init__(self, source: Path, reasons: list[Blocker]) -> None:
         """Preserve the observations for rendering by the caller."""

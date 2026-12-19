@@ -31,7 +31,8 @@ migration and cleanup. See [scratch retention](scratch-retention-policy.md) for
 authorization, locking, process inspection and quarantine decisions. Linux
 procfs, including readable `mountinfo`, is required for process checks.
 
-The CLI emits JSON errors on standard error. Each error includes an
+Cyclopts reports parsing failures with its own diagnostic and exit status 2.
+The CLI emits JSON on standard error for operational failures. Each includes an
 `error_kind` of `refusal`, `io`, `git` or `overflow`, allowing callers to
 distinguish a safety refusal from an operational failure.
 
