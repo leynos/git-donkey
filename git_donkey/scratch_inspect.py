@@ -28,6 +28,8 @@ class Inspection:
         Fingerprint of names, identities, metadata and file contents.
     entries : dict[Path, tuple[int, int]]
         Absolute names mapped to the device and inode approved for removal.
+    contents : dict[Path, bytes]
+        SHA-256 digests to compare under file leases before unlinking.
     git_state : list[str]
         Git checkouts and databases requiring separate publication checks.
     blockers : list[str]
@@ -39,6 +41,7 @@ class Inspection:
     size: int = 0
     digest: str = ""
     entries: dict[Path, tuple[int, int]] = dataclasses.field(default_factory=dict)
+    contents: dict[Path, bytes] = dataclasses.field(default_factory=dict)
     git_state: list[str] = dataclasses.field(default_factory=list)
     blockers: list[str] = dataclasses.field(default_factory=list)
 
@@ -168,7 +171,9 @@ def _tree(root: Path) -> Inspection:
         if stat.S_ISREG(info.st_mode):
             report.size += info.st_size
             with os.fdopen(_no_links(entry, os.O_RDONLY), "rb") as stream:
-                digest.update(hashlib.file_digest(stream, "sha256").digest())
+                content = hashlib.file_digest(stream, "sha256").digest()
+                report.contents[entry] = content
+                digest.update(content)
     report.digest = digest.hexdigest()
     return report
 

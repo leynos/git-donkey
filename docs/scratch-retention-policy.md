@@ -44,8 +44,18 @@ Mutating operations for a sidecar serialize on an exclusive lock associated
 with the sidecar root. Cleanup moves the reviewed candidate into a private
 quarantine location before verifying it against the preview. The tool removes
 it only when the quarantined tree still matches the reviewed identity and
-content. A mismatch is retained for investigation. This prevents a concurrent
-write from adding unreviewed content to a deletion after preview.
+content. A mismatch is retained for investigation. The directory lock
+coordinates participating commands. It cannot stop unrelated applications
+writing data.
+
+Before unlinking, the adapter takes a Linux read lease on each regular file and
+verifies the contents again while holding the leases. It checks each lease
+immediately before unlinking and closes the descriptors on exit. A writer,
+unavailable lease support or insufficient file descriptors can block cleanup. A
+late failure may leave a partially removed task. Re-inventory the sidecar
+before attempting further cleanup. Keep unrelated writers stopped throughout
+removal. The lock and leases do not make directory operations atomic against
+another process deliberately replacing paths.
 
 The quarantine is an internal safety measure. It does not change the command
 interface or turn expiry into deletion authority. Recovery authorization and

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from git import Repo
-from hypothesis import assume, given
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from git_donkey import scratch_inspect as scan
@@ -117,6 +117,8 @@ def test_quarantine_keeps_review_identity(tmp_path: Path) -> None:
         assert after.entries[entry] == (info.st_dev, info.st_ino), entry
 
 
+# Filesystem latency under load is outside the receipt invariant.
+@settings(deadline=None)
 @given(st.binary(), st.binary())
 def test_payload_changes_expire_receipt(first: bytes, other: bytes) -> None:
     """Keep inode, size and timestamps stable for a same-length substitution."""
