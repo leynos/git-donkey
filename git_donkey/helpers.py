@@ -18,7 +18,13 @@ import sys
 import typing as typ
 from pathlib import Path
 
-from git import GitCommandError, InvalidGitRepositoryError, NoSuchPathError, Repo
+from git import (
+    GitCommandError,
+    InvalidGitRepositoryError,
+    NoSuchPathError,
+    Remote,
+    Repo,
+)
 
 from git_donkey import fetch_refspec, incoming_outgoing_policy
 
@@ -254,7 +260,7 @@ def _configured_remote_names(repo: Repo) -> list[str]:
     return [remote.name for remote in repo.remotes]
 
 
-def _base_not_found_message(repo: Repo, base_branch: str, remote: str) -> str:
+def _base_not_found_message(repo: Repo, base_branch: str, remote: str | None) -> str:
     """Explain a base that names neither a branch nor a commit.
 
     A base that is already remote-qualified or canonical is named once; only a
@@ -268,8 +274,8 @@ def _base_not_found_message(repo: Repo, base_branch: str, remote: str) -> str:
         already remote-qualified.
     base_branch : str
         The base supplied by the caller.
-    remote : str
-        Principal remote name reported alongside a bare branch name.
+    remote : str | None
+        Principal remote name or ``None`` for a local-only collection.
 
     Returns
     -------
@@ -278,6 +284,8 @@ def _base_not_found_message(repo: Repo, base_branch: str, remote: str) -> str:
         that was also checked.
 
     """
+    if remote is None:
+        return f"local base '{base_branch}' not found"
     if base_branch.startswith("refs/") or (
         incoming_outgoing_policy.remote_name_for_ref(
             _configured_remote_names(repo), base_branch
@@ -295,9 +303,9 @@ def _local_branch_exists(repo: Repo, branch: str) -> bool:
     return _ref_exists(repo, f"refs/heads/{branch}")
 
 
-def _remote_branch_exists(repo: Repo, remote: str, branch: str) -> bool:
+def _remote_branch_exists(repo: Repo, remote: str | None, branch: str) -> bool:
     """Return True if the remote branch exists."""
-    return _ref_exists(repo, f"refs/remotes/{remote}/{branch}")
+    return remote is not None and _ref_exists(repo, f"refs/remotes/{remote}/{branch}")
 
 
 def _ensure_local_tracking_branch(
@@ -319,12 +327,17 @@ def _ensure_local_tracking_branch(
     repo.git.branch("--track", branch, f"{remote}/{branch}")
 
 
+def _first_remote(repo: Repo) -> Remote | None:
+    """Select the same configured remote for fetches and bare layout naming."""
+    return next(iter(repo.remotes), None)
+
+
 def _first_remote_name(repo: Repo, prefix: str) -> str:
     """Return the first configured remote name."""
-    try:
-        return repo.remotes[0].name
-    except IndexError:
+    remote = _first_remote(repo)
+    if remote is None:
         _die(prefix, "no remotes configured", 2)
+    return remote.name
 
 
 def _read_fetch_refspecs(repo: Repo, remote: str) -> list[str]:

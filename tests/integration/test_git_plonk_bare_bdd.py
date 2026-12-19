@@ -153,6 +153,7 @@ def _collection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> BarePlonkScenario:
     """Build a collection with one session worktree and one donkey worktree."""
+    monkeypatch.setenv("HOME", str(tmp_path))
     _local_path, remote_path = _setup_repo(tmp_path)
     container_path = tmp_path / "container"
     _bare_repo, session_path = bare_collection(
@@ -167,7 +168,9 @@ def _collection(
     return BarePlonkScenario(
         bare_path=container_path / "bare.git",
         session_path=session_path,
-        donkey_path=container_path / "bare.worktrees" / _DONKEY_BRANCH,
+        donkey_path=tmp_path
+        / ".local/state/git-donkey/worktrees/remote.worktrees"
+        / _DONKEY_BRANCH,
     )
 
 

@@ -50,26 +50,27 @@ The worktrees root is chosen in this order:
    value is resolved against the anchor, and a leading `~` is expanded by Git.
 2. For a repository with a main worktree, the `<main>.worktrees` sibling of
    that worktree. This is unchanged.
-3. For a bare repository, the `<name>.worktrees` sibling of the bare directory,
-   with a trailing `.git` dropped from the name first.
+3. For a bare repository,
+   `~/.local/state/git-donkey/worktrees/{repo_remote_name}.worktrees`. The name
+   is the final path component of the first remote URL, with `.git` removed. If
+   that is unavailable, the name of the parent directory of the bare `.git`
+   directory is used. Name collisions are accepted for now.
 
 Table 1 shows the default root each arrangement produces.
 
-| Anchor directory            | Kind          | Default worktrees root        |
-| --------------------------- | ------------- | ----------------------------- |
-| `~/src/demo`                | Main worktree | `~/src/demo.worktrees`        |
-| `~/src/demo.git`            | Bare          | `~/src/demo.worktrees`        |
-| `<container>/bare.git`      | Bare          | `<container>/bare.worktrees`  |
-| `<container>/.bare`         | Bare          | `<container>/.bare.worktrees` |
-| `<container>` (bare `.git`) | Bare          | `<container>.worktrees`       |
+| Anchor directory       | Kind          | Default worktrees root                                             |
+| ---------------------- | ------------- | ------------------------------------------------------------------ |
+| `~/src/demo`           | Main worktree | `~/src/demo.worktrees`                                             |
+| `<container>/bare.git` | Bare          | `~/.local/state/git-donkey/worktrees/{repo_remote_name}.worktrees` |
+| `<container>/.bare`    | Bare          | `~/.local/state/git-donkey/worktrees/{repo_remote_name}.worktrees` |
+| `<container>/.git`     | Bare          | `~/.local/state/git-donkey/worktrees/{repo_remote_name}.worktrees` |
 
 _Table 1: Default worktrees root for each repository arrangement._
 
 ## Why a bare repository gets a separate root
 
-The root is not the directory a session manager already fills. In a Lody
-collection, donkey worktrees go to `<container>/bare.worktrees/<branch>`, and
-never to `<container>/worktrees/`.
+For a Lody collection, `git donkey` creates worktrees under the user's local
+state directory, outside the collection's `worktrees/` directory.
 
 `git plonk` decides scope by path alone: every worktree Git lists under the
 root is in scope, whoever created it. That rule is recorded in the
@@ -80,11 +81,10 @@ its marker reached trunk, and `git plonk --soft` would delete generated
 directories from sessions that are still running. A separate root makes those
 worktrees unreachable without adding a provenance check.
 
-The root stays beside the bare repository, inside the collection's container. A
-host that grants a tool access by container, or that provisions inherited
-permissions on it, therefore treats donkey worktrees like the collection's
-other checkouts. Setting `donkey.worktreesRoot` to a directory outside the
-container gives that up.
+The bare-repository default is user-local state, outside the collection's
+container. Hosts that grant access by container may therefore need an explicit
+`donkey.worktreesRoot` inside the container. That setting remains the way to
+place donkey worktrees beside the repository.
 
 ## Configuration
 
@@ -114,13 +114,12 @@ updates no `refs/remotes/<remote>/*` ref, so a branch that exists on the remote
 looks absent, and `git donkey` would create a fresh branch from the default
 where it should have tracked the remote one.
 
-`git donkey` therefore refuses, with exit status 2, a principal remote that has
-no `remote.<name>.fetch` value, and prints the command that adds the
-conventional refspec. It does not add the refspec itself: changing how a
-repository fetches is a decision for its owner, and a session manager may
-maintain that configuration. The check applies to every layout, because the
-hazard does not depend on the repository being bare. `git plonk` is unaffected,
-since it fetches the default branch through an explicit refspec.
+`git donkey` therefore refuses, with exit status 2, a configured principal
+remote that has no `remote.<name>.fetch` value, and prints the command that
+adds the conventional refspec. It does not add the refspec itself. A bare
+repository with no remotes instead uses local `HEAD` or an explicit base and
+does not fetch or pull. `git plonk` still requires a remote and fetches the
+default branch through an explicit refspec.
 
 ## Consequences
 

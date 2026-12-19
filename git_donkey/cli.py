@@ -48,9 +48,11 @@ if typ.TYPE_CHECKING:
 _donkey_app = App(
     name="git donkey",
     help=(
-        "Create a linked worktree at ../{repo}.worktrees/{branch}, or under "
-        "donkey.worktreesRoot when that is configured, branching from "
-        "the first remote's default branch or an explicit base. A base may be "
+        "Create a linked worktree at ../{repo}.worktrees/{branch}. Bare "
+        "collections use ~/.local/state/git-donkey/worktrees/{repo}.worktrees/"
+        "{branch}. donkey.worktreesRoot overrides either default. Branch from "
+        "the first remote's default branch, the bare HEAD without a remote, "
+        "or an explicit base. A base may be "
         "a local branch name, '.', a remote-qualified branch such as "
         "origin/main, a tag, or any revision Git resolves to a commit. Fetches "
         "the first remote without pulling by default. --pull-rebase or "

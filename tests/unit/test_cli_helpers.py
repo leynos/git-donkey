@@ -192,3 +192,17 @@ def test_print_error_uses_the_donkey_emoji_for_its_own_prefix(
     assert capsys.readouterr().err == "git-donkey: 💀 the branch is missing\n", (
         "git-donkey's prefix must select its default emoji"
     )
+
+
+@pytest.mark.parametrize(
+    ("base", "remote", "expected"),
+    [
+        ("other", None, "EXPLICIT"),
+        (".", "upstream", "EXPLICIT"),
+        (None, None, "ANCHOR"),
+        (None, "upstream", "REMOTE"),
+    ],
+)
+def test_base_source(base: str | None, remote: str | None, expected: str) -> None:
+    """Only omitted bases consult the presence of a remote."""
+    assert donkey._choose_base(base, remote).name == expected, "Select a base source"

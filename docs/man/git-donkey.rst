@@ -21,21 +21,29 @@ DESCRIPTION
 Create a linked worktree at ``../{repo}.worktrees/{branch}``, a sibling of the
 main worktree.
 In a bare repository, whose checkouts are all linked worktrees, the worktree is
-created beside the bare directory instead, at ``{name}.worktrees/{branch}``
-with a trailing ``.git`` dropped from the directory name.
+created at ``~/.local/state/git-donkey/worktrees/{repo_remote_name}.worktrees/{branch}``.
+The name is the final component of the first remote URL with ``.git`` removed.
+When no remote URL is available, the parent directory name of the bare
+``.git`` directory is used, or ``.git`` if that name is unavailable. Name
+collisions are accepted for now.
 The ``donkey.worktreesRoot`` Git configuration value replaces either
 directory; a relative value is resolved against the main worktree or the bare
 repository.
-Use the default branch advertised by the first configured remote as the base,
-or supply an explicit base: a branch name, ``.`` for the branch checked out in
+Run the command from a checkout on a branch. A detached caller exits with
+status 2, including when invoked directly in the bare directory.
+With a remote, the base defaults to the first configured remote's advertised
+default branch. Alternatively, supply an explicit base: a branch name, ``.`` for the branch checked out in
 the calling working directory including when called from a linked worktree, a
 remote-qualified branch such as ``origin/main``, a tag, or any revision Git
 resolves to a commit.
 The default branch need not be named ``main``, and the remote need not be
 named ``origin``.
-The command fetches the first configured remote before resolving an explicit
-base; a ref belonging to another configured remote is resolved as that fetch
-left it.
+When a remote is configured, the command fetches the first configured remote
+before resolving an explicit base; a ref belonging to another configured
+remote is resolved as that fetch left it. A bare repository without remotes
+uses its local ``HEAD`` as the default base, or the supplied explicit base,
+without fetching. Without a remote, ``--pull-rebase`` and ``--pull-ff``
+exit with status 2 before creating a worktree. ``--no-pull`` still succeeds.
 Reuse an existing local or remote branch rather than create it again.
 
 An explicit base is interpreted in this order: a fully qualified ``refs/``
@@ -48,11 +56,12 @@ resolves the value to a commit.
 Revision expressions resolve in the calling checkout, including when it is a
 linked worktree.
 
-The command fetches remote references but does not pull, rebase, or prompt by
-default. Unpublished local commits and uncommitted changes in the primary
-checkout are not used as the implicit base. When no remote advertises a
-default branch, the command fails and asks for an explicit base rather than
-falling back to a local ``main``.
+By default the command does not pull, rebase, or prompt. When a remote is
+configured, it fetches remote references. The implicit remote base excludes
+unpublished local commits and uncommitted changes. If the first configured
+remote advertises no default branch, supply an explicit base.
+Without a remote, an attached linked worktree can use the commit of a
+detached bare ``HEAD`` as its default base.
 
 An existing worktree path or a branch checked out elsewhere is a conflict.
 
@@ -67,7 +76,9 @@ BRANCH_NAME
     Branch to check out in the new worktree.
 
 ORIGIN_BRANCH
-    Base for the new branch; defaults to the first remote's default branch.
+    Base for the new branch. Defaults to the first configured remote's
+    default branch or, in a bare repository without remotes, its local
+    ``HEAD``.
     Accepts a local branch name, ``.`` for the calling branch, a
     remote-qualified branch such as ``origin/main``, a tag, or any revision
     Git resolves to a commit. A local branch name takes precedence over the
@@ -84,13 +95,13 @@ ORIGIN_BRANCH
 
 --no-pull
     Do not update the local base. This is the default and remains supported
-    for compatibility; remote references are still fetched.
+    for compatibility. The command still fetches when a remote is configured.
 
 These three options are mutually exclusive. A declined prompt, or a
 non-interactive terminal, skips the update. An approved update runs only in
 the worktree holding the selected local base; when that branch is not checked
 out, the command fails rather than updating an unrelated primary checkout.
-With an omitted base, the new branch still starts at the fetched remote
+With a remote and an omitted base, the new branch starts at the fetched remote
 commit even when an approved update moves the local default branch. Supply
 the local base explicitly, or use ``.``, to include local commits.
 A base qualified by the principal remote, such as ``origin/main``, updates
