@@ -10683,3 +10683,8 @@ sequentially on CPython 3.13.13 (`UV_PYTHON=3.13`): `make build`, `check-fmt`,
 (interrogate 100.0%, pylint 10.00/10 on both configs, pyscn clean, skylos
 passed), `typecheck`, `test` (2020 passed, 48 snapshots), and `crosshair` (all
 nine confirmation points confirmed over all paths).
+
+The original-issue reassessment also corrected the oversized-window text in
+`docs/squash-restack-boundary-recovery.md`: it now describes the prefix clause's
+`INDETERMINATE` answer and the gate's worst-answer clause precedence, rather
+than claiming the gate always reports the unavailable-prefix diagnostic.

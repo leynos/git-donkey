@@ -206,21 +206,25 @@ boundary under evaluation.
    because the combined patch identifier differs from `a`; each prefix's
    per-path before-and-after states (mode and blob, from Git's raw diff) are
    therefore compared with the landing's changes. A prefix that makes the
-   landing's exact change to a path fails the gate; a prefix that overlaps a
-   landed path in any other way is `INDETERMINATE` unless it starts from the
-   state the landing produced, because the evidence cannot establish that the
-   range is safe; a prefix touching only disjoint paths passes. The prefix
-   check is bounded by the run's `--heuristic-window`, because it costs a diff,
-   a patch identifier and a raw diff per position: a range longer than the
-   window is not scanned, and the gate answers `INDETERMINATE` reporting that
-   the prefix comparison was unavailable, without naming the window or claiming
-   whether the window or a scan fault left the range unscanned, rather than
-   treating an unscanned range as clear. Missing path evidence is likewise
-   `INDETERMINATE`. `FAILED` when any check finds landed work inside the
-   proposed replay range; `INDETERMINATE` when `PARENT_HEAD` or `LANDED` is
-   unknown, when a comparison was never made, or when a prefix overlaps a
-   landed path in a way the evidence cannot show safe. The gate still cannot
-   prove the suffix contains only child work, its patch comparison is still not
+   landing's exact change to a path fails the clause; a prefix that overlaps a
+   landed path in any other way makes the clause `INDETERMINATE` unless it
+   starts from the state the landing produced, because the evidence cannot
+   establish that the range is safe; a prefix touching only disjoint paths
+   passes. The prefix check is bounded by the run's `--heuristic-window`,
+   because it costs a diff, a patch identifier and a raw diff per position: a
+   range longer than the window is not scanned, and the prefix clause answers
+   `INDETERMINATE` with the unavailable-prefix diagnostic, without naming the
+   window or claiming whether the window or a scan fault left the range
+   unscanned, rather than treating an unscanned range as clear. Missing path
+   evidence is likewise `INDETERMINATE` in that clause. The gate combines its
+   clauses by the worse answer: `FAILED` when any clause finds landed work
+   inside the proposed replay range, and otherwise `INDETERMINATE` when
+   `PARENT_HEAD` or `LANDED` is unknown, when a comparison — including an
+   unscanned prefix comparison — was never made, or when a prefix overlaps a
+   landed path in a way the evidence cannot show safe. The reported outcome and
+   detail are the deciding clause's, so another failing or indeterminate clause
+   can decide them and supply the detail. The gate still cannot prove the
+   suffix contains only child work, its patch comparison is still not
    injective, and a content match still names a commit without deciding that
    the commit is the boundary. Those are why it is one gate among eight rather
    than the whole answer.
