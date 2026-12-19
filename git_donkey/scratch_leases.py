@@ -1,11 +1,12 @@
 """Protect verified scratch payloads against ordinary concurrent writers.
 
-The withdrawal adapter supplies an exit stack that retains all descriptors
+The permission and lease context retains all descriptors
 until the last unlink and restores modes on files left after a failure.
 """
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
 import os
@@ -14,7 +15,7 @@ import stat
 import typing as typ
 
 if typ.TYPE_CHECKING:
-    import contextlib
+    import collections.abc as cabc
     from pathlib import Path
 
     from git_donkey.scratch_inspect import Inspection
@@ -42,13 +43,8 @@ def check_identity(path: Path, info: os.stat_result, current: Inspection) -> Non
         raise ValueError(msg)
 
 
-def _restore_mode(fd: int, mode: int) -> None:
-    """Restore retained files through the original descriptor on failure."""
-    if os.fstat(fd).st_nlink:
-        os.fchmod(fd, mode)
-
-
-def _exclude_writes(fd: int, stack: contextlib.ExitStack) -> None:
+@contextlib.contextmanager
+def _temporarily_clear_write_bits(fd: int) -> cabc.Generator[None]:
     """Exclude ordinary opens even if the kernel later expires a lease."""
     info = os.fstat(fd)
     mode = stat.S_IMODE(info.st_mode)
@@ -57,23 +53,29 @@ def _exclude_writes(fd: int, stack: contextlib.ExitStack) -> None:
         raise ValueError(msg)
     if mode & 0o222:
         os.fchmod(fd, mode & ~0o222)
-        stack.callback(_restore_mode, fd, mode)
+    try:
+        yield
+    finally:
+        if mode & 0o222 and os.fstat(fd).st_nlink:
+            os.fchmod(fd, mode)
 
 
-def lease_files(current: Inspection, stack: contextlib.ExitStack) -> dict[Path, int]:
-    """Recheck bytes under Linux read leases before removing any file.
+@contextlib.contextmanager
+def make_read_only_and_lease(current: Inspection) -> cabc.Generator[dict[Path, int]]:
+    """Clear write permissions and hold read leases through withdrawal.
+
+    Context exit restores original modes on retained files through the
+    verified descriptors, including when a later lease or unlink fails.
 
     Parameters
     ----------
     current : Inspection
         Approved payload identities and digests.
-    stack : contextlib.ExitStack
-        Descriptor and mode cleanup for this withdrawal.
 
-    Returns
-    -------
+    Yields
+    ------
     dict
-        Leased descriptors keyed by path.
+        Leased descriptors keyed by path, valid only within the context.
 
     Raises
     ------
@@ -82,22 +84,28 @@ def lease_files(current: Inspection, stack: contextlib.ExitStack) -> dict[Path, 
     OSError
         If an open, mode change or lease fails.
     """
-    leases = {}
-    for path, digest in current.contents.items():
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        stream = stack.enter_context(os.fdopen(fd, "rb"))
-        check_identity(path, os.fstat(fd), current)
-        _exclude_writes(fd, stack)
-        # SIGIO would terminate a CLI by default. Route notifications to
-        # the normally ignored SIGURG on this descriptor alone. Check the
-        # kernel's lease state synchronously before every unlink.
-        fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)
-        fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
-        if hashlib.file_digest(stream, "sha256").digest() != digest:
-            msg = f"Task changed after isolation at {path}"
-            raise ValueError(msg)
-        leases[path] = fd
-    return leases
+    with contextlib.ExitStack() as stack:
+        leases = {}
+        for path, digest in current.contents.items():
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            stream = stack.enter_context(os.fdopen(fd, "rb"))
+            check_identity(path, os.fstat(fd), current)
+            stack.enter_context(_temporarily_clear_write_bits(fd))
+            _acquire_read_lease(fd)
+            if hashlib.file_digest(stream, "sha256").digest() != digest:
+                msg = f"Task changed after isolation at {path}"
+                raise ValueError(msg)
+            leases[path] = fd
+        yield leases
+
+
+def _acquire_read_lease(fd: int) -> None:
+    """Use a descriptor-local notification signal and check breaks synchronously."""
+    # SIGIO would terminate a CLI by default. Route notifications to
+    # the normally ignored SIGURG on this descriptor alone. Check the
+    # kernel's lease state synchronously before every unlink.
+    fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)
+    fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
 
 
 def check_lease(path: Path, leases: dict[Path, int]) -> None:

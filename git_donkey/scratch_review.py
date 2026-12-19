@@ -149,7 +149,7 @@ def _preview(
     confirm: cabc.Callable[[str], str],
 ) -> Preview:
     """Issue a receipt token only for an unblocked expired item."""
-    blockers = observation.blockers
+    blockers = [*observation.blockers]
     if inventory.unclassified:
         blockers.append("Unclassified paths in sidecar")
     if item.reason != "expired":
@@ -164,9 +164,9 @@ def _preview(
         reproducible=item.reproducible,
         reason=item.reason,
         size=observation.size,
-        git_state=observation.git_state,
+        git_state=observation.git_state.copy(),
         blockers=blockers,
-        unclassified=inventory.unclassified,
+        unclassified=inventory.unclassified.copy(),
         token=token,
     )
 

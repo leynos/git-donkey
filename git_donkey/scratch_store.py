@@ -216,6 +216,8 @@ class Task:
         ------
         ValueError
             If the request or task is unsafe or invalid.
+        OSError
+            If the manifest cannot be read.
         """
         return self.io.read(self.resolve_path(), self.category)
 
@@ -226,6 +228,13 @@ class Task:
         -------
         Retention
             Validated owner, deadline and category policy inputs.
+
+        Raises
+        ------
+        OSError
+            If the manifest cannot be read.
+        ValueError
+            If the location or retention data is invalid.
         """
         return retention(self.read(), self.category)
 

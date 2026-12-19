@@ -7,8 +7,8 @@ that survive each operation.
 
 import collections.abc as cabc
 import datetime as dt
-import functools
 import json
+import os
 import tomllib
 import typing as typ
 from pathlib import Path
@@ -28,9 +28,7 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     procfs = tmp_path / "proc"
     (procfs / "self/fd").mkdir(parents=True)
     (procfs / "self/mountinfo").touch()
-    monkeypatch.setattr(
-        scratch, "inspect_tree", functools.partial(scratch.inspect_tree, procfs=procfs)
-    )
+    monkeypatch.setattr(scratch, "_process_context", lambda: (procfs, os.getuid()))
     repo = tmp_path / "checkout"
     Repo.init(repo).close()
     nested = repo / "src"
@@ -316,15 +314,19 @@ def test_incomplete_process_review(
     proc = checkout.parent / "proc/124"
     (proc / "fd").mkdir(parents=True)
     (proc / "maps").touch()
-    original = Path.iterdir
 
-    def denied(path: Path) -> cabc.Iterator[Path]:
+    class DeniedProc(Path):
         """Simulate an inaccessible descriptor directory."""
-        if path == proc / "fd":
-            raise PermissionError
-        return original(path)
 
-    monkeypatch.setattr(Path, "iterdir", denied)
+        def iterdir(self) -> cabc.Generator[typ.Self]:
+            """Deny listing this PID's descriptors only."""
+            if self == proc / "fd":
+                raise PermissionError
+            yield from super().iterdir()
+
+    monkeypatch.setattr(
+        scratch, "_process_context", lambda: (DeniedProc(proc.parent), os.getuid())
+    )
     _run(capsys, "create", "experiments", "demo", "--purpose", "try", "--hours", "0")
     args = ["clean", "experiments", "demo"]
     report = _run(capsys, *args)
