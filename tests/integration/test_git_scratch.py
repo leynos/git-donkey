@@ -486,8 +486,22 @@ def test_parent_root(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None
         ],
         inputs=_inputs(checkout.parent / "proc"),
     )
-    record = json.loads(capsys.readouterr().out)
+    streams = capsys.readouterr()
+    record = json.loads(streams.out)
     expected = checkout.parent / "project.scratch"
+    directory = expected / "evidence/gate"
+    report = {
+        "sidecar": str(expected),
+        "category": "evidence",
+        "path": str(directory),
+        "manifest": str(directory / "scratch.toml"),
+        "retention": "evidence",
+        "expires_at": "2026-01-03T00:00:00+00:00",
+    }
+    assert streams.out == json.dumps(report) + "\n", (
+        "Print the complete creation report"
+    )
+    assert not streams.err, "Successful creation is quiet on stderr"
     assert record["sidecar"] == str(expected), "Report a normalized path"
     assert (expected / "evidence/gate/scratch.toml").is_file(), (
         "Write to the reported directory"
@@ -500,3 +514,24 @@ def test_parser_failure(capsys: pytest.CaptureFixture[str]) -> None:
         main(["create", "experiments", "demo", "--unknown"])
     assert failure.value.code == _USAGE_ERROR, "Report invalid usage"
     assert "--unknown" in capsys.readouterr().err, "Identify the unsupported option"
+
+
+@pytest.mark.parametrize("kind", ["file", "directory"])
+def test_git_entry_migration(checkout: Path, refuse: _Refuse, kind: str) -> None:
+    """Do not separate a checkout from its administrative entry."""
+    entry = checkout.parent / "other/.git"
+    entry.parent.mkdir()
+    if kind == "file":
+        entry.write_text("gitdir: ../administration\n")
+    else:
+        Repo.init(entry.parent).close()
+    refuse(
+        f"Git worktree registration at {entry}",
+        "migrate",
+        "evidence",
+        "gate",
+        str(entry),
+        "--purpose",
+        "test",
+    )
+    assert entry.exists(), "Keep the checkout connected"

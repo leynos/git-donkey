@@ -111,29 +111,30 @@ def test_failed_promotion(task: store.Task) -> None:
     assert task.read() == original, "The original item must remain readable"
 
 
+def _check_exclusion(root: Path) -> None:
+    """Probe an independent lock description without blocking."""
+    with contextlib.ExitStack() as stack:
+        fd = os.open(root, os.O_RDONLY)
+        stack.callback(os.close, fd)
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def test_update_lock(task: store.Task) -> None:
     """A competing writer cannot lock the root during read or installation."""
     store.create(task, _DETAILS, task.root.parent)
     original = task.io
     stages = []
 
-    def check_exclusion() -> None:
-        """Probe an independent lock description without blocking."""
-        with contextlib.ExitStack() as stack:
-            fd = os.open(task.root, os.O_RDONLY)
-            stack.callback(os.close, fd)
-            with pytest.raises(BlockingIOError):
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
     def read(path: Path, category: Category) -> store.Manifest:
         """Check exclusion when taking the snapshot."""
-        check_exclusion()
+        _check_exclusion(task.root)
         stages.append("read")
         return original.read(path, category)
 
     def replace(path: Path, data: store.Manifest) -> None:
         """Check exclusion after the rename."""
-        check_exclusion()
+        _check_exclusion(task.root)
         stages.append("replace")
         original.replace(path, data)
 
@@ -235,15 +236,16 @@ def test_write_ports(task: store.Task) -> None:
     moves: list[tuple[Path, Path]] = []
 
     @contextlib.contextmanager
-    def lock(root: Path) -> cabc.Iterator[None]:
+    def lock(root: Path) -> cabc.Iterator[int]:
         """Record the scope of each transaction."""
         locks.append(root)
-        with store.locked(root):
-            yield
+        with store.locked(root) as fd:
+            yield fd
 
     def rename(source: Path, target: Path) -> None:
         """Observe each move before delegating to the filesystem."""
-        moves.append((source, target))
+        _check_exclusion(task.root)
+        moves.append((source.resolve(), target.resolve()))
         source.rename(target)
 
     runtime = dataclasses.replace(task.runtime, lock=lock, rename=rename)
@@ -271,7 +273,7 @@ def test_initial_manifest_port(task: store.Task) -> None:
 
     def install(path: Path, data: store.Manifest) -> None:
         """Record the directory and persist the supplied manifest."""
-        writes.append(path)
+        writes.append(path.resolve())
         task.io.install(path, data)
 
     candidate = dataclasses.replace(
@@ -381,3 +383,60 @@ def test_migration_diagnostic(snapshot: SnapshotAssertion) -> None:
     assert _diagnostic(error) == snapshot, (
         "Render all reasons without Python list syntax"
     )
+
+
+def test_checkout_alias(task: store.Task) -> None:
+    """A lexical alias cannot allow migrating the physical checkout."""
+    checkout = task.root.parent / "real/project"
+    checkout.mkdir(parents=True)
+    alias = task.root.parent / "alias"
+    alias.symlink_to(checkout.parent)
+    with pytest.raises(ValueError, match="Cannot migrate the checkout"):
+        store.create(task, _DETAILS, alias / "project", checkout)
+    assert checkout.is_dir(), "Leave the physical checkout untouched"
+
+
+def test_install_keeps_verified_directory(task: store.Task) -> None:
+    """A category switch cannot redirect the initial manifest or migrated payload."""
+    source = task.root.parent / "payload"
+    source.touch()
+    category = task.verify_path().parent
+    original = task.root / "original"
+    other = task.root.parent / "other"
+    (other / task.name).mkdir(parents=True)
+
+    def switch(path: Path, data: store.Manifest) -> None:
+        """Change the category name after the new directory has been opened."""
+        category.rename(original)
+        category.symlink_to(other)
+        task.io.install(path, data)
+
+    candidate = dataclasses.replace(
+        task, io=dataclasses.replace(task.io, install=switch)
+    )
+    store.create(candidate, _DETAILS, task.root.parent / "repo", source)
+    assert not list((other / task.name).iterdir()), "Do not touch the substitution"
+    assert (original / task.name / "scratch.toml").is_file(), "Pin the manifest"
+    assert (original / task.name / source.name).is_file(), "Pin the payload"
+
+
+def test_promotion_keeps_verified_directory(task: store.Task) -> None:
+    """Replace the original manifest even if the category is renamed mid-edit."""
+    store.create(task, _DETAILS, task.root.parent)
+    category = task.root / Category.EVIDENCE.value
+    original = task.root / "original"
+    other = task.root.parent / "other"
+    (other / task.name).mkdir(parents=True)
+
+    def switch(path: Path, data: store.Manifest) -> None:
+        """Substitute the category immediately before manifest replacement."""
+        category.rename(original)
+        category.symlink_to(other)
+        task.io.replace(path, data)
+
+    candidate = dataclasses.replace(
+        task, io=dataclasses.replace(task.io, replace=switch)
+    )
+    store.update(candidate, _DETAILS, Category.EVIDENCE)
+    assert not list((other / task.name).iterdir()), "Do not touch the substitution"
+    assert (original / task.name / "scratch.toml").is_file(), "Keep the original"

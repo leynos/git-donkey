@@ -79,7 +79,7 @@ def _probe(gaps: set[str], pid: str) -> cabc.Generator[None]:
 def _busy(proc: Path, root: Path, identities: _Identities, gaps: set[str]) -> bool:
     """Continue checking other evidence even after an inaccessible probe."""
     with _probe(gaps, proc.name):
-        if proc.joinpath("cwd").readlink().is_relative_to(root):
+        if _uses_task(proc / "cwd", root, identities):
             return True
     with _probe(gaps, proc.name):
         for fd in (proc / "fd").iterdir():

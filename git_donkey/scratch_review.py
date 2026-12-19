@@ -241,7 +241,7 @@ class Review[Location, T: Observation]:
     inventory: cabc.Callable[[Location], Inventory]
     now: dt.datetime
     inspect: cabc.Callable[[Location], T]
-    lock: cabc.Callable[[Location], contextlib.AbstractContextManager[None]]
+    lock: cabc.Callable[[Location], contextlib.AbstractContextManager[object]]
     withdraw: cabc.Callable[[Location, T, cabc.Callable[[Location], T]], None]
 
     confirmation: cabc.Callable[[Location, str], str]

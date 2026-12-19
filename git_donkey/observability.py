@@ -27,7 +27,9 @@ becomes an ``extra`` field::
 The timed operations are remote default discovery, default-branch fetch, pull
 execution, worktree creation, comparison fetch, comparison, the cleanup
 boundaries (worktree preflight, worktree removal, and branch deletion), and the
-completion fallback boundaries (the GitHub query and the upstream query). A
+completion fallback boundaries (the GitHub query and the upstream query).
+Scratch spans cover creation, migration, update, lock acquisition, inspection
+and withdrawal. Scratch review records decisions separately. A
 span reports the operation name and its duration only; outcomes are reported by
 :meth:`Recorder.record`.
 
@@ -49,6 +51,11 @@ if typ.TYPE_CHECKING:
     import logging
 
 type Operation = typ.Literal[
+    "scratch_create",
+    "scratch_update",
+    "scratch_migrate",
+    "scratch_lock_wait",
+    "scratch_review",
     "scratch_inspect",
     "scratch_withdraw",
     "pull_mode_selection",

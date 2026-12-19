@@ -134,7 +134,9 @@ class Withdrawal:
 
     def _rollback(self, path: Path, isolated: Path) -> None:
         """Restore a retained task only when its original location is still free."""
-        if isolated.exists() and not os.path.lexists(path):
+        if isolated.exists():
+            if os.path.lexists(path):
+                return
             self.rename(isolated, path)
             self.event("rollback")
         self.rmdir(isolated.parent, None)

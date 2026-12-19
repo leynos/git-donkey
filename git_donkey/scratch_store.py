@@ -7,6 +7,7 @@ cleanup. The injected inspection port lets check_move reject busy sources.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import fcntl
 import os
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from git_donkey.scratch_blockers import Blocker, MoveBlockedError, check_blockers
 from git_donkey.scratch_manifest import Manifest, apply, retention
+from git_donkey.scratch_observability import _transaction
 from git_donkey.scratch_persistence import _MANIFEST, ManifestIO, _direct
 from git_donkey.scratch_policy import (
     Category,
@@ -30,7 +32,6 @@ from git_donkey.scratch_policy import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import contextlib
     import datetime as dt
 
     from git_donkey.scratch_inspect import Inspection
@@ -68,7 +69,7 @@ def validated_root(root: Path) -> Path:
 
 
 @contextmanager
-def locked(root: Path) -> cabc.Generator[None]:
+def locked(root: Path) -> cabc.Generator[int]:
     """Serialize writers across tasks, including moves between categories.
 
     Parameters
@@ -78,13 +79,14 @@ def locked(root: Path) -> cabc.Generator[None]:
 
     Yields
     ------
-    None
-        Exclusive access until the transaction exits.
+    int
+        Locked directory descriptor valid until the transaction exits.
     """
     fd = os.open(validated_root(root), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        with _transaction("scratch_lock_wait"):
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield fd
     finally:
         os.close(fd)
 
@@ -110,7 +112,7 @@ class Runtime:
     now: dt.datetime
     owner: str
     inspect: cabc.Callable[[Path], Inspection]
-    lock: cabc.Callable[[Path], contextlib.AbstractContextManager[None]] = locked
+    lock: cabc.Callable[[Path], contextlib.AbstractContextManager[int]] = locked
     rename: cabc.Callable[[Path, Path], object] = Path.rename
 
 
@@ -256,14 +258,14 @@ def create(
                 is_manifest=source.name == _MANIFEST,
                 overlaps_sidecar=source.is_relative_to(root)
                 or root.is_relative_to(source),
-                contains_checkout=repo.absolute().is_relative_to(source),
+                contains_checkout=repo.resolve().is_relative_to(source),
             )
         )
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with task.runtime.lock(root):
+    with task.runtime.lock(root) as root_fd:
         if source is not None:
             check_move(source, task.runtime.inspect)
-        _install(task, manifest, source)
+        _install(task, manifest, source, root_fd)
     return manifest
 
 
@@ -300,7 +302,7 @@ def update(
         If the filesystem operation fails.
     """
     target = dataclasses.replace(task, category=to or task.category)
-    with task.runtime.lock(task.root):
+    with task.runtime.lock(task.root) as root_fd:
         data = apply(
             metadata,
             dict(task.read()),
@@ -310,50 +312,89 @@ def update(
         if task != target:
             check_promotion(task.category)
         check_move(task.verify_path(), task.runtime.inspect)
-        _promote(task, target, data)
+        _promote(task, target, data, root_fd)
         return data
 
 
-def _prepare(destination: Path) -> Path:
-    """Create private parents without replacing an existing task."""
-    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if destination.exists():
-        msg = f"Task already exists at {destination}"
-        raise FileExistsError(msg)
-    return destination
+def _descriptor_path(fd: int) -> Path:
+    """Keep Path-based operations bound to the open Linux directory."""
+    return Path(f"/proc/self/fd/{fd}")
 
 
-def _install(task: Task, data: Manifest, source: Path | None) -> None:
-    """Roll back an incomplete task if its initial payload cannot move."""
-    path = _prepare(task.verify_path())
-    path.mkdir(mode=0o700)
+def _prepare(root_fd: int, category: Category) -> None:
+    """Create the category beneath the locked root before opening it no-follow."""
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(category.value, mode=0o700, dir_fd=root_fd)
+
+
+@contextmanager
+def _directory(parent_fd: int, name: str) -> cabc.Iterator[int]:
+    """Hold the selected directory independently of later path substitutions."""
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
     try:
-        task.io.install(path, data)
-    except (OSError, ValueError):
-        if not any(path.iterdir()):
-            path.rmdir()
-        raise
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _install(task: Task, data: Manifest, source: Path | None, root_fd: int) -> None:
+    """Keep creation and rollback relative to the locked directory."""
+    task.verify_path()
+    _prepare(root_fd, task.category)
+    with _directory(root_fd, task.category.value) as parent:
+        os.mkdir(task.name, mode=0o700, dir_fd=parent)
+        with _directory(parent, task.name) as fd:
+            try:
+                _populate(task, _descriptor_path(fd), data, source)
+            except (OSError, ValueError):
+                _discard_empty(parent, task.name, fd)
+                raise
+
+
+def _discard_empty(parent: int, name: str, fd: int) -> None:
+    """Leave replacements and competing manifests intact on failure."""
+    with contextlib.suppress(FileNotFoundError):
+        info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        if os.path.samestat(info, os.fstat(fd)) and not os.listdir(fd):
+            os.rmdir(name, dir_fd=parent)
+
+
+def _populate(task: Task, path: Path, data: Manifest, source: Path | None) -> None:
+    """Roll back the new manifest when migrating an initial payload fails."""
+    task.io.install(path, data)
     if source is not None:
         try:
             task.runtime.rename(source, path / source.name)
         except (OSError, ValueError):
             (path / _MANIFEST).unlink(missing_ok=True)
-            path.rmdir()
             raise
 
 
-def _promote(task: Task, target: Task, data: Manifest) -> None:
-    """Restore the directory on any pre-installation failure."""
-    source = task.verify_path()
-    destination = target.verify_path()
-    if task != target:
-        task.runtime.rename(source, _prepare(destination))
-    try:
-        task.io.replace(destination, data)
-    except (OSError, ValueError):
-        if task != target:
-            task.runtime.rename(destination, source)
-        raise
+def _promote(task: Task, target: Task, data: Manifest, root_fd: int) -> None:
+    """Keep both category directories and the reviewed item open across a move."""
+    target.verify_path()
+    _prepare(root_fd, target.category)
+    with (
+        _directory(root_fd, task.category.value) as parent,
+        _directory(parent, task.name) as item,
+        _directory(root_fd, target.category.value) as destination,
+    ):
+        path = _descriptor_path(item)
+        if task == target:
+            task.io.replace(path, data)
+            return
+        source = _descriptor_path(parent) / task.name
+        moved = _descriptor_path(destination) / task.name
+        if os.path.lexists(moved):
+            msg = f"Task already exists at {target.verify_path()}"
+            raise FileExistsError(msg)
+        task.runtime.rename(source, moved)
+        try:
+            task.io.replace(path, data)
+        except (OSError, ValueError):
+            if not os.path.lexists(source) and moved.samefile(path):
+                task.runtime.rename(moved, source)
+            raise
 
 
 class MoveRefusedError(ValueError):

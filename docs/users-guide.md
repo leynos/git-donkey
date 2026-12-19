@@ -51,7 +51,9 @@ Cache data must be reproducible. Recovery data needs a verification record. Use
 `migrate` for one classified source item, and `update` to change metadata or
 promote its retention category. Audit reports unclassified paths as well as
 manifested tasks. Read the audit and resolve unknown ownership before changing
-or removing data.
+or removing data. Migrate a standalone checkout as a whole. Moving its `.git`
+file or directory separately would break the checkout and is refused. Scratch
+writes require Linux directory descriptors exposed by `/proc/self/fd`.
 
 Promotion renames the task directory before atomically replacing its manifest.
 If interrupted between these steps, stop other writers and check the manifest's
@@ -85,12 +87,36 @@ after a lease break or expiry. Multiply-linked files and files with set-user-ID
 or set-group-ID bits are refused. On normal errors, permissions are restored
 for retained files. Abrupt termination can leave retained files read-only. This
 protection assumes writers cannot deliberately change permissions or replace
-paths. Stop writers and inspect the sidecar again after a failed cleanup.
+paths. Stop writers and inspect the sidecar again after a failed cleanup. If
+another entry occupies the original name during rollback, the retained task
+remains under the category's private `.retiring-*` directory. Preserve both
+copies and verify ownership before restoring the original.
+
 Invalid command syntax produces a Cyclopts diagnostic and exit status 2.
 Operational failures produce JSON on standard error. The `error_kind` field
 distinguishes safety refusals, filesystem errors, Git errors and arithmetic
 overflow. The `error` string describes the refusal, including any observed
 dependencies that block migration or removal.
+
+Scratch timing is off by default. To log storage outcomes and elapsed times to
+standard error from the installed Python environment, use this wrapper with the
+same arguments as `git scratch`.
+
+```python
+import logging
+from git_donkey import observability, scratch
+
+handler = logging.StreamHandler()
+handler.setFormatter(
+    logging.Formatter(
+        "%(message)s %(operation)s %(outcome)s %(duration_seconds)s",
+        defaults={"operation": "-", "outcome": "-", "duration_seconds": "-"},
+    )
+)
+logging.basicConfig(level=logging.INFO, handlers=[handler])
+observability.set_recorder(observability.LoggingRecorder(logging.getLogger("scratch")))
+scratch.main()
+```
 
 ## Installation and manual pages
 

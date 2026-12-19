@@ -5,6 +5,7 @@ categories and fixed outcomes without including task names or source paths.
 """
 
 import collections.abc as cabc
+import contextlib
 import dataclasses
 import logging
 from pathlib import Path
@@ -23,6 +24,24 @@ from git_donkey.scratch_review import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@contextlib.contextmanager
+def _transaction(operation: observability.Operation) -> cabc.Iterator[None]:
+    """Record only a bounded outcome and operation duration."""
+    recorder = observability.get_recorder()
+    with recorder.span(operation):
+        try:
+            yield
+        except (OSError, ValueError, OverflowError) as exc:
+            kind: observability.ErrorKind = (
+                "os_error" if isinstance(exc, OSError) else "usage_refusal"
+            )
+            recorder.record(
+                observability.Observation(operation, "failure", error_kind=kind)
+            )
+            raise
+        recorder.record(observability.Observation(operation, "success"))
 
 
 def _event(category: Category, result: str) -> None:

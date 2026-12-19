@@ -596,3 +596,23 @@ def test_withdrawal_rollback_order(tmp_path: Path) -> None:
     isolated = stage / source.name
     assert moves == [(source, isolated), (isolated, source)], "Reverse the rename"
     assert not stage.exists(), "Clean up the empty staging directory"
+
+
+def test_occupied_rollback_path(tmp_path: Path) -> None:
+    """An occupied task name preserves the original refusal and recovery location."""
+    task = _task(tmp_path)
+    path = task.verify_path()
+    reviewed = _observe(path)
+    blocker = Blocker(BlockerKind.PROCESS, "321")
+
+    def conflict(_isolated: Path) -> Inspection:
+        """Reserve the original name while the reviewed task is isolated."""
+        path.mkdir()
+        return Inspection(hazards=[blocker])
+
+    adapter = scratch_remove.Withdrawal(scratch_observability._withdraw_event)
+    with pytest.raises(scratch_remove.WithdrawalChangedError) as failure:
+        adapter.withdraw(path, reviewed, conflict)
+    assert failure.value.blockers == [blocker], "Preserve the cause"
+    assert (failure.value.isolated / "scratch.toml").is_file(), "Keep the original"
+    assert not list(path.iterdir()), "Keep the replacement untouched"

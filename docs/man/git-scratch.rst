@@ -20,7 +20,7 @@ DESCRIPTION
 Manage task directories in a repository scratch sidecar. The default root is
 ``${WORKTREE_PATH}.scratch`` when ``WORKTREE_PATH`` is set, and otherwise the
 current repository path with ``.scratch`` appended. Commands that accept
-``--root`` can use another root.
+``--root`` can use another root. Writes require Linux ``/proc/self/fd``.
 
 Each task has a ``scratch.toml`` manifest recording its owner, purpose,
 repository, creation time, retention class and reproducibility. Created
@@ -45,7 +45,7 @@ COMMANDS
     Move one file or directory into a newly manifested task on the same
     filesystem. Accepts the creation metadata options and repeatable
     ``--reviewed-pid PID`` options. The source must be a single classified
-    item, not an inventory sweep.
+    item. Moving a checkout's ``.git`` entry by itself is refused.
 
 ``inventory DIRECTORY``
     Classify the immediate contents of a directory before migration or

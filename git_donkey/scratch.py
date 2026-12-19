@@ -28,10 +28,17 @@ from git_donkey.scratch_observability import (
     _event,
     _inspect,
     _ObservedRemoval,
+    _transaction,
     _withdraw,
 )
 from git_donkey.scratch_policy import Category, Metadata
-from git_donkey.scratch_render import _diagnostic, _project, _refusal, _report
+from git_donkey.scratch_render import (
+    _cleanup_report,
+    _diagnostic,
+    _inventory_report,
+    _refusal,
+    _report,
+)
 from git_donkey.scratch_review import ConfirmationError, Inventory, Review
 from git_donkey.scratch_store import (
     Runtime,
@@ -203,6 +210,17 @@ class _Commands:
     inputs: cabc.Callable[[], Inputs]
     ports: _Ports
 
+    def _task(
+        self, category: Category, task: str, options: _Migration | _Review
+    ) -> Task:
+        """Bind the same reviewed process scope to each task operation."""
+        return Task(
+            _root(options.root, self.locate),
+            category,
+            task,
+            _runtime(self.inputs(), options.reviewed_pid),
+        )
+
     def _inventory(self, directory: Path) -> None:
         """Classify the immediate children of a directory before migration."""
         print(json.dumps(self.ports.inventory(directory)))
@@ -217,7 +235,8 @@ class _Commands:
     ) -> None:
         """Create a task with --purpose and report expiry (default 48 hours)."""
         item = Task(_root(root, self.locate), category, task, _runtime(self.inputs()))
-        manifest = create(item, options.edits(), self.locate())
+        with _transaction("scratch_create"):
+            manifest = create(item, options.edits(), self.locate())
         print(json.dumps(_report(item, item.verify_path(), manifest)))
 
     def _migrate(
@@ -229,13 +248,9 @@ class _Commands:
         options: typ.Annotated[_Migration, Parameter(name="*")] = _MIGRATION_DEFAULT,
     ) -> None:
         """Move one inactive file or directory into a new task."""
-        item = Task(
-            _root(options.root, self.locate),
-            category,
-            task,
-            _runtime(self.inputs(), options.reviewed_pid),
-        )
-        manifest = create(item, options.edits(), self.locate(), source.absolute())
+        item = self._task(category, task, options)
+        with _transaction("scratch_migrate"):
+            manifest = create(item, options.edits(), self.locate(), source.absolute())
         print(json.dumps(_report(item, item.verify_path(), manifest)))
 
     def _update(
@@ -246,13 +261,9 @@ class _Commands:
         options: typ.Annotated[_Update, Parameter(name="*")] = _UPDATE_DEFAULT,
     ) -> None:
         """Edit a task or promote it with --to CATEGORY."""
-        item = Task(
-            _root(options.root, self.locate),
-            category,
-            task,
-            _runtime(self.inputs(), options.reviewed_pid),
-        )
-        manifest = update(item, options.edits(), options.to)
+        item = self._task(category, task, options)
+        with _transaction("scratch_update"):
+            manifest = update(item, options.edits(), options.to)
         target = dataclasses.replace(item, category=options.to or category)
         print(json.dumps(_report(target, target.verify_path(), manifest)))
 
@@ -261,13 +272,7 @@ class _Commands:
         sidecar = _root(root, self.locate)
         runtime = _runtime(self.inputs())
         inventory = _bind_scan(self.ports, runtime)(sidecar)
-        print(
-            json.dumps(
-                dataclasses.asdict(
-                    inventory, dict_factory=functools.partial(_project, sidecar)
-                )
-            )
-        )
+        print(json.dumps(_inventory_report(sidecar, inventory)))
 
     def _clean(
         self,
@@ -277,12 +282,7 @@ class _Commands:
         options: typ.Annotated[_Review, Parameter(name="*")] = _REVIEW_DEFAULT,
     ) -> None:
         """Preview removal, or attest inactivity and release using --confirm TOKEN."""
-        item = Task(
-            _root(options.root, self.locate),
-            category,
-            task,
-            _runtime(self.inputs(), options.reviewed_pid),
-        )
+        item = self._task(category, task, options)
         service = _service(self.ports, item.runtime)
         if options.confirm is None:
             result = service.preview(item)
@@ -295,13 +295,7 @@ class _Commands:
             except ConfirmationError as exc:
                 msg = _refusal(item.verify_path(), exc)
                 raise ValueError(msg) from exc
-        print(
-            json.dumps(
-                dataclasses.asdict(
-                    result, dict_factory=functools.partial(_project, item.root)
-                )
-            )
-        )
+        print(json.dumps(_cleanup_report(item.root, result)))
 
 
 def _commands(commands: _Commands) -> App:

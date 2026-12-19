@@ -1,7 +1,9 @@
 """Enumerate sidecar directories for audits and cleanup reviews.
 
-Unknown or malformed entries block removal. Filesystem failures propagate
-to the command boundary so they cannot be mistaken for an empty inventory.
+scratch_inspect.classify identifies loose entries and scratch_policy.Category
+names the supported retention directories. Unknown or malformed entries block
+removal. Filesystem failures propagate to the command boundary so they
+cannot be mistaken for an empty inventory.
 """
 
 import collections.abc as cabc

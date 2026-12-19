@@ -13,7 +13,14 @@ from git import GitError
 from git_donkey.scratch_blockers import Blocker, BlockerKind
 from git_donkey.scratch_manifest import Manifest
 from git_donkey.scratch_remove import WithdrawalChangedError
-from git_donkey.scratch_review import ConfirmationError, RecoveryAuthorizationError
+from git_donkey.scratch_review import (
+    ConfirmationError,
+    Inventory,
+    Preview,
+    Receipt,
+    RecoveryAuthorizationError,
+    Summary,
+)
 from git_donkey.scratch_store import MoveRefusedError, Task
 
 _MESSAGES = {
@@ -73,7 +80,55 @@ def _report(item: Task, path: Path, data: Manifest) -> dict[str, object]:
     }
 
 
-def _project(root: Path, fields: list[tuple[str, object]]) -> dict[str, object]:
+def _summary(root: Path, item: Summary) -> dict[str, object]:
+    """Keep public summary keys independent of private field names."""
+    fields: dict[str, object] = {
+        "identifier": item.identifier,
+        "category": item.category,
+        "owner": item.owner,
+        "expires_at": item.expires_at,
+        "reproducible": item.reproducible,
+        "recoverable": item.recoverable,
+        "reason": item.reason,
+    }
+    if isinstance(item, Preview):
+        fields.update(
+            size=item.size,
+            git_state=item.git_state,
+            blockers=item.blockers,
+            unclassified=item.unclassified,
+            token=item.token,
+        )
+    return _project(root, fields)
+
+
+def _inventory_report(root: Path, inventory: Inventory) -> dict[str, object]:
+    """Render the audit envelope and its ordered summaries."""
+    return _project(
+        root,
+        {
+            "tasks": [_summary(root, task) for task in inventory.tasks],
+            "unclassified": inventory.unclassified,
+        },
+    )
+
+
+def _cleanup_report(root: Path, result: Preview | Receipt) -> dict[str, object]:
+    """Render a review or a completed removal without exposing private fields."""
+    if isinstance(result, Preview):
+        return _summary(root, result)
+    return _project(
+        root,
+        {
+            "removed": result.removed,
+            "bytes_removed": result.bytes_removed,
+            "review": _summary(root, result.review),
+            "retained": _inventory_report(root, result.retained),
+        },
+    )
+
+
+def _project(root: Path, fields: dict[str, object]) -> dict[str, object]:
     """Render category-qualified identifiers as absolute paths in JSON."""
     result = dict(fields)
     expiry = result.get("expires_at")

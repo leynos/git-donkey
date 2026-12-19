@@ -112,3 +112,22 @@ def test_no_procfs(tmp_path: Path) -> None:
     """Absence of the process table blocks confirmation."""
     users = processes.users(tmp_path, set(), tmp_path, processes.Scope(os.getuid()))
     assert list(users) == [Blocker(BlockerKind.PROCFS)], "Require procfs"
+
+
+def test_cwd_alias(tmp_path: Path) -> None:
+    """An external cwd with a reviewed directory identity blocks removal."""
+    proc = tmp_path / "321"
+    (proc / "fd").mkdir(parents=True)
+    (tmp_path / "self").symlink_to(proc)
+    (proc / "maps").touch()
+    alias = tmp_path / "alias"
+    alias.mkdir()
+    (proc / "cwd").symlink_to(alias)
+    info = alias.stat()
+    evidence = processes.users(
+        tmp_path / "task",
+        {(info.st_dev, info.st_ino)},
+        tmp_path,
+        processes.Scope(os.getuid()),
+    )
+    assert Blocker(BlockerKind.PROCESS, "321") in evidence, "Match cwd by identity"

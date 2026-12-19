@@ -21,9 +21,14 @@ from the typed errors and withdrawal call.
 
 The command boundary records structured INFO observations with bounded
 operation and result labels. They omit paths, confirmation tokens and file
-content. Duration spans cover `scratch_inspect` and `scratch_withdraw`, using
-the existing `observability.get_recorder()` seam. The default recorder is
-`NullRecorder`; `LoggingRecorder` emits the structured records.
+content. Duration spans cover `scratch_create`, `scratch_migrate`,
+`scratch_update`, `scratch_lock_wait`, `scratch_inspect` and
+`scratch_withdraw`. Lock acquisition and storage transactions record success or
+failure. Review decisions use `scratch_review`. Enable INFO logging and install
+`LoggingRecorder` as shown in the
+[scratch guide](users-guide.md#scratch-sidecars). The spans use the existing
+`observability.get_recorder()` seam. The default recorder is `NullRecorder`;
+`LoggingRecorder` emits the structured records.
 
 Scratch creation defaults to a 48-hour expiry and reports the resulting
 timestamp. Cleanup is an explicit preview-and-confirm operation. Expiry only

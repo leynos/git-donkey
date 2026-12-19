@@ -146,15 +146,7 @@ def inspect_source(
     """
     root = path.absolute()
     report, repositories = inspect_tree(root, procfs)
-    for entry in repositories:
-        reason = git_blocker(
-            entry.reference, linked=entry.linked, registrations=entry.registrations
-        )
-        report.git_state.append(reason)
-        if reason.kind is BlockerKind.WORKTREE:
-            report.hazards.append(reason)
-        else:
-            report.publication.append(reason)
+    _classify_git(root, repositories, report)
     identities = set(report.entries.values())
     report.hazards.extend(
         scratch_process.users(
@@ -171,6 +163,25 @@ class _GitEntry:
     reference: str
     linked: bool
     registrations: bool
+
+
+def _classify_git(
+    root: Path, repositories: list[_GitEntry], report: Inspection
+) -> None:
+    """Distinguish a checkout dependency from a publication-only warning."""
+    if root.name == ".git":
+        # The administrative entry is a checkout dependency even if a plain file.
+        repositories = [item for item in repositories if item.reference != "."]
+        repositories.append(_GitEntry(".", linked=True, registrations=False))
+    for entry in repositories:
+        reason = git_blocker(
+            entry.reference, linked=entry.linked, registrations=entry.registrations
+        )
+        report.git_state.append(reason)
+        if reason.kind is BlockerKind.WORKTREE:
+            report.hazards.append(reason)
+        else:
+            report.publication.append(reason)
 
 
 def inspect_tree(root: Path, procfs: Path) -> tuple[Inspection, list[_GitEntry]]:
