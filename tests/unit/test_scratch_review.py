@@ -40,6 +40,7 @@ from git_donkey.scratch_policy import (
     UnknownEntry,
 )
 from git_donkey.scratch_review import (
+    ConfirmationError,
     Inventory,
     Observation,
     RecoveryAuthorizationError,
@@ -86,7 +87,6 @@ def review() -> Review[Path, Inspection]:
         _observe,
         locked,
         scratch_observability._withdraw,
-        scratch_observability._event,
         confirmation,
     )
 
@@ -157,7 +157,6 @@ def test_retirement_requires_current_token(payloads: list[bytes]) -> None:
         _observe,
         locked,
         scratch_observability._withdraw,
-        scratch_observability._event,
         confirmation,
     )
     with tempfile.TemporaryDirectory() as directory:
@@ -291,14 +290,17 @@ def test_rollback_events(
             os.close(fd)
         raise PermissionError(dir_fd)
 
+    observed = scratch_observability._ObservedRemoval(
+        review, scratch_observability._event
+    )
     with pytest.raises(ValueError, match="changed"):
-        review.remove(task, "wrong", authorize_recovery=False)
+        observed.remove(task, "wrong", authorize_recovery=False)
     with monkeypatch.context() as patch:
         patch.setattr(scratch_remove, "unlink", fail)
         with pytest.raises(PermissionError):
-            review.remove(task, token, authorize_recovery=False)
+            observed.remove(task, token, authorize_recovery=False)
     assert manifest.stat().st_mode == before, "Restore the original permissions"
-    review.remove(task, str(review.preview(task).token), authorize_recovery=False)
+    observed.remove(task, str(review.preview(task).token), authorize_recovery=False)
     events = {getattr(record, "result", None) for record in caplog.records}
     assert {"token_mismatch", "rollback", "removed"} <= events, events
     assert any(
@@ -404,7 +406,6 @@ def test_memory_review() -> None:
         lambda _: Observation(digest="first"),
         forbidden,
         forbidden,
-        forbidden,
         lambda _path, digest: reader.confirmation(digest),
     )
     preview = service.preview(reader)
@@ -420,9 +421,11 @@ def test_memory_review() -> None:
         service,
         lock=lambda _: contextlib.nullcontext(),
         withdraw=lambda location, _observation, _inspect: removed.append(location),
-        event=lambda _category, result: events.append(result),
     )
-    receipt = command.remove(reader, str(preview.token), authorize_recovery=False)
+    observed = scratch_observability._ObservedRemoval(
+        command, lambda _category, result: events.append(result)
+    )
+    receipt = observed.remove(reader, str(preview.token), authorize_recovery=False)
     assert receipt.removed == reader.identifier, "Identify the confirmed task"
     assert removed == ["inbox:entry"], "Pass the adapter's opaque handle through"
     assert events == ["eligible", "removed"], "Emit command outcomes"
@@ -534,3 +537,25 @@ def test_withdrawal_blocker(tmp_path: Path) -> None:
     assert (
         error["error"] == f"Task changed during withdrawal: Process 321 uses {tmp_path}"
     ), "Report the observed process"
+
+
+def test_decision_events(tmp_path: Path, review: Review[Path, Inspection]) -> None:
+    """Emit the decision sequence at the command boundary for both refusals."""
+    task = _task(tmp_path, Category.RECOVERY)
+    events: list[str] = []
+    observed = scratch_observability._ObservedRemoval(
+        review, lambda _, outcome: events.append(outcome)
+    )
+    token = str(review.preview(task).token)
+    with pytest.raises(RecoveryAuthorizationError):
+        observed.remove(task, token, authorize_recovery=False)
+    assert events == ["eligible", "recovery_refused"], (
+        "Distinguish a missing recovery authorization"
+    )
+    events.clear()
+    (tmp_path / "unknown").touch()
+    with pytest.raises(ConfirmationError):
+        observed.remove(task, token, authorize_recovery=True)
+    assert events == ["blocked", "token_mismatch"], (
+        "Recheck the inventory before confirmation"
+    )

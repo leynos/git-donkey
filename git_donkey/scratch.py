@@ -24,7 +24,12 @@ from git import GitError, Repo
 from git_donkey.scratch_inspect import Inspection
 from git_donkey.scratch_inventory import Reader, list_entries
 from git_donkey.scratch_inventory import scan as _scan
-from git_donkey.scratch_observability import _event, _inspect, _withdraw
+from git_donkey.scratch_observability import (
+    _event,
+    _inspect,
+    _ObservedRemoval,
+    _withdraw,
+)
 from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_render import _diagnostic, _project, _refusal, _report
 from git_donkey.scratch_review import ConfirmationError, Inventory, Review
@@ -186,7 +191,6 @@ def _service(ports: _Ports, runtime: Runtime) -> Review[Path, Inspection]:
         runtime.inspect,
         runtime.lock,
         ports.withdraw,
-        ports.event,
         ports.confirmation,
     )
 
@@ -284,7 +288,8 @@ class _Commands:
             result = service.preview(item)
         else:
             try:
-                result = service.remove(
+                observed = _ObservedRemoval(service, self.ports.event)
+                result = observed.remove(
                     item, options.confirm, authorize_recovery=options.authorize_recovery
                 )
             except ConfirmationError as exc:
@@ -341,6 +346,9 @@ def main(
     **ports : callable
         Override inventory for directory classification or supply any of the
         scan, withdraw, event or confirmation callbacks for audit and clean.
+        The CLI binds inspection and locking together for every writer so
+        that a custom reporting callback cannot change the safety checks.
+        Supply a Runtime directly to exercise other storage adapters.
 
     Raises
     ------

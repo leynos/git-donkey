@@ -234,8 +234,6 @@ class Review[Location, T: Observation]:
         Exclude competing task commands.
     withdraw : callable
         Isolate and verify the approved item before removing it.
-    event : callable
-        Receive decisions during a removal command.
     confirmation : callable
         Bind a location and digest to a token.
     """
@@ -246,7 +244,6 @@ class Review[Location, T: Observation]:
     lock: cabc.Callable[[Location], contextlib.AbstractContextManager[None]]
     withdraw: cabc.Callable[[Location, T, cabc.Callable[[Location], T]], None]
 
-    event: cabc.Callable[[Category, str], None]
     confirmation: cabc.Callable[[Location, str], str]
 
     def _review(self, task: TaskReader[Location]) -> tuple[Preview, T]:
@@ -313,27 +310,20 @@ class Review[Location, T: Observation]:
         """
         with self.lock(task.root):
             report, observation = self._review(task)
-            self.event(task.category, "blocked" if report.blockers else "eligible")
-            self._authorize(
-                task, report, confirm, authorize_recovery=authorize_recovery
-            )
+            _authorize(report, confirm, authorize_recovery=authorize_recovery)
             self.withdraw(task.verify_path(), observation, self.inspect)
             remaining = self.inventory(task.root)
-        self.event(task.category, "removed")
         return Receipt(report.identifier, report.size, report, remaining)
 
-    def _authorize(
-        self,
-        task: TaskReader[Location],
-        report: Preview,
-        confirm: str,
-        *,
-        authorize_recovery: bool,
-    ) -> None:
-        """Require an unchanged review and separate consent for recovery items."""
-        if confirm != report.token:
-            self.event(task.category, "token_mismatch")
-            raise ConfirmationError(report.blockers)
-        if task.category is Category.RECOVERY and not authorize_recovery:
-            self.event(task.category, "recovery_refused")
-            raise RecoveryAuthorizationError
+
+def _authorize(
+    report: Preview,
+    confirm: str,
+    *,
+    authorize_recovery: bool,
+) -> None:
+    """Require an unchanged review and separate consent for recovery items."""
+    if confirm != report.token:
+        raise ConfirmationError(report.blockers)
+    if report.category is Category.RECOVERY and not authorize_recovery:
+        raise RecoveryAuthorizationError

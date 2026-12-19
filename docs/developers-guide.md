@@ -13,6 +13,12 @@ identifiers as absolute paths in reports.
 See the [module map](repository-layout.md#git-scratch-module-boundaries) for
 canonical module responsibilities and contract ownership.
 
+The CLI binds the inspection and lock adapters together for every writer,
+including cleanup. Activity checks therefore use the supplied process table and
+writers share one sidecar lock. Storage tests can supply alternative adapters
+through `Runtime`. The observability adapter records authorization outcomes
+from the typed errors and withdrawal call.
+
 The command boundary records structured INFO observations with bounded
 operation and result labels. They omit paths, confirmation tokens and file
 content. Duration spans cover `scratch_inspect` and `scratch_withdraw`, using

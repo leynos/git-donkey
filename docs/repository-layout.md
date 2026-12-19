@@ -226,7 +226,8 @@ the canonical source for responsibilities and contract ownership:
 - `git_donkey.scratch_render` shapes JSON reports and maps exceptions to
   diagnostics. It owns blocker wording and recovery authorization guidance.
 - `git_donkey.scratch_observability` records bounded outcomes and measures
-  inspection and withdrawal duration.
+  inspection and withdrawal duration. It wraps removal to record authorization
+  outcomes without adding logging to the policy.
 - `git_donkey.scratch_token` binds a confirmation to one physical task
   location and the digest of the inspected contents.
 - `git_donkey.scratch_manifest` maps TOML records to the typed `Manifest`
