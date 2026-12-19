@@ -239,6 +239,8 @@ the canonical source for responsibilities and contract ownership:
 - `git_donkey.scratch_review` consumes typed task and observation values to
   build `Preview` and `Receipt` values. It enforces confirmation and recovery
   authorization, holds the lock for removal, and calls the withdrawal port.
+  Adapters supply opaque location handles. Review keeps expiry instants and
+  typed retention reasons until the CLI renders JSON and recovery guidance.
 - `git_donkey.scratch_leases` manages permission changes and Linux read leases
   while retaining descriptors through withdrawal. It restores permissions on
   retained files when normal error handling runs.

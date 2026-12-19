@@ -1,6 +1,6 @@
 """Classify sidecar contents and coordinate reviewed task retirement.
 
-The reader port supplies validated records and paths. Review combines
+The reader port supplies validated records and opaque handles. Review combines
 them with explicit observation time, inspection and inventory ports.
 Preview is read-only. Removal rechecks consent under an exclusive lock
 and delegates filesystem changes to the injected withdrawal adapter.
@@ -11,13 +11,12 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-from git_donkey.scratch_policy import Category, TaskId, decide
+from git_donkey.scratch_policy import Category, RetentionReason, TaskId, decide
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import contextlib
     import datetime as dt
-    from pathlib import Path
 
     from git_donkey.scratch_policy import Retention
 
@@ -38,7 +37,11 @@ class Observation:
         return self.hazards + self.publication
 
 
-class TaskReader(typ.Protocol):
+class RecoveryAuthorizationError(ValueError):
+    """A recovery item requires explicit consent beyond token confirmation."""
+
+
+class TaskReader[Location](typ.Protocol):
     """Provide one validated task without exposing storage mutations."""
 
     @property
@@ -47,7 +50,7 @@ class TaskReader(typ.Protocol):
         ...
 
     @property
-    def root(self) -> Path:
+    def root(self) -> Location:
         """The owning sidecar."""
         ...
 
@@ -60,8 +63,8 @@ class TaskReader(typ.Protocol):
         """Return the validated retention facts."""
         ...
 
-    def resolve_path(self) -> Path:
-        """Return the verified absolute task location."""
+    def resolve_path(self) -> Location:
+        """Return the verified task handle."""
         ...
 
 
@@ -72,13 +75,13 @@ class Summary:
     identifier: TaskId
     category: Category
     owner: str
-    expires_at: str | None
+    expires_at: dt.datetime | None
     reproducible: bool
     recoverable: bool
-    reason: str
+    reason: RetentionReason
 
 
-def describe(task: TaskReader, now: dt.datetime) -> Summary:
+def describe(task: TaskReader[object], now: dt.datetime) -> Summary:
     """Classify a task at a fixed time.
 
     Parameters
@@ -98,7 +101,7 @@ def describe(task: TaskReader, now: dt.datetime) -> Summary:
         task.identifier,
         task.category,
         data.owner,
-        data.expires_at.isoformat() if data.expires_at else None,
+        data.expires_at,
         data.reproducible,
         task.category is Category.RECOVERY,
         decide(data, now),
@@ -152,8 +155,8 @@ def _preview(
     blockers = [*observation.blockers]
     if inventory.unclassified:
         blockers.append("Unclassified paths in sidecar")
-    if item.reason != "expired":
-        blockers.append(item.reason)
+    if item.reason is not RetentionReason.EXPIRED:
+        blockers.append(item.reason.value)
     token = None if blockers else confirm(observation.digest)
     return Preview(
         identifier=item.identifier,
@@ -172,7 +175,7 @@ def _preview(
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class Review[T: Observation]:
+class Review[Location, T: Observation]:
     """Apply retention and authorization rules using supplied filesystem ports.
 
     Parameters
@@ -193,16 +196,16 @@ class Review[T: Observation]:
         Bind a location and digest to a token.
     """
 
-    inventory: cabc.Callable[[Path], Inventory]
+    inventory: cabc.Callable[[Location], Inventory]
     now: dt.datetime
-    inspect: cabc.Callable[[Path], T]
-    lock: cabc.Callable[[Path], contextlib.AbstractContextManager[None]]
-    withdraw: cabc.Callable[[Path, T, cabc.Callable[[Path], T]], None]
+    inspect: cabc.Callable[[Location], T]
+    lock: cabc.Callable[[Location], contextlib.AbstractContextManager[None]]
+    withdraw: cabc.Callable[[Location, T, cabc.Callable[[Location], T]], None]
 
     event: cabc.Callable[[Category, str], None]
-    confirmation: cabc.Callable[[Path, str], str]
+    confirmation: cabc.Callable[[Location, str], str]
 
-    def _review(self, task: TaskReader) -> tuple[Preview, T]:
+    def _review(self, task: TaskReader[Location]) -> tuple[Preview, T]:
         """Collect read-only observations separately from authorization."""
         item = describe(task, self.now)
         inventory = self.inventory(task.root)
@@ -213,7 +216,7 @@ class Review[T: Observation]:
         )
         return report, observation
 
-    def preview(self, task: TaskReader) -> Preview:
+    def preview(self, task: TaskReader[Location]) -> Preview:
         """Assess one task without changing the sidecar.
 
         Parameters
@@ -230,7 +233,7 @@ class Review[T: Observation]:
         return report
 
     def remove(
-        self, task: TaskReader, confirm: str, *, authorize_recovery: bool
+        self, task: TaskReader[Location], confirm: str, *, authorize_recovery: bool
     ) -> Receipt:
         """Revalidate a reviewed tree and report what remains.
 
@@ -261,7 +264,7 @@ class Review[T: Observation]:
 
     def _authorize(
         self,
-        task: TaskReader,
+        task: TaskReader[Location],
         report: Preview,
         confirm: str,
         *,
@@ -274,5 +277,4 @@ class Review[T: Observation]:
             raise ValueError(msg)
         if task.category is Category.RECOVERY and not authorize_recovery:
             self.event(task.category, "recovery_refused")
-            msg = "Recovery removal requires --authorize-recovery"
-            raise ValueError(msg)
+            raise RecoveryAuthorizationError
