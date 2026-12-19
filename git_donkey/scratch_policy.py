@@ -6,11 +6,13 @@ decoded record against its directory and returns a typed ``Manifest``.
 ``decide`` reports retention status. It never authorizes removal.
 """
 
+import dataclasses
 import datetime as dt
 import enum
 import re
 import typing as typ
 
+type Record = dict[str, object]
 DEFAULT_HOURS = 48
 
 _TIMESTAMP = re.compile(
@@ -222,3 +224,131 @@ def decide(data: Manifest, now: dt.datetime) -> str:
         return "no-expiry"
     expiry = _timestamp(data["expires_at"], "expires_at")
     return "expired" if expiry <= now else "unexpired"
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Metadata:
+    """Optional edits to a task, with omitted fields preserved on update.
+
+    Attributes
+    ----------
+    purpose : str, optional
+        Reason for retaining the task.
+    owner : str, optional
+        Person or session responsible for it.
+    hours : int, optional
+        Lifetime from the supplied time.
+    reproducible : bool, optional
+        Whether the artefacts can be regenerated.
+    verification : str, optional
+        Method used to verify recovery material.
+    capture : str, optional
+        Method used to collect the data.
+    source_ref : str, optional
+        Source branch or ref.
+    source_commit : str, optional
+        Source commit identifier.
+    issue : int, optional
+        Associated issue number.
+    pr : int, optional
+        Associated pull request number.
+    """
+
+    purpose: str | None = None
+    owner: str | None = None
+    hours: int | None = None
+    reproducible: bool | None = None
+    verification: str | None = None
+    capture: str | None = None
+    source_ref: str | None = None
+    source_commit: str | None = None
+    issue: int | None = None
+    pr: int | None = None
+
+    def apply(self, data: Record, category: Category, now: dt.datetime) -> Manifest:
+        """Apply explicit edits and validate the resulting record.
+
+        Parameters
+        ----------
+        data : Record
+            Working copy of the manifest.
+        category : Category
+            Intended destination.
+        now : datetime.datetime
+            UTC origin for the requested lifetime.
+
+        Returns
+        -------
+        Manifest
+            Validated version of the edited data.
+
+        Raises
+        ------
+        ValueError
+            If the request or task is unsafe or invalid.
+        """
+        data["retention"] = category.retention
+        for key in ("owner", "purpose", "reproducible"):
+            value = getattr(self, key)
+            if value is not None:
+                data[key] = value
+        if self.issue is not None:
+            data["related_issues"] = [self.issue]
+        if self.pr is not None:
+            data["related_pull_requests"] = [self.pr]
+        self._lifetime(data, now)
+        self._provenance(data)
+        return validate_manifest(data, category)
+
+    def _lifetime(self, data: Record, now: dt.datetime) -> None:
+        """Apply the default once and reset expiry only on explicit renewal."""
+        if self.hours is not None or "created_at" not in data:
+            hours = DEFAULT_HOURS if self.hours is None else self.hours
+            if hours < 0:
+                msg = "Lifetime cannot be negative"
+                raise ValueError(msg)
+            data["expires_at"] = (now + dt.timedelta(hours=hours)).isoformat()
+        data.setdefault("created_at", now.isoformat())
+
+    def _provenance(self, data: Record) -> None:
+        """Merge supplied verification details without losing other provenance."""
+        for key in ("verification", "capture", "source_ref", "source_commit"):
+            value = getattr(self, key)
+            if value is not None:
+                table = typ.cast("Record", data.setdefault("provenance", {}))
+                table[key] = value
+
+
+def check_promotion(source: Category) -> None:
+    """Reject changes away from recovery retention.
+
+    Parameters
+    ----------
+    source : Category
+        Current category of a task changing categories.
+
+    Raises
+    ------
+    ValueError
+        If changing category would downgrade a recovery item.
+    """
+    if source is Category.RECOVERY:
+        msg = "Cannot downgrade recovery retention"
+        raise ValueError(msg)
+
+
+def check_blockers(reasons: list[str]) -> None:
+    """Evaluate the observed blockers for an intact move.
+
+    Parameters
+    ----------
+    reasons : list of str
+        Snapshot of the issues reported by inspection.
+
+    Raises
+    ------
+    ValueError
+        If any issue requires keeping the source in place.
+    """
+    if reasons:
+        raise ValueError(reasons)

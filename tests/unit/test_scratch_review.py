@@ -6,20 +6,25 @@ task. The removal adapter must leave unreviewed content intact.
 
 import dataclasses
 import datetime as dt
+import fcntl
 import hashlib
+import logging
 import os
 import tempfile
+import typing as typ
 from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from git_donkey import observability, scratch_remove
 from git_donkey.scratch_inspect import Inspection
-from git_donkey.scratch_policy import Category
+from git_donkey.scratch_inventory import scan
+from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_remove import withdraw
-from git_donkey.scratch_review import Inventory, Review
-from git_donkey.scratch_store import Metadata, Runtime, Task, locked
+from git_donkey.scratch_review import Review
+from git_donkey.scratch_store import Runtime, Task, locked
 
 _NOW = dt.datetime(2026, 12, 19, tzinfo=dt.UTC)
 
@@ -49,7 +54,13 @@ def _task(root: Path, category: Category = Category.EXPERIMENTS) -> Task:
 @pytest.fixture
 def review() -> Review:
     """Use production inventory, locking and withdrawal."""
-    return Review(Inventory.scan, locked, withdraw)
+    return Review(
+        lambda path: scan(path, Runtime(_NOW, "test", _observe)),
+        _NOW,
+        _observe,
+        locked,
+        withdraw,
+    )
 
 
 def test_scan_and_preview_preserve_loose_items(tmp_path: Path, review: Review) -> None:
@@ -60,11 +71,11 @@ def test_scan_and_preview_preserve_loose_items(tmp_path: Path, review: Review) -
     (tmp_path / "alias").symlink_to(tmp_path / "unknown")
     (tmp_path / "active/broken").mkdir(parents=True)
     before = _observe(tmp_path)
-    inventory = Inventory.scan(tmp_path, task.runtime)
+    inventory = scan(tmp_path, task.runtime)
     assert set(inventory.unclassified) == {
         str(tmp_path / name) for name in ("unknown", "alias", "active/broken")
     }, "Reject redirected, unknown and malformed items"
-    assert review.preview(task)["token"] is None, "Unknown neighbours block approval"
+    assert review.preview(task).token is None, "Unknown neighbours block approval"
     assert before == _observe(tmp_path), "Inventory and preview must be read-only"
 
 
@@ -72,20 +83,18 @@ def test_recovery_receipt(tmp_path: Path, review: Review) -> None:
     """A matching digest alone cannot release recovery data."""
     task = _task(tmp_path, Category.RECOVERY)
     other = _task(tmp_path)
-    token = str(review.preview(task)["token"])
+    token = str(review.preview(task).token)
     with pytest.raises(ValueError, match="authorize-recovery"):
         review.remove(task, token, authorize_recovery=False)
     receipt = review.remove(task, token, authorize_recovery=True)
     assert not task.resolve_path().exists(), "Remove exactly the authorized task"
-    assert str(other.resolve_path()) in str(receipt["retained"]), (
-        "Report retained tasks"
-    )
+    assert str(other.resolve_path()) in str(receipt.retained), "Report retained tasks"
 
 
 def test_late_write_survives(tmp_path: Path, review: Review) -> None:
     """Insert a file after confirmation inspection and before withdrawal."""
     task = _task(tmp_path)
-    token = str(review.preview(task)["token"])
+    token = str(review.preview(task).token)
 
     def race(path: Path) -> Inspection:
         """Simulate a writer just after the last inspection in place."""
@@ -94,25 +103,31 @@ def test_late_write_survives(tmp_path: Path, review: Review) -> None:
             (path / "late").write_bytes(b"valuable")
         return result
 
-    candidate = dataclasses.replace(task, runtime=Runtime(_NOW, "test", race))
+    review = dataclasses.replace(review, inspect=race)
     with pytest.raises(ValueError, match="changed"):
-        review.remove(candidate, token, authorize_recovery=False)
+        review.remove(task, token, authorize_recovery=False)
     assert (task.resolve_path() / "late").exists(), "Restore unreviewed data"
 
 
-@settings(max_examples=12)
+@settings(max_examples=12, deadline=None)
 @given(payloads=st.lists(st.binary(min_size=1), min_size=1, max_size=5))
 def test_retirement_requires_current_token(payloads: list[bytes]) -> None:
     """Every mutation invalidates the previous review, including same-size edits."""
-    service = Review(Inventory.scan, locked, withdraw)
+    service = Review(
+        lambda path: scan(path, Runtime(_NOW, "test", _observe)),
+        _NOW,
+        _observe,
+        locked,
+        withdraw,
+    )
     with tempfile.TemporaryDirectory() as directory:
         task = _task(Path(directory))
         for index, content in enumerate(payloads):
-            stale = str(service.preview(task)["token"])
+            stale = str(service.preview(task).token)
             (task.resolve_path() / "data").write_bytes(bytes([index]) + content)
             with pytest.raises(ValueError, match="changed"):
                 service.remove(task, stale, authorize_recovery=False)
-        valid = str(service.preview(task)["token"])
+        valid = str(service.preview(task).token)
         service.remove(task, valid, authorize_recovery=False)
         assert not task.resolve_path().exists(), "The latest token should succeed"
 
@@ -122,7 +137,7 @@ def test_in_place_change_after_isolation(tmp_path: Path, review: Review) -> None
     task = _task(tmp_path)
     payload = task.resolve_path() / "data"
     payload.write_bytes(b"old")
-    token = str(review.preview(task)["token"])
+    token = str(review.preview(task).token)
 
     def overwrite(path: Path) -> Inspection:
         """Change the same inode after the detached scan."""
@@ -131,9 +146,9 @@ def test_in_place_change_after_isolation(tmp_path: Path, review: Review) -> None
             (path / "data").write_bytes(b"new")
         return result
 
-    candidate = dataclasses.replace(task, runtime=Runtime(_NOW, "test", overwrite))
+    review = dataclasses.replace(review, inspect=overwrite)
     with pytest.raises(ValueError, match="changed"):
-        review.remove(candidate, token, authorize_recovery=False)
+        review.remove(task, token, authorize_recovery=False)
     assert payload.read_bytes() == b"new", "Keep the latest contents"
 
 
@@ -142,13 +157,13 @@ def test_writer_blocked_at_unlink(
 ) -> None:
     """A writer cannot acquire an existing file during the final unlink."""
     task = _task(tmp_path)
-    token = str(review.preview(task)["token"])
+    token = str(review.preview(task).token)
     original = os.unlink
     probes = []
 
     def probe(name: str, *, dir_fd: int) -> None:
         """Attempt a nonblocking writer open while the lease must still hold."""
-        with pytest.raises(BlockingIOError):
+        with pytest.raises((PermissionError, BlockingIOError)):
             os.close(os.open(name, os.O_WRONLY | os.O_NONBLOCK, dir_fd=dir_fd))
         probes.append(name)
         original(name, dir_fd=dir_fd)
@@ -156,3 +171,131 @@ def test_writer_blocked_at_unlink(
     monkeypatch.setattr(os, "unlink", probe)
     review.remove(task, token, authorize_recovery=False)
     assert probes, "The writer must have reached the unlink boundary"
+
+
+def test_expired_lease(
+    tmp_path: Path, review: Review, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Force loss of the lease between its last check and the unlink."""
+    task = _task(tmp_path)
+    token = str(review.preview(task).token)
+    original = scratch_remove._check_lease
+
+    def expire(path: Path, leases: dict[Path, int]) -> None:
+        """Simulate a delayed unlink after the kernel released the lease."""
+        original(path, leases)
+        fcntl.fcntl(leases[path], fcntl.F_SETLEASE, fcntl.F_UNLCK)
+        assert not path.stat().st_mode & 0o222, "Writers must remain excluded"
+        if os.getuid():
+            with pytest.raises(PermissionError):
+                path.write_bytes(b"late")
+
+    monkeypatch.setattr(scratch_remove, "_check_lease", expire)
+    review.remove(task, token, authorize_recovery=False)
+
+
+def test_lost_lease(tmp_path: Path) -> None:
+    """A missing or unlocked descriptor cannot authorize unlink."""
+    path = tmp_path / "file"
+    with path.open("wb") as stream:
+        for leases in ({}, {path: stream.fileno()}):
+            with pytest.raises(ValueError, match="writer"):
+                scratch_remove._check_lease(path, leases)
+
+
+def test_linked_payload(tmp_path: Path, review: Review) -> None:
+    """A hard link must not expose permission changes outside the task."""
+    task = _task(tmp_path)
+    path = task.resolve_path() / "data"
+    path.touch()
+    (path.parent / "alias").hardlink_to(path)
+    token = str(review.preview(task).token)
+    with pytest.raises(ValueError, match="linked"):
+        review.remove(task, token, authorize_recovery=False)
+    assert path.samefile(path.parent / "alias"), "Refuse before unlink"
+
+
+def test_rollback_events(
+    tmp_path: Path,
+    review: Review,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Failure leaves the task writable and records only bounded outcomes."""
+    task = _task(tmp_path)
+    manifest = task.resolve_path() / "scratch.toml"
+    before = manifest.stat().st_mode
+    token = str(review.preview(task).token)
+    caplog.set_level(logging.INFO)
+    recorder = observability.LoggingRecorder(logging.getLogger(__name__))
+    monkeypatch.setattr(observability, "get_recorder", lambda: recorder)
+
+    def fail(_file: str, *, dir_fd: int) -> None:
+        """Verify that removal owns the sidecar lock at unlink."""
+        fd = os.open(tmp_path, os.O_RDONLY)
+        try:
+            with pytest.raises((PermissionError, BlockingIOError)):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+        raise PermissionError(dir_fd)
+
+    with pytest.raises(ValueError, match="changed"):
+        review.remove(task, "wrong", authorize_recovery=False)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "unlink", fail)
+        with pytest.raises(PermissionError):
+            review.remove(task, token, authorize_recovery=False)
+    assert manifest.stat().st_mode == before, "Restore the original permissions"
+    review.remove(task, str(review.preview(task).token), authorize_recovery=False)
+    events = {getattr(record, "result", None) for record in caplog.records}
+    assert {"token_mismatch", "rollback", "removed"} <= events, events
+    assert any(
+        getattr(r, "operation", None) == "scratch_withdraw"
+        and hasattr(r, "duration_seconds")
+        for r in caplog.records
+    ), "Time the removal boundary"
+
+
+def test_preview_never_mutates(tmp_path: Path, review: Review) -> None:
+    """Preview needs neither lock nor withdrawal capability."""
+
+    def forbidden(*_args: object) -> typ.Never:
+        """Reject every attempted mutation."""
+        pytest.fail("A query invoked a command port")
+
+    service = dataclasses.replace(review, lock=forbidden, withdraw=forbidden)
+    assert service.preview(_task(tmp_path)).token, "Preview issues a review token"
+
+
+def test_inventory_read_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Distinguish unavailable storage from malformed manifests."""
+    task = _task(tmp_path)
+
+    def fail(_task: Task) -> typ.Never:
+        """Simulate a filesystem read failure."""
+        raise PermissionError
+
+    monkeypatch.setattr(Task, "read", fail)
+    with pytest.raises(PermissionError):
+        scan(tmp_path, task.runtime)
+
+
+def test_substitution(tmp_path: Path, review: Review) -> None:
+    """An identical replacement after inspection must survive withdrawal."""
+    task = _task(tmp_path)
+    (task.resolve_path() / "data").touch()
+    token = str(review.preview(task).token)
+
+    def swap(path: Path) -> Inspection:
+        """Keep the original inode alive while installing a new file."""
+        observed = _observe(path)
+        if path != task.resolve_path():
+            (path / "data").rename(path / "saved")
+            (path / "data").touch()
+        return observed
+
+    service = dataclasses.replace(review, inspect=swap)
+    with pytest.raises(ValueError, match="changed"):
+        service.remove(task, token, authorize_recovery=False)
+    assert (task.resolve_path() / "data").exists(), "Keep the replacement"

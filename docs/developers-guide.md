@@ -10,16 +10,22 @@ commands retain the existing create, migrate, update, inventory, audit and
 clean interface. Their reports remain JSON. The new safety boundaries do not
 change this command interface.
 
-`git_donkey.scratch_policy` validates task names and manifests and decides
-retention status without authorizing removal. `git_donkey.scratch_store`
-validates and writes TOML manifests and serializes sidecar mutations under a
-root lock. `git_donkey.scratch_inspect` classifies and fingerprints filesystem
-trees. `git_donkey.scratch_process` checks Linux processes for open files,
-mapped files, working directories and watches. `git_donkey.scratch_review`
-builds inventories and previews removals. `git_donkey.scratch_remove`
-quarantines and rechecks the approved tree before removing its inventoried
-entries. `git_donkey.scratch` composes those components and owns command
-rendering.
+`git_donkey.scratch_policy` owns manifest validation, `Metadata` edits,
+promotion rules and migration blocker rules. `git_donkey.scratch_store`
+performs manifest I/O and serializes sidecar mutations under a root lock.
+`git_donkey.scratch_inventory` scans the filesystem.
+`git_donkey.scratch_inspect` classifies and fingerprints individual trees, while
+`git_donkey.scratch_process` checks Linux processes for open files, mapped
+files, working directories and watches. `git_donkey.scratch_review` defines
+typed `Preview` and `Receipt` values, consumes injected observation time and
+inspection, holds the lock for removal, and delegates withdrawal to
+`git_donkey.scratch_remove`.
+
+Withdrawal quarantines and verifies the reviewed task before removing its
+inventoried entries. The command boundaries emit structured INFO observations
+with bounded operation and result labels. They omit paths, confirmation tokens
+and file content. `LoggingRecorder` reports durations for `scratch_inspect` and
+`scratch_withdraw`. The default recorder is `NullRecorder`.
 
 Scratch creation defaults to a 48-hour expiry and reports the resulting
 timestamp. Cleanup is an explicit preview-and-confirm operation. Expiry only
@@ -27,7 +33,12 @@ makes an item eligible for review, recovery data needs additional
 authorization, and repository contents are retained for manual inspection.
 Process inspection is best-effort and must never stop another task's process.
 The [scratch retention policy](scratch-retention-policy.md) records the
-authorization, locking and quarantine decisions.
+authorization, locking, process inspection and quarantine decisions. Linux
+procfs, including readable `mountinfo`, is required for process checks.
+
+The CLI emits JSON errors on standard error. Each error includes an
+`error_kind` of `refusal`, `io`, `git` or `overflow`, allowing callers to
+distinguish a safety refusal from an operational failure.
 
 The runtime `tomli-w` dependency writes the task manifests. It is separate from
 Docutils and `hatch-build-scripts`, which remain build-only dependencies.

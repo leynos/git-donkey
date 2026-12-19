@@ -8,7 +8,6 @@ cleanup. The injected inspection port lets check_move reject busy sources.
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
 import fcntl
 import os
 import tempfile
@@ -20,113 +19,23 @@ from pathlib import Path
 import tomli_w
 
 from git_donkey.scratch_policy import (
-    DEFAULT_HOURS,
     Category,
     Manifest,
+    Metadata,
+    check_blockers,
+    check_promotion,
     validate_manifest,
     validate_task,
 )
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import datetime as dt
 
     from git_donkey.scratch_inspect import Inspection
 
 type Record = dict[str, object]
 _MANIFEST = "scratch.toml"
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class Metadata:
-    """Optional edits to a task, with omitted fields preserved on update.
-
-    Attributes
-    ----------
-    purpose : str, optional
-        Reason for retaining the task.
-    owner : str, optional
-        Person or session responsible for it.
-    hours : int, optional
-        Lifetime from the supplied time.
-    reproducible : bool, optional
-        Whether the artefacts can be regenerated.
-    verification : str, optional
-        Method used to verify recovery material.
-    capture : str, optional
-        Method used to collect the data.
-    source_ref : str, optional
-        Source branch or ref.
-    source_commit : str, optional
-        Source commit identifier.
-    issue : int, optional
-        Associated issue number.
-    pr : int, optional
-        Associated pull request number.
-    """
-
-    purpose: str | None = None
-    owner: str | None = None
-    hours: int | None = None
-    reproducible: bool | None = None
-    verification: str | None = None
-    capture: str | None = None
-    source_ref: str | None = None
-    source_commit: str | None = None
-    issue: int | None = None
-    pr: int | None = None
-
-    def apply(self, data: Record, category: Category, now: dt.datetime) -> Manifest:
-        """Apply explicit edits and validate the resulting record.
-
-        Parameters
-        ----------
-        data : Record
-            Working copy of the manifest.
-        category : Category
-            Intended destination.
-        now : datetime.datetime
-            UTC origin for the requested lifetime.
-
-        Returns
-        -------
-        Manifest
-            Validated version of the edited data.
-
-        Raises
-        ------
-        ValueError
-            If the request or task is unsafe or invalid.
-        """
-        data["retention"] = category.retention
-        for key in ("owner", "purpose", "reproducible"):
-            value = getattr(self, key)
-            if value is not None:
-                data[key] = value
-        if self.issue is not None:
-            data["related_issues"] = [self.issue]
-        if self.pr is not None:
-            data["related_pull_requests"] = [self.pr]
-        self._lifetime(data, now)
-        self._provenance(data)
-        return validate_manifest(data, category)
-
-    def _lifetime(self, data: Record, now: dt.datetime) -> None:
-        """Apply the default once and reset expiry only on explicit renewal."""
-        if self.hours is not None or "created_at" not in data:
-            hours = DEFAULT_HOURS if self.hours is None else self.hours
-            if hours < 0:
-                msg = "Lifetime cannot be negative"
-                raise ValueError(msg)
-            data["expires_at"] = (now + dt.timedelta(hours=hours)).isoformat()
-        data.setdefault("created_at", now.isoformat())
-
-    def _provenance(self, data: Record) -> None:
-        """Merge supplied verification details without losing other provenance."""
-        for key in ("verification", "capture", "source_ref", "source_commit"):
-            value = getattr(self, key)
-            if value is not None:
-                table = typ.cast("Record", data.setdefault("provenance", {}))
-                table[key] = value
 
 
 def _direct(path: Path) -> None:
@@ -391,9 +300,7 @@ class Task:
         source = self.resolve_path()
         destination = target.resolve_path()
         if self != target:
-            if self.category is Category.RECOVERY:
-                msg = "Cannot downgrade recovery retention"
-                raise ValueError(msg)
+            check_promotion(self.category)
             check_move(source, self.runtime.inspect)
             source.rename(target._prepare())
         try:
@@ -419,7 +326,7 @@ def _replace(path: Path, data: Manifest) -> None:
 
 
 def check_move(source: Path, inspect: cabc.Callable[[Path], Inspection]) -> None:
-    """Require inactivity while allowing unpublished standalone repositories.
+    """Check a best-effort activity snapshot before moving a source intact.
 
     Parameters
     ----------
@@ -434,6 +341,4 @@ def check_move(source: Path, inspect: cabc.Callable[[Path], Inspection]) -> None
         If the request or task is unsafe or invalid.
     """
     _direct(source)
-    blockers = [b for b in inspect(source).blockers if not b.startswith("git:")]
-    if blockers:
-        raise ValueError(blockers)
+    check_blockers(inspect(source).hazards)

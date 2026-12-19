@@ -49,6 +49,8 @@ if typ.TYPE_CHECKING:
     import logging
 
 type Operation = typ.Literal[
+    "scratch_inspect",
+    "scratch_withdraw",
     "pull_mode_selection",
     "remote_default_discovery",
     "default_branch_fetch",

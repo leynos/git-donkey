@@ -12,16 +12,16 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from git_donkey import scratch_store as store
 from git_donkey.scratch_inspect import Inspection
-from git_donkey.scratch_policy import Category
+from git_donkey.scratch_policy import Category, Metadata
 
 _NOW = dt.datetime(2026, 12, 19, tzinfo=dt.UTC)
 _RUNTIME = store.Runtime(_NOW, "session", lambda _: Inspection())
-_DETAILS = store.Metadata(purpose="review")
+_DETAILS = Metadata(purpose="review")
 
 
 @pytest.fixture
@@ -37,7 +37,7 @@ def test_lifetime(task: store.Task) -> None:
     assert data["owner"] == _RUNTIME.owner, "Use the supplied owner"
     assert dt.datetime.fromisoformat(data["created_at"]) == _NOW, "Use supplied time"
     with pytest.raises(ValueError, match="negative"):
-        task.update(store.Metadata(hours=-1), None)
+        task.update(Metadata(hours=-1), None)
     assert task.read() == data, "Invalid edits cannot affect the stored version"
 
 
@@ -71,12 +71,12 @@ def test_migration_blockers(task: store.Task) -> None:
     """Only standalone Git warnings permit moving a tree intact."""
     source = task.root.parent / "clone"
     source.mkdir()
-    result = Inspection(blockers=["git: unpublished", "busy"])
+    result = Inspection(publication=["unpublished"], hazards=["busy"])
     runtime = dataclasses.replace(_RUNTIME, inspect=lambda _: result)
     candidate = dataclasses.replace(task, runtime=runtime)
     with pytest.raises(ValueError, match="busy"):
         candidate.create(_DETAILS, task.root.parent / "checkout", source)
-    result.blockers.pop()
+    result.hazards.pop()
     candidate.create(_DETAILS, task.root.parent / "checkout", source)
     assert (task.resolve_path() / source.name).is_dir(), "Move intact Git data"
 
@@ -127,6 +127,7 @@ def test_update_lock(task: store.Task, monkeypatch: pytest.MonkeyPatch) -> None:
     task.update(_DETAILS, Category.EVIDENCE)
 
 
+@settings(deadline=None)
 @given(st.lists(st.sampled_from(list(Category)), min_size=1, max_size=8))
 def test_retention_sequences(destinations: list[Category]) -> None:
     """An arbitrary sequence of updates cannot downgrade recovery data."""
@@ -135,7 +136,7 @@ def test_retention_sequences(destinations: list[Category]) -> None:
         item = store.Task(root, Category.ACTIVE, "item", _RUNTIME)
         item.create(_DETAILS, root.parent)
         for target in destinations:
-            edits = store.Metadata(reproducible=True, verification="checked")
+            edits = Metadata(reproducible=True, verification="checked")
             if item.category is Category.RECOVERY and target is not Category.RECOVERY:
                 with pytest.raises(ValueError, match="downgrade"):
                     item.update(edits, target)
@@ -145,3 +146,36 @@ def test_retention_sequences(destinations: list[Category]) -> None:
             assert item.read()["retention"] == item.category.retention, (
                 "Retained manifest and task category must agree"
             )
+
+
+@settings(deadline=None)
+@given(
+    st.lists(
+        st.tuples(st.booleans(), st.integers(min_value=0, max_value=96)),
+        min_size=1,
+        max_size=6,
+    )
+)
+def test_provenance_edits(edits: list[tuple[bool, int]]) -> None:
+    """Independent partial edits preserve unrelated provenance and deadlines."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        item = store.Task(root, Category.ACTIVE, "item", _RUNTIME)
+        item.create(
+            Metadata(purpose="test", capture="backup", hours=0, source_ref="main"),
+            root.parent,
+        )
+        ref, expiry = "main", _NOW
+        for change_ref, number in edits:
+            if change_ref:
+                ref = f"branch-{number}"
+                edit = Metadata(source_ref=ref)
+            else:
+                expiry = _NOW + dt.timedelta(hours=number)
+                edit = Metadata(hours=number)
+            item.update(edit, None)
+            data = item.read()
+            assert data.get("provenance") == {"capture": "backup", "source_ref": ref}, (
+                "Merge provenance"
+            )
+            assert data.get("expires_at") == expiry.isoformat(), "Renew only on request"

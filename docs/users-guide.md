@@ -57,9 +57,23 @@ preview and confirmation token. Inspect the task and its ownership, recovery
 value and dependencies, then repeat with `--confirm TOKEN`. Recovery data also
 requires `--authorize-recovery`. Expiry prompts review and does not by itself
 authorize deletion. Git repositories remain for manual review. Process checks
-are best-effort, and the command does not stop processes. Stop writers before
-confirming. Removal requires Linux file leases and one available descriptor per
-file. If removal fails, audit the sidecar again before retrying.
+are best-effort, and the command does not stop processes. Linux procfs,
+including readable `mountinfo`, must be available for these checks. Stop
+writers before migrating or cleaning data. Migration records a best-effort
+snapshot of the source, so ongoing writes can make the captured state
+inconsistent.
+
+Cleanup takes Linux read leases and one descriptor per ordinary file. It
+temporarily clears file write-permission bits before leasing, which blocks
+ordinary unprivileged writers that honour filesystem permissions, including
+after a lease break or expiry. Multiply-linked files and files with set-user-ID
+or set-group-ID bits are refused. On normal errors, permissions are restored
+for retained files. Abrupt termination can leave retained files read-only. This
+protection assumes writers cannot deliberately change permissions or replace
+paths. Stop writers and inspect the sidecar again after a failed cleanup.
+Command failures are reported as JSON on standard error. The `error_kind` field
+distinguishes safety refusals, filesystem errors, Git errors and arithmetic
+overflow.
 
 ## Installation and manual pages
 

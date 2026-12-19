@@ -43,6 +43,12 @@ def _refuse(capsys: pytest.CaptureFixture[str], reason: str, *args: str) -> None
     assert failure.value.code == 1, "The workflow must reject the request"
     result = capsys.readouterr()
     assert not result.out, "No success report should accompany an error"
+    assert json.loads(result.err)["error_kind"] in {
+        "refusal",
+        "io",
+        "git",
+        "overflow",
+    }, "Bounded error category"
     error = json.loads(result.err)["error"]
     assert reason in error.casefold(), f"Expected a {reason} error, got {error}"
 

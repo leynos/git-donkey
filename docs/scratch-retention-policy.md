@@ -35,8 +35,11 @@ material requires explicit recovery authorization. A clean working tree does
 not establish that a repository's work is published.
 
 Process and filesystem checks are best-effort. They identify known blockers and
-do not stop processes. A detected blocker prevents cleanup. The operator must
-resolve uncertainty before authorizing removal.
+do not stop processes. Linux procfs, including readable mount information, is
+required. A detected blocker prevents cleanup. The operator must stop writers
+before migration or cleanup and resolve uncertainty before authorizing removal.
+Migration captures only a best-effort snapshot. Ongoing writes can make its
+copy inconsistent.
 
 ## Serialization and removal
 
@@ -48,18 +51,29 @@ content. A mismatch is retained for investigation. The directory lock
 coordinates participating commands. It cannot stop unrelated applications
 writing data.
 
-Before unlinking, the adapter takes a Linux read lease on each regular file and
-verifies the contents again while holding the leases. It checks each lease
-immediately before unlinking and closes the descriptors on exit. A writer,
-unavailable lease support or insufficient file descriptors can block cleanup. A
-late failure may leave a partially removed task. Re-inventory the sidecar
-before attempting further cleanup. Keep unrelated writers stopped throughout
-removal. The lock and leases do not make directory operations atomic against
-another process deliberately replacing paths.
+Before leasing, the adapter temporarily clears write-permission bits from
+ordinary files. This is intended to exclude ordinary unprivileged writers even
+after a lease break. Multiply-linked files and files with set-user-ID or
+set-group-ID bits are refused. The adapter then takes a Linux read lease on
+each ordinary file, rechecks its contents, and checks each lease before
+unlinking. A writer, unavailable lease support or insufficient file descriptors
+can block cleanup. A late failure may leave a partially removed task. On normal
+exceptions, write permissions are restored on retained files. Abrupt process
+termination can leave retained files read-only. Re-inventory the sidecar before
+attempting further cleanup.
+
+This protection assumes ordinary unprivileged writers that cannot deliberately
+change permissions or replace paths. The root lock coordinates git-scratch
+writers. It does not control unrelated applications. Stop writers throughout
+migration and cleanup, and do not treat the best-effort process scan as proof
+that no writer exists.
 
 The quarantine is an internal safety measure. It does not change the command
 interface or turn expiry into deletion authority. Recovery authorization and
-the matching confirmation token are still required.
+the matching confirmation token are still required. Structured INFO
+observations use bounded operation and result labels and omit paths, tokens and
+file content. The default recorder is `NullRecorder`; `LoggingRecorder` can
+record durations for `scratch_inspect` and `scratch_withdraw`.
 
 ## Promotion and migration
 

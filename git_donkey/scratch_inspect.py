@@ -13,7 +13,7 @@ import re
 import stat
 from pathlib import Path
 
-from git_donkey import scratch_process
+from git_donkey import observability, scratch_process
 
 
 @dataclasses.dataclass(slots=True)
@@ -32,9 +32,10 @@ class Inspection:
         SHA-256 digests to compare under file leases before unlinking.
     git_state : list[str]
         Git checkouts and databases requiring separate publication checks.
-    blockers : list[str]
-        Reasons to retain this tree. Only standalone Git databases can be
-        migrated as ordinary data, identified by the 'git:' prefix.
+    hazards : list[str]
+        Reasons that block even an intact move.
+    publication : list[str]
+        Additional publication checks needed before deletion.
 
     """
 
@@ -43,7 +44,13 @@ class Inspection:
     entries: dict[Path, tuple[int, int]] = dataclasses.field(default_factory=dict)
     contents: dict[Path, bytes] = dataclasses.field(default_factory=dict)
     git_state: list[str] = dataclasses.field(default_factory=list)
-    blockers: list[str] = dataclasses.field(default_factory=list)
+    hazards: list[str] = dataclasses.field(default_factory=list)
+    publication: list[str] = dataclasses.field(default_factory=list)
+
+    @property
+    def blockers(self) -> list[str]:
+        """All reasons for retaining this tree during cleanup."""
+        return self.hazards + self.publication
 
 
 def _directory_kind(path: Path) -> str:
@@ -71,6 +78,11 @@ def classify(path: Path) -> str:
     str
         One of worktree, repository, directory, file, symlink or special.
 
+    Raises
+    ------
+    OSError
+        If the filesystem entry cannot be inspected.
+
     """
     mode = path.lstat().st_mode
     if stat.S_ISLNK(mode):
@@ -86,29 +98,26 @@ def _note_git(path: Path, kind: str, report: Inspection) -> None:
     """Never execute Git in an untrusted tree or infer publication from refs."""
     if kind == "worktree" or (path / "worktrees").exists():
         reason = f"Git worktree registration at {path}"
+        report.hazards.append(reason)
     else:
         reason = f"git: {path} needs publication and working-state review"
+        report.publication.append(reason)
     report.git_state.append(reason)
-    report.blockers.append(reason)
 
 
-_MOUNTINFO = Path("/proc/self/mountinfo")
-
-
-def _mounts() -> set[Path]:
+def _mounts(procfs: Path) -> set[Path]:
     """Include same-device bind mounts omitted by the portable mount probe."""
-    if not _MOUNTINFO.exists():
-        return set()
+    table = procfs / "self/mountinfo"
     points = set()
-    for line in _MOUNTINFO.read_bytes().splitlines():
+    for line in table.read_bytes().splitlines():
         field = os.fsdecode(line.split()[4])
         points.add(Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), field)))
     return points
 
 
-def _walk(root: Path) -> cabc.Iterator[tuple[Path, str]]:
+def _walk(root: Path, procfs: Path) -> cabc.Iterator[tuple[Path, str]]:
     """Traverse real directories in stable order without crossing mounts."""
-    mounts = _mounts()
+    mounts = _mounts(procfs)
     pending = [root]
     while pending:
         path = pending.pop()
@@ -142,22 +151,32 @@ def inspect_tree(
         A review fingerprint and observed blockers. Process observations
         cover accessible same-user procfs entries at inspection time only.
 
+    Raises
+    ------
+    OSError
+        If the mount table or task tree cannot be read.
+
     """
-    root = path.absolute()
-    report = _tree(root)
+    with observability.get_recorder().span("scratch_inspect"):
+        return _inspect(path.absolute(), procfs, uid)
+
+
+def _inspect(root: Path, procfs: Path, uid: int | None) -> Inspection:
+    """Combine filesystem and process observations at the supplied root."""
+    report = _tree(root, procfs)
     identities = set(report.entries.values())
     owner = os.getuid() if uid is None else uid
-    report.blockers.extend(scratch_process.users(root, identities, procfs, owner))
+    report.hazards.extend(scratch_process.users(root, identities, procfs, owner))
     return report
 
 
-def _tree(root: Path) -> Inspection:
+def _tree(root: Path, procfs: Path) -> Inspection:
     """Return blockers and a fingerprint that survives quarantine renames."""
     report = Inspection()
     digest = hashlib.sha256()
-    for entry, kind in _walk(root):
+    for entry, kind in _walk(root, procfs):
         if kind == "unsafe":
-            report.blockers.append(f"Unsafe entry or mount at {entry}")
+            report.hazards.append(f"Unsafe entry or mount at {entry}")
             continue
         if kind in {"worktree", "repository"}:
             _note_git(entry, kind, report)

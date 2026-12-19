@@ -11,11 +11,17 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import hashlib
+import logging
 import os
 import signal
+import stat
 import tempfile
 import typing as typ
 from pathlib import Path
+
+from git_donkey import observability
+
+_LOGGER = logging.getLogger(__name__)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -30,6 +36,24 @@ def _check_identity(path: Path, info: os.stat_result, current: Inspection) -> No
         raise ValueError(msg)
 
 
+def _restore_mode(fd: int, mode: int) -> None:
+    """Restore retained files through the original descriptor on failure."""
+    if os.fstat(fd).st_nlink:
+        os.fchmod(fd, mode)
+
+
+def _exclude_writes(fd: int, stack: contextlib.ExitStack) -> None:
+    """Exclude ordinary opens even if the kernel later expires a lease."""
+    info = os.fstat(fd)
+    mode = stat.S_IMODE(info.st_mode)
+    if info.st_nlink != 1 or mode & (stat.S_ISUID | stat.S_ISGID):
+        msg = "Refusing linked or privileged file during cleanup"
+        raise ValueError(msg)
+    if mode & 0o222:
+        os.fchmod(fd, mode & ~0o222)
+        stack.callback(_restore_mode, fd, mode)
+
+
 def _lease_files(current: Inspection, stack: contextlib.ExitStack) -> dict[Path, int]:
     """Recheck bytes under Linux read leases before removing any file."""
     leases = {}
@@ -37,6 +61,7 @@ def _lease_files(current: Inspection, stack: contextlib.ExitStack) -> dict[Path,
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         stream = stack.enter_context(os.fdopen(fd, "rb"))
         _check_identity(path, os.fstat(fd), current)
+        _exclude_writes(fd, stack)
         # SIGIO would terminate a CLI by default. Route notifications to
         # the normally ignored SIGURG on this descriptor alone. Check the
         # kernel's lease state synchronously before every unlink.
@@ -75,6 +100,13 @@ def _unlink_reviewed(path: Path, current: Inspection, leases: dict[Path, int]) -
     path.rmdir()
 
 
+def _event(result: str) -> None:
+    """Report a bounded removal outcome without logging filenames."""
+    _LOGGER.info(
+        "Scratch withdrawal", extra={"operation": "scratch_withdraw", "result": result}
+    )
+
+
 def withdraw(
     path: Path, reviewed: Inspection, inspect: cabc.Callable[[Path], Inspection]
 ) -> None:
@@ -97,18 +129,39 @@ def withdraw(
         If withdrawal fails. A conflicting replacement leaves the detached
         item in the private directory for manual recovery.
     """
+    with observability.get_recorder().span("scratch_withdraw"):
+        _withdraw(path, reviewed, inspect)
+
+
+def _withdraw(
+    path: Path, reviewed: Inspection, inspect: cabc.Callable[[Path], Inspection]
+) -> None:
+    """Keep a conflicting replacement separate from the retained candidate."""
     staging = Path(tempfile.mkdtemp(dir=path.parent, prefix=".retiring-"))
     isolated = staging / path.name
     try:
+        _event("quarantine")
         path.rename(isolated)
         current = inspect(isolated)
-        if current.blockers or current.digest != reviewed.digest:
-            msg = f"Task changed during withdrawal: {current.blockers}"
-            raise ValueError(msg)
+        _verify(current, reviewed)
         with contextlib.ExitStack() as stack:
             leases = _lease_files(current, stack)
+            _event("verified")
             _unlink_reviewed(isolated, current, leases)
+            _event("unlinked")
+    except (OSError, ValueError):
+        _event("withdrawal_failed")
+        raise
     finally:
         if isolated.exists() and not os.path.lexists(path):
             isolated.rename(path)
+            _event("rollback")
         staging.rmdir()
+
+
+def _verify(current: Inspection, reviewed: Inspection) -> None:
+    """Require the isolated task to match the confirmed review."""
+    if current.blockers or current.digest != reviewed.digest:
+        _event("mismatch")
+        msg = f"Task changed during withdrawal: {current.blockers}"
+        raise ValueError(msg)
