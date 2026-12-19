@@ -8,13 +8,17 @@ avoid following substituted paths. An unexpected entry prevents rmdir.
 
 from __future__ import annotations
 
-import contextlib
 import os
 import tempfile
 import typing as typ
+from os import unlink
 from pathlib import Path
 
-from git_donkey.scratch_leases import check_identity, check_lease, lease_files
+from git_donkey.scratch_leases import (
+    check_identity,
+    check_lease,
+    make_read_only_and_lease,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -35,7 +39,7 @@ def _unlink_reviewed(path: Path, current: Inspection, leases: dict[Path, int]) -
             info = os.stat(file, dir_fd=fd, follow_symlinks=False)
             check_identity(parent / file, info, current)
             check_lease(parent / file, leases)
-            os.unlink(file, dir_fd=fd)
+            unlink(file, dir_fd=fd)
     check_identity(path, path.lstat(), current)
     path.rmdir()
 
@@ -74,8 +78,7 @@ def withdraw(
         path.rename(isolated)
         current = inspect(isolated)
         _verify(current, reviewed, event)
-        with contextlib.ExitStack() as stack:
-            leases = lease_files(current, stack)
+        with make_read_only_and_lease(current) as leases:
             event("verified")
             _unlink_reviewed(isolated, current, leases)
             event("unlinked")

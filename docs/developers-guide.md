@@ -22,10 +22,11 @@ open files, mapped files, working directories and watches.
 produce typed `Preview` and `Receipt` values. Removal decisions go through its
 withdrawal port to `git_donkey.scratch_remove`, which quarantines and verifies
 the reviewed task before removing its inventoried entries.
-`git_donkey.scratch_leases` controls descriptor lifetimes and file permissions.
-The store binds confirmation to the resolved task path and observed digest. An
-identifier names a task within one sidecar. A token must also distinguish
-identically named tasks in separate sidecars.
+`git_donkey.scratch_leases` owns the context that clears write permissions,
+holds the descriptors and restores retained files on exit. The store binds
+confirmation to the resolved task path and observed digest. An identifier names
+a task within one sidecar. A token must also distinguish identically named
+tasks in separate sidecars.
 
 The command boundary in `git_donkey.scratch` emits structured INFO observations
 with bounded operation and result labels. They omit paths, confirmation tokens

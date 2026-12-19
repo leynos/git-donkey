@@ -19,7 +19,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from git_donkey import observability, scratch, scratch_remove
+from git_donkey import observability, scratch, scratch_leases, scratch_remove
 from git_donkey.scratch_inspect import Inspection
 from git_donkey.scratch_inventory import scan
 from git_donkey.scratch_policy import Category, Metadata, Retention, TaskId
@@ -168,7 +168,7 @@ def test_writer_blocked_at_unlink(
     """A writer cannot acquire an existing file during the final unlink."""
     task = _task(tmp_path)
     token = str(review.preview(task).token)
-    original = os.unlink
+    original = scratch_remove.unlink
     probes = []
 
     def probe(name: str, *, dir_fd: int) -> None:
@@ -178,7 +178,7 @@ def test_writer_blocked_at_unlink(
         probes.append(name)
         original(name, dir_fd=dir_fd)
 
-    monkeypatch.setattr(os, "unlink", probe)
+    monkeypatch.setattr(scratch_remove, "unlink", probe)
     review.remove(task, token, authorize_recovery=False)
     assert probes, "The writer must have reached the unlink boundary"
 
@@ -255,7 +255,7 @@ def test_rollback_events(
     with pytest.raises(ValueError, match="changed"):
         review.remove(task, "wrong", authorize_recovery=False)
     with monkeypatch.context() as patch:
-        patch.setattr(os, "unlink", fail)
+        patch.setattr(scratch_remove, "unlink", fail)
         with pytest.raises(PermissionError):
             review.remove(task, token, authorize_recovery=False)
     assert manifest.stat().st_mode == before, "Restore the original permissions"
@@ -372,3 +372,32 @@ def test_memory_preview() -> None:
     )
     assert preview.identifier == reader.identifier, "Keep logical identity"
     assert preview.reason == "expired", "Review the supplied snapshot"
+
+
+def test_preview_isolated(tmp_path: Path, review: Review[Inspection]) -> None:
+    """Preview keeps its own lists even when an adapter reuses a snapshot."""
+    task = _task(tmp_path)
+    observation = Inspection(hazards=["busy"], git_state=["unpublished"])
+    inventory = Inventory(unclassified=["unknown"])
+    service = dataclasses.replace(
+        review, inspect=lambda _: observation, inventory=lambda _: inventory
+    )
+    preview = service.preview(task)
+    assert observation.blockers == ["busy"], "Preserve the adapter's reasons"
+    assert preview.token is None, "A blocked observation must retain the task"
+    preview.git_state.clear()
+    preview.unclassified.clear()
+    assert observation.git_state, "No shared Git evidence"
+    assert inventory.unclassified, "No shared inventory lists"
+
+
+def test_mode_restore(tmp_path: Path) -> None:
+    """The lease context owns and reverses the temporary mode change."""
+    payload = tmp_path / "data"
+    payload.touch()
+    original = 0o640
+    payload.chmod(original)
+    with scratch_leases.make_read_only_and_lease(_observe(tmp_path)) as leases:
+        assert payload in leases, "Hold the descriptor until exit"
+        assert not payload.stat().st_mode & 0o222, "Prevent writes"
+    assert stat.S_IMODE(payload.stat().st_mode) == original, "Restore retained file"

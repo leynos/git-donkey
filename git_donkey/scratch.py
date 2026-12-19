@@ -89,10 +89,17 @@ def _withdraw(
         withdraw(path, reviewed, inspect, _withdraw_event)
 
 
-def _inspect(path: Path, *, reviewed_pids: tuple[int, ...]) -> Inspection:
+def _process_context() -> tuple[Path, int]:
+    """Select the local process table and current account for this command."""
+    return Path("/proc"), os.getuid()
+
+
+def _inspect(
+    path: Path, *, procfs: Path, uid: int, reviewed_pids: tuple[int, ...]
+) -> Inspection:
     """Record inspection duration independently of the read adapter."""
     with observability.get_recorder().span("scratch_inspect"):
-        return inspect_tree(path, reviewed_pids=reviewed_pids)
+        return inspect_tree(path, procfs=procfs, uid=uid, reviewed_pids=reviewed_pids)
 
 
 def _report(item: Task, data: Manifest) -> dict[str, object]:
@@ -136,10 +143,13 @@ def _root(root: Path | None) -> Path:
 
 def _runtime(reviewed_pids: tuple[int, ...] = ()) -> Runtime:
     """Capture one observation time and user for each command."""
+    procfs, uid = _process_context()
     return Runtime(
         dt.datetime.now(dt.UTC),
         getpass.getuser(),
-        functools.partial(_inspect, reviewed_pids=reviewed_pids),
+        functools.partial(
+            _inspect, procfs=procfs, uid=uid, reviewed_pids=reviewed_pids
+        ),
     )
 
 
