@@ -351,7 +351,8 @@ class Task:
         destination = target.resolve_path()
         if self != target:
             check_promotion(self.category)
-            check_move(source, self.runtime.inspect)
+        check_move(source, self.runtime.inspect)
+        if self != target:
             source.rename(target._prepare())
         try:
             self.io.replace(destination, data)

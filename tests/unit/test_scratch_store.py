@@ -4,6 +4,7 @@ A fixed clock and an injected inspection result isolate storage decisions.
 Real files and directory locks exercise promotion, rollback and exclusion.
 """
 
+import contextlib
 import dataclasses
 import datetime as dt
 import fcntl
@@ -105,12 +106,11 @@ def test_update_lock(task: store.Task) -> None:
 
     def check_exclusion() -> None:
         """Probe an independent lock description without blocking."""
-        fd = os.open(task.root, os.O_RDONLY)
-        try:
+        with contextlib.ExitStack() as stack:
+            fd = os.open(task.root, os.O_RDONLY)
+            stack.callback(os.close, fd)
             with pytest.raises(BlockingIOError):
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        finally:
-            os.close(fd)
 
     def read(path: Path, category: Category) -> store.Manifest:
         """Check exclusion when taking the snapshot."""
@@ -193,3 +193,17 @@ def test_confirmation_identity(task: store.Task) -> None:
     assert store.confirmation(task.resolve_path(), "before") != store.confirmation(
         task.resolve_path(), "after"
     ), "Bind content"
+
+
+def test_metadata_only_gap(task: store.Task) -> None:
+    """An incomplete activity check blocks edits as well as relocation."""
+    task.create(_DETAILS, task.root.parent)
+    original = task.read()
+    runtime = dataclasses.replace(
+        _RUNTIME, inspect=lambda _: Inspection(hazards=["unreadable"])
+    )
+    with pytest.raises(ValueError, match="unreadable"):
+        dataclasses.replace(task, runtime=runtime).update(
+            Metadata(purpose="changed"), None
+        )
+    assert task.read() == original, "Refusal must preserve the manifest"

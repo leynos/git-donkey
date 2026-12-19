@@ -10,30 +10,14 @@ commands create, migrate, update, inventory, audit and clean emit JSON. The
 command adapter maps options to metadata edits and renders logical task
 identifiers as absolute paths in reports.
 
-`git_donkey.scratch_manifest` maps TOML records to the typed manifest schema
-and validates their shape. `git_donkey.scratch_policy` defines typed
-`Retention` values and pure rules for metadata edits, promotion, migration
-blockers and expiry. `git_donkey.scratch_store` performs manifest I/O and
-serializes sidecar mutations under a root lock. `git_donkey.scratch_inventory`
-scans the filesystem. `git_donkey.scratch_inspect` classifies and fingerprints
-individual trees, while `git_donkey.scratch_process` checks Linux processes for
-open files, mapped files, working directories and watches.
-`git_donkey.scratch_review` consumes a typed task and its observation to
-produce typed `Preview` and `Receipt` values. Removal decisions go through its
-withdrawal port to `git_donkey.scratch_remove`, which quarantines and verifies
-the reviewed task before removing its inventoried entries.
-`git_donkey.scratch_leases` owns the context that clears write permissions,
-holds the descriptors and restores retained files on exit. The store binds
-confirmation to the resolved task path and observed digest. An identifier names
-a task within one sidecar. A token must also distinguish identically named
-tasks in separate sidecars.
+See the [module map](repository-layout.md#git-scratch-module-boundaries) for
+canonical module responsibilities and contract ownership.
 
-The command boundary in `git_donkey.scratch` emits structured INFO observations
-with bounded operation and result labels. They omit paths, confirmation tokens
-and file content. `LoggingRecorder` reports durations for `scratch_inspect` and
-`scratch_withdraw`. The CLI obtains the recorder via
-`observability.get_recorder()` and supplies an event callback to withdrawal.
-The default recorder is `NullRecorder`.
+The command boundary records structured INFO observations with bounded
+operation and result labels. They omit paths, confirmation tokens and file
+content. Duration spans cover `scratch_inspect` and `scratch_withdraw`, using
+the existing `observability.get_recorder()` seam. The default recorder is
+`NullRecorder`; `LoggingRecorder` emits the structured records.
 
 Scratch creation defaults to a 48-hour expiry and reports the resulting
 timestamp. Cleanup is an explicit preview-and-confirm operation. Expiry only
@@ -42,8 +26,8 @@ authorization, and repository contents are retained for manual inspection.
 Process inspection is best-effort and must never stop another task's process.
 Permission errors while inspecting a same-user PID block migration, update and
 cleanup unless that PID is manually reviewed for each invocation through
-`--reviewed-pid`. This does not waive known activity. The
-[scratch retention policy](scratch-retention-policy.md) records the
+`--reviewed-pid`. This does not waive known activity. Stop writers throughout
+migration and cleanup. See [scratch retention](scratch-retention-policy.md) for
 authorization, locking, process inspection and quarantine decisions. Linux
 procfs, including readable `mountinfo`, is required for process checks.
 

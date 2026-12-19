@@ -23,12 +23,23 @@ def _watches(info: Path, identities: set[tuple[int, int]]) -> bool:
     )
 
 
-def _uses_task(fd: Path, root: Path, identities: set[tuple[int, int]]) -> bool:
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Identities:
+    """Separate stat device numbers from the kernel encoding in fdinfo."""
+
+    files: set[tuple[int, int]]
+    watches: set[tuple[int, int]]
+
+
+def _uses_task(fd: Path, root: Path, identities: _Identities) -> bool:
     """Resolve ordinary descriptors by path and anonymous watches by inode."""
     target = fd.readlink()
     if str(target) == "anon_inode:inotify":
-        return _watches(fd.parent.parent / "fdinfo" / fd.name, identities)
-    return target.is_relative_to(root)
+        return _watches(fd.parent.parent / "fdinfo" / fd.name, identities.watches)
+    if target.is_relative_to(root):
+        return True
+    info = fd.stat()
+    return (info.st_dev, info.st_ino) in identities.files
 
 
 _MAPPING = re.compile(
@@ -63,9 +74,7 @@ def _probe(gaps: set[str], pid: str) -> cabc.Generator[None]:
         gaps.add(pid)
 
 
-def _busy(
-    proc: Path, root: Path, watches: set[tuple[int, int]], gaps: set[str]
-) -> bool:
+def _busy(proc: Path, root: Path, identities: _Identities, gaps: set[str]) -> bool:
     """Continue checking other evidence even after an inaccessible probe."""
     with _probe(gaps, proc.name):
         if proc.joinpath("cwd").readlink().is_relative_to(root):
@@ -73,7 +82,7 @@ def _busy(
     with _probe(gaps, proc.name):
         for fd in (proc / "fd").iterdir():
             with _probe(gaps, proc.name):
-                if _uses_task(fd, root, watches):
+                if _uses_task(fd, root, identities):
                     return True
     return False
 
@@ -127,13 +136,15 @@ def users(
         Activity and unreviewed permission gaps. Exited processes and
         vanished descriptors are ignored.
     """
-    watches = {_watch_identity(identity) for identity in identities}
+    watched = _Identities(
+        identities, {_watch_identity(identity) for identity in identities}
+    )
     if not (procfs / "self/fd").is_dir():
         yield "Process inspection requires procfs"
         return
     for proc in _owned_processes(procfs, scope.uid):
         gaps: set[str] = set()
-        busy = _busy(proc, root, watches, gaps)
+        busy = _busy(proc, root, watched, gaps)
         with _probe(gaps, proc.name):
             busy = busy or _mapped(proc, identities)
         if busy:
