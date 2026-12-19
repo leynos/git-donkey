@@ -57,6 +57,9 @@ git-donkey gives you Git subcommands for branch-based work:
   automatically copied into new worktrees. Perfect for per-repository config
   files like `.editorconfig` or `.vscode/settings.json`.
 
+- **`git scratch`** – Create, inspect, migrate, update, audit and review
+  repository scratch sidecars with task manifests and expiry dates.
+
 ## Quick start
 
 ```shell
@@ -86,6 +89,9 @@ git wheresat --branch feature/awesome-stuff
 
 # Set up a template directory for this repo
 git donkey-template
+
+# Create a task in this checkout's scratch sidecar
+git scratch create experiments issue-42-probe --purpose "Reproduce issue 42"
 ```
 
 ## Agent skill

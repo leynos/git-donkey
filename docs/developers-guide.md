@@ -3,6 +3,21 @@
 This guide records local tooling and test conventions for contributors working
 on `git-donkey`.
 
+## Scratch command boundaries
+
+The `git scratch` entrypoint uses Cyclopts as its command adapter. Keep
+retention decisions and manifest validation in pure policy code. Filesystem and
+GitPython adapters gather classification and repository state, while the CLI
+composes them and writes JSON reports and TOML manifests. This keeps policy
+tests independent of Git and the filesystem. Shell commands are not needed to
+inspect Git state.
+
+Scratch creation defaults to a 48-hour expiry and reports the resulting
+timestamp. Cleanup is an explicit preview-and-confirm operation. Expiry only
+makes an item eligible for review, recovery data needs additional
+authorization, and repository contents are retained for manual inspection.
+Process inspection is best-effort and must never stop another task's process.
+
 ## Spelling policy
 
 Run `make spelling` to enforce en-GB-oxendict prose spelling. The gate
