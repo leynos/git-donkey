@@ -57,7 +57,9 @@ preview and confirmation token. Inspect the task and its ownership, recovery
 value and dependencies, then repeat with `--confirm TOKEN`. Recovery data also
 requires `--authorize-recovery`. Expiry prompts review and does not by itself
 authorize deletion. Git repositories remain for manual review. Process checks
-are best-effort, and the command does not stop processes.
+are best-effort, and the command does not stop processes. Stop writers before
+confirming. Removal requires Linux file leases and one available descriptor per
+file. If removal fails, audit the sidecar again before retrying.
 
 ## Installation and manual pages
 

@@ -7,6 +7,7 @@ task. The removal adapter must leave unreviewed content intact.
 import dataclasses
 import datetime as dt
 import hashlib
+import os
 import tempfile
 from pathlib import Path
 
@@ -27,12 +28,15 @@ def _observe(path: Path) -> Inspection:
     """Fingerprint a small fixture without relying on process timing."""
     digest = hashlib.sha256()
     entries = {}
+    contents = {}
     for child in (path, *sorted(path.rglob("*"))):
         info = child.stat()
         entries[child] = (info.st_dev, info.st_ino)
         if child.is_file():
-            digest.update(child.read_bytes())
-    return Inspection(entries=entries, digest=digest.hexdigest())
+            data = child.read_bytes()
+            contents[child] = hashlib.sha256(data).digest()
+            digest.update(data)
+    return Inspection(entries=entries, contents=contents, digest=digest.hexdigest())
 
 
 def _task(root: Path, category: Category = Category.EXPERIMENTS) -> Task:
@@ -111,3 +115,44 @@ def test_retirement_requires_current_token(payloads: list[bytes]) -> None:
         valid = str(service.preview(task)["token"])
         service.remove(task, valid, authorize_recovery=False)
         assert not task.resolve_path().exists(), "The latest token should succeed"
+
+
+def test_in_place_change_after_isolation(tmp_path: Path, review: Review) -> None:
+    """Preserve even a same-size edit after the quarantine inspection."""
+    task = _task(tmp_path)
+    payload = task.resolve_path() / "data"
+    payload.write_bytes(b"old")
+    token = str(review.preview(task)["token"])
+
+    def overwrite(path: Path) -> Inspection:
+        """Change the same inode after the detached scan."""
+        result = _observe(path)
+        if path != task.resolve_path():
+            (path / "data").write_bytes(b"new")
+        return result
+
+    candidate = dataclasses.replace(task, runtime=Runtime(_NOW, "test", overwrite))
+    with pytest.raises(ValueError, match="changed"):
+        review.remove(candidate, token, authorize_recovery=False)
+    assert payload.read_bytes() == b"new", "Keep the latest contents"
+
+
+def test_writer_blocked_at_unlink(
+    tmp_path: Path, review: Review, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A writer cannot acquire an existing file during the final unlink."""
+    task = _task(tmp_path)
+    token = str(review.preview(task)["token"])
+    original = os.unlink
+    probes = []
+
+    def probe(name: str, *, dir_fd: int) -> None:
+        """Attempt a nonblocking writer open while the lease must still hold."""
+        with pytest.raises(BlockingIOError):
+            os.close(os.open(name, os.O_WRONLY | os.O_NONBLOCK, dir_fd=dir_fd))
+        probes.append(name)
+        original(name, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "unlink", probe)
+    review.remove(task, token, authorize_recovery=False)
+    assert probes, "The writer must have reached the unlink boundary"
