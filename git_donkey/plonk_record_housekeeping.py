@@ -58,8 +58,8 @@ def _swept(
     mode: _PlonkMode,
     *,
     dry_run: bool,
-) -> tuple[str, ...]:
-    """Return the orphans a sweep rescues, or stop the run before it writes.
+) -> stack_record_ports.SweepOutcome:
+    """Return the dispositions a sweep reports, or stop before it writes.
 
     Both halves of the sweep are read here, because both fail the same way: a
     sweep reads every orphan's anchor ref, and a name Git would not accept in a
@@ -84,8 +84,9 @@ def _swept(
 
     Returns
     -------
-    tuple[str, ...]
-        The orphans whose recorded tip a sweep preserves.
+    stack_record_ports.SweepOutcome
+        The orphans whose tip a sweep rescues, those cleared with no tip, and
+        those a real sweep skipped because their branch exists again.
 
     Raises
     ------
@@ -96,8 +97,13 @@ def _swept(
     """
     try:
         if dry_run:
-            return records.rescuable(orphans)
-        return records.sweep(orphans)
+            rescued = records.rescuable(orphans)
+            preserved = set(rescued)
+            cleared = tuple(branch for branch in orphans if branch not in preserved)
+            return stack_record_ports.SweepOutcome(
+                rescued=tuple(rescued), cleared=cleared
+            )
+        return records.sweep_outcome(orphans)
     except (stack_record_ports.StackRecordError, GitCommandError, ValueError) as exc:
         _record_failure(
             "stack_record_sweep", mode, error_kind=stack_record_faults.refusal_kind(exc)
@@ -153,12 +159,10 @@ def _sweep_orphans(
         helpers._die(GIT_PLONK_PREFIX, f"listing the stack records failed: {exc}", 1)
     if not orphans:
         return (), ()
-    swept = _swept(records, orphans, mode, dry_run=dry_run)
-    preserved = set(swept)
-    unrescuable = tuple(branch for branch in orphans if branch not in preserved)
+    outcome = _swept(records, orphans, mode, dry_run=dry_run)
     if not dry_run:
         _record_step("stack_record_sweep", "success", mode)
-    return tuple(swept), unrescuable
+    return outcome.rescued, outcome.cleared
 
 
 def _prune_tombstones(

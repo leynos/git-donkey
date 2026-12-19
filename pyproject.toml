@@ -454,6 +454,8 @@ _is_ancestor = "Called only from GitStackRecordWriter._preserve_tip and _retire_
 parent_head_ref = "Called only from GitWheresatRefReader._cache_ref to name the durable cache ref for a cached or fetched parent head; the ref reader and writer are reached through the WheresatRefReader and WheresatRefWriter protocols and the command factories, so Skylos credits no call to their methods and nothing below them, the reason given for _slug."
 _slug_parts = "Called only from parent_head_ref to validate the repository slug in a parent-head cache ref; Skylos credits nothing below the protocol-reached ref adapters, for the reason given for _slug."
 cached_pull_request_head = "Called only from wheresat_parent_head.fetch_parent_head through ParentHeadRefs.reader, which is typed with the WheresatRefReader protocol; Skylos credits no call through a Protocol-typed attribute, so it cannot see the reader factory's adapter method although the command constructs GitWheresatRefReader on the parent-head path."
+now = "Called only from GitStackRecordReader.expiry through the injected StackRecordClock protocol port; Skylos does not credit calls through a Protocol-typed method, so it cannot see the default GitStackRecordClock adapter reached by _clock_port()."
+cutoff = "Called only from GitStackRecordReader.expiry and expired through the injected StackRecordClock protocol port; Skylos does not credit calls through a Protocol-typed method, so it cannot see the default GitStackRecordClock adapter reached by _clock_port()."
 
 [build-system]
 requires = ["hatchling", "hatch-build-scripts>=1.0.0,<2", "docutils>=0.23,<0.24"]

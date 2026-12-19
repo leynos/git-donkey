@@ -7072,10 +7072,13 @@ REQ-integration    -> DES-gates         -> EP-M6  ->
     test_wheresat_gates.py::test_one_gate_failing_alone_refuses_the_boundary
 REQ-patch-caveat   -> DES-gates         -> EP-M6  ->
     test_wheresat_properties.py::test_inferred_evidence_never_changes_the_verdict
+    test_wheresat_deep_comparison.py::test_a_child_commit_no_tree_matched_is_matched_by_its_change
+    test_wheresat_deep_comparison.py::test_the_two_runs_differ_in_nothing_a_verdict_rests_on
 REQ-read-only      -> DES-safety        -> EP-M7  ->
     test_wheresat_read_only.py::TestTheMatrix::test_every_vector_leaves_the_repository_alone
 REQ-fork-point     -> DES-evidence-model-> EP-M8  ->
     test_wheresat_policy_establish.py::test_two_independent_derived_sources_may_establish
+    test_wheresat_end_to_end.py::test_the_boundary_comes_back_from_the_record_and_the_tombstone
 REQ-refusal        -> DES-gates         -> EP-M8  ->
  test_wheresat_read_only.py::TestThePathsTheVectorsReach::test_a_refused_run_names_its_gate_and_prints_no_replay_command
 REQ-parent-pr      -> DES-github-adapter-> EP-M10 -> test_wheresat_github.py::test_parent_metadata_contract
@@ -7119,9 +7122,9 @@ two cross-cutting safety properties. Everything else is ordinary integration
 work. The implementation structure is chosen to put those obligations where
 they can be checked cheaply: the assessment is a pure function over frozen
 value types with no Git or network access, every mutating capability is
-confined to one object that is not constructed on the default path, and the
-graph questions the assessment depends on are supplied as a closed data record
-rather than as a live adapter handle.
+confined to one object that is not constructed unless a write path asks for it,
+and the graph questions the assessment depends on are supplied as a closed data
+record rather than as a live adapter handle.
 
 ### Non-trivial axioms
 
@@ -8664,8 +8667,8 @@ The read half of the record store, and one of the two modules in the package
 that touch a record's artefacts: `git_donkey/stack_writes.py` holds the write
 half since review round 10, and between them they own the format's two
 artefacts. Split into a read protocol and a write protocol, so a caller that
-only reads — `git wheresat` on its default path — never holds an object that
-can write.
+only reads — `git wheresat` on a cache hit, under `--no-fetch`, or on a
+read-only run with nothing to write — never holds an object that can write.
 
 The split is a module-size decision that turned out to be a design one: the
 rollback a failed write performs needs more code than the 800-line module
@@ -9315,7 +9318,9 @@ The Git adapters implementing the `WheresatRefReader` and `WheresatRefWriter`
 ports. The protocols live in the pure :mod:`git_donkey.wheresat_ports` module.
 `run_git_wheresat` constructs the read-only reader for a parent cache question,
 and constructs the writer only when a fetch, boundary retention, or record
-refresh requires one, so the default path holds no object that can write.
+refresh requires one. A cache hit, a `--no-fetch` cache miss, and a read-only
+run with no parent or write request therefore hold no object that can write; a
+run that may fetch after a cache miss constructs a writer for that fetch.
 Record refresh reaches its own injected `StackRecordRefresher` port and is
 never a method of the ref writer.
 
@@ -10947,3 +10952,72 @@ port and that cache reads live on the writer.
   `make crosshair` (9 conditions confirmed over all paths). The first gate pass
   found the `wheresat.py` line limit, and the second found the Skylos
   protocol-call false positive; both were fixed before the final pass.
+
+### Formal-review remediation, round nine (2026-12-19)
+
+Formal review `6422133010` at `985cf82` returned `CHANGES_REQUESTED` with five
+inline findings, and the pre-merge Unit Architecture check reported an error.
+All five findings and both architecture concerns were addressed in source,
+tests, and documentation.
+
+- **Tombstone expiry uses an injected clock port.** `stack_record_ports` adds
+  the narrow `StackRecordClock` protocol, with `now()` and `cutoff(expire)`.
+  `GitStackRecordReader` accepts an optional `clock` and uses it in `expiry()`
+  and `expired()`; `expiry()` no longer asks Git for a fixed `"now"` expression.
+  `GitStackRecordClock` is the default adapter: it reads the host clock and
+  parses expiry expressions with Git's date grammar, keeping the Git date check
+  in the adapter alone. `test_stack_store_reads` supplies fixed instants and
+  cutoffs for the accepted window, a future cutoff, and expired tombstones.
+- **Usage-error wording lives in the output unit.** `_usage_message` moved from
+  `wheresat.py` into `wheresat_output.py` and was merged into
+  `usage_failure_text`, which now renders both `WheresatRequestError` and
+  `WheresatUsageError` values. `run_git_wheresat` catches both through one
+  branch and calls that single rendering function.
+  `test_wheresat_usage_failure` asserts the rendered request-error wording
+  directly as well as the command's text and JSON output.
+- **Candidate query faults carry evidence tiers.** Failed ancestry,
+  replay-range, and tree queries in `wheresat_facts` are now `Fault` values
+  carrying the tier of the candidate they concern, following the patch path.
+  Ancestry questions map to their candidate before applying `_tiered_commits`;
+  shared landing questions and the recorded-from question remain untiered and
+  conservative. `test_wheresat_facts_merge_faults` covers inferred and attested
+  ancestry, range, and tree failures, plus an untiered shared-landing failure.
+- **Evidence fetches disable configured ref mappings.**
+  `_fetch_into_evidence_ref` passes an empty `--refmap=` before
+  `--end-of-options`, so a conventional `remote.origin.fetch` mapping cannot
+  also write `refs/remotes/origin/<head>` during the branch fallback. The
+  explicit source-to-cache refspec and both source attempts are unchanged.
+  `test_wheresat_parent_head` adds a branch fallback regression asserting that
+  no remote-tracking ref is written.
+- **Recreated branches are not reported as cleared.** `stack_record_ports` adds
+  `SweepOutcome`, separating rescued, cleared, and skipped orphans.
+  `stack_record_sweep.sweep_outcome` reports a branch that exists again as
+  skipped, while `sweep` remains the rescued-name projection. `_sweep_orphans`
+  reports only `outcome.cleared` as having no tip to preserve, excluding
+  skipped branches; `RecordingStackStore` and `FailingStackStore` carry the new
+  method. Unit tests cover the outcome from a real recreated branch and the
+  plonk summary's omission of the skipped name.
+- **Command-write tests use the permitted mocking interface.** The shared
+  `_run_with` setup in `test_wheresat_command_writes` uses
+  `unittest.mock.patch` context managers instead of four `monkeypatch.setattr`
+  calls, preserving the recording factories and all six command cases.
+- **Documentation and trace links corrected.** The ExecPlan's no-writer claims
+  now name only the cache-hit, `--no-fetch`, and read-only-without-write paths
+  rather than the default run, which may fetch on a cache miss. The
+  `REQ-patch-caveat` and `REQ-fork-point` trace rows cite the existing deep
+  comparison and record-plus-tombstone end-to-end tests.
+  `docs/repository-layout.md` and `docs/developers-guide.md` document the clock
+  port, sweep outcome, refmap, and output-unit wording; `docs/stack-records.md`
+  documents the injected clock and skipped-branch reporting.
+- **Validation.** The full sequential commit gates pass on CPython 3.13.13:
+  `make build`, `make check-fmt` (315 files formatted; 32 Markdown files
+  unchanged), `make spelling`, `make markdownlint` (32 files, 0 issues),
+  `make nixie`, `make test-workflow-contracts`, `make lint` (ruff clean;
+  interrogate complete; pyscn clean; Pylint 10.00/10 on both configs; ambrleaks
+  clean; skylos gate passed), `make typecheck` (`ty` 0.0.79, all checks passed),
+  `make test` (2088 passed, 48 snapshots, 222 warnings), and `make crosshair`
+  (9 conditions confirmed over all paths). The first gate pass found
+  formatting, lint complexity and test-idiom findings, and a helper-line limit;
+  a later pass found Skylos false positives for the protocol-typed clock
+  methods, now recorded as documented exceptions in `pyproject.toml`. All were
+  fixed before the final pass.

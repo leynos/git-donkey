@@ -134,6 +134,11 @@ class StackRecordWriter(stack_record_ports.StackRecordReader, typ.Protocol):
     def sweep(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
         """Convert orphaned records into tombstones; return those salvageable."""
 
+    def sweep_outcome(
+        self, orphans: cabc.Sequence[str]
+    ) -> stack_record_ports.SweepOutcome:
+        """Sweep orphans and report rescued, cleared, and skipped names apart."""
+
     def prune(self, expire: str) -> tuple[str, ...]:
         """Delete tombstones older than ``expire``; return those deleted."""
 
@@ -362,6 +367,30 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
 
         """
         return stack_record_sweep.sweep(self, orphans)
+
+    def sweep_outcome(
+        self, orphans: cabc.Sequence[str]
+    ) -> stack_record_ports.SweepOutcome:
+        """Sweep orphans and report rescued, cleared, and skipped names apart.
+
+        Parameters
+        ----------
+        orphans : collections.abc.Sequence[str]
+            Branch names to clear, as reported by ``orphans``.
+
+        Returns
+        -------
+        stack_record_ports.SweepOutcome
+            The orphans whose tip is preserved, those cleared with no tip, and
+            those left alone because their branch exists again.
+
+        Raises
+        ------
+        ValueError
+            If a branch name would be unsafe in a ref path.
+
+        """
+        return stack_record_sweep.sweep_outcome(self, orphans)
 
     def prune(self, expire: str) -> tuple[str, ...]:
         """Delete tombstones written before ``expire``.

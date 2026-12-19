@@ -223,6 +223,12 @@ def test_sweep_leaves_a_record_whose_branch_was_recreated(tmp_path: Path) -> Non
     assert not store.sweep(names), (
         "a branch that exists again is not cleared, whatever the list said"
     )
+    outcome = store.sweep_outcome(names)
+    assert outcome.skipped == (CHILD,), (
+        "the skipped branch is reported apart from rescued and cleared names"
+    )
+    assert not outcome.rescued, "a skipped branch is not reported as rescued"
+    assert not outcome.cleared, "a skipped branch is not reported as cleared"
 
     assert store.tombstone(CHILD) is None, "no tombstone was written for a live branch"
     assert isinstance(store.read(CHILD), stack_records.StackRecord), (

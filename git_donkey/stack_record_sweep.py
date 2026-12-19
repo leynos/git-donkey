@@ -29,6 +29,7 @@ interleaves with a create, a refresh, or the other.
 from __future__ import annotations
 
 import contextlib
+import enum
 import typing as typ
 
 from git import GitCommandError
@@ -42,6 +43,14 @@ if typ.TYPE_CHECKING:
 
 _ABSENT_STATUS: typ.Final = 1
 """What ``rev-parse --verify --quiet`` exits with when it confirms absence."""
+
+
+class _SweepDisposition(enum.Enum):
+    """What a sweep did to one orphan."""
+
+    RESCUED = enum.auto()
+    CLEARED = enum.auto()
+    SKIPPED = enum.auto()
 
 
 def sweep(
@@ -83,10 +92,57 @@ def sweep(
         If a branch name would be unsafe in a ref path.
 
     """
+    return sweep_outcome(writer, orphans).rescued
+
+
+def sweep_outcome(
+    writer: stack_writes.GitStackRecordWriter,
+    orphans: cabc.Sequence[str],
+) -> stack_record_ports.SweepOutcome:
+    """Clear orphan records and report each disposition separately.
+
+    Parameters
+    ----------
+    writer : stack_writes.GitStackRecordWriter
+        Store the records and tombstones are read and written through.
+    orphans : cabc.Sequence[str]
+        Branch names to clear, as reported by ``orphans``. Names without a
+        record are ignored, so a caller may pass a stale list.
+
+    Returns
+    -------
+    stack_record_ports.SweepOutcome
+        The orphans whose tip is preserved, those cleared with no tip to
+        preserve, and those left alone because their branch exists again.
+
+    Raises
+    ------
+    ValueError
+        If a branch name would be unsafe in a ref path.
+
+    """
     with stack_record_faults.mutation_lock(writer.repo):
         with writer._one_configuration_listing():
             tips = tuple((branch, writer._orphan_tip(branch)) for branch in orphans)
-        return tuple(branch for branch, tip in tips if _sweep_one(writer, branch, tip))
+        outcomes = [(branch, _sweep_one(writer, branch, tip)) for branch, tip in tips]
+    rescued = tuple(
+        branch
+        for branch, disposition in outcomes
+        if disposition is _SweepDisposition.RESCUED
+    )
+    cleared = tuple(
+        branch
+        for branch, disposition in outcomes
+        if disposition is _SweepDisposition.CLEARED
+    )
+    skipped = tuple(
+        branch
+        for branch, disposition in outcomes
+        if disposition is _SweepDisposition.SKIPPED
+    )
+    return stack_record_ports.SweepOutcome(
+        rescued=rescued, cleared=cleared, skipped=skipped
+    )
 
 
 def prune(
@@ -135,8 +191,8 @@ def _sweep_one(
     writer: stack_writes.GitStackRecordWriter,
     branch: str,
     tip: str | None,
-) -> bool:
-    """Clear one orphan's record, reporting whether a tombstone stands.
+) -> _SweepDisposition:
+    """Clear one orphan's record and report what happened to it.
 
     The tip is the one the sweep already read for ``branch``, so this call
     writes rather than reads the record. The one thing it does read again is the
@@ -157,10 +213,10 @@ def _sweep_one(
 
     Returns
     -------
-    bool
-        Whether a tombstone for ``branch`` stands, whether this call wrote it or
-        found one already there. A branch that exists again is not touched, so
-        it is reported as neither.
+    _SweepDisposition
+        Whether the tip was rescued into a tombstone, the record was cleared
+        with no tip to preserve, or the branch was left alone because it exists
+        again.
 
     Raises
     ------
@@ -175,14 +231,14 @@ def _sweep_one(
         # Recreated after the sweep classified it: a live branch keeps the
         # record that attests its own boundary, whatever the stale list said, so
         # nothing is written and nothing is cleared.
-        return False
+        return _SweepDisposition.SKIPPED
     if tip is not None and writer.tombstone(branch) is None:
         if not _commit_tip(writer, branch, tip):
             # The recorded tip has been collected, so there is no commit to
             # preserve. Clearing the record is still the repair the sweep exists
             # for, but no tombstone is invented for a missing object.
             writer.clear_record(branch)
-            return False
+            return _SweepDisposition.CLEARED
         _write_create_only_tombstone(writer, branch, tip)
         if writer.tombstone(branch) is None:
             # The create-only write was refused and no tombstone appeared, so
@@ -195,7 +251,9 @@ def _sweep_one(
             )
             raise stack_record_ports.StackRecordError(msg)
     writer.clear_record(branch)
-    return tip is not None
+    if tip is None:
+        return _SweepDisposition.CLEARED
+    return _SweepDisposition.RESCUED
 
 
 def _write_create_only_tombstone(

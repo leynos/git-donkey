@@ -355,7 +355,8 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   shares `refs/wheresat/`. Evidence fetches run with `GIT_TERMINAL_PROMPT=0`
   added to the inherited environment, so a scripted run never blocks on a
   terminal credential prompt while configured credential helpers remain
-  available.
+  available. They also pass an empty `--refmap=`, so configured fetch mappings
+  cannot update a remote-tracking ref outside the evidence namespaces.
 - `git_donkey.wheresat_writes` is the command's complete writing surface:
   `WheresatWrites(context, writer, records)` composes the record refresh and
   boundary retention over an injected `WheresatRefWriter` and the narrow
@@ -396,8 +397,9 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   for a run, returning no opener when `--offline` forbids consulting the forge.
 - `git_donkey.wheresat_output` writes a rendered assessment or usage failure
   to the command's streams, keeping the report's pure rendering separate from
-  stdout/stderr selection. It also maps domain parent-head faults and record
-  expectation errors to the operator wording that names command-line options.
+  stdout/stderr selection. It also maps domain request and usage errors,
+  parent-head faults, and record expectation errors to the operator wording
+  that names command-line options.
 - `git_donkey.wheresat_remotes` reads the checkout's configuration to answer
   two questions: which GitHub repository its remotes name, and which remote
   holds a given repository. It also owns `repository_from_remote_url()`, the
@@ -581,28 +583,32 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   remote-tracking, and wheresat backup ref prefixes, the component encoding,
   the configuration-key enum, and the stored parent spelling; it is the one
   module that names a ref path or a configuration key. `stack_record_ports` is
-  the pure reader protocol and the bounded `StackRecordError` and
-  `StackRecordConflictError` classes, so domain modules can type a reader and
-  catch a failed read without importing GitPython. `stack_store` is the read
-  boundary: it lists anchors, primary tombstones, and retained tombstone
-  generations, and parses the configuration section; it writes nothing.
-  `stack_writes` is the write boundary: create, refresh, preserve (archiving an
-  incompatible earlier tip as a generation first), clear, and the tombstone
-  retirement a create performs (retaining an incompatible tip as a generation
-  before deleting the primary ref). `stack_record_lock` owns the advisory lock
-  those writes hold, placed in the repository's common directory so every
-  linked worktree of one repository contends for the same lock.
-  `stack_record_faults` maps refused record operations to the observability
-  failure vocabulary callers record, and holds the shared lock wrapper and
-  Git-failure line extractor the store, writes, and sweep use without importing
-  one another. `stack_record_sweep` is the two repository-wide operations,
-  sweeping orphaned records and pruning expired tombstones, each revalidating
-  at its mutation boundary because the list it classified is a claim about a
-  moment another command can overtake. An orphan sweep preserves a tip only
-  when the record's recorded tip still exists: after a plain `git branch -D`
-  the branch configuration and recorded tip are already gone, so sweeping the
-  orphaned anchor clears it without creating a tombstone. Not every orphan
-  sweep preserves a tip.
+  the pure reader protocol, the `StackRecordClock` expiry port, the
+  `SweepOutcome` value separating rescued, cleared, and skipped orphans, and
+  the bounded `StackRecordError` and `StackRecordConflictError` classes, so
+  domain modules can type a reader and catch a failed read without importing
+  GitPython. `stack_store` is the read boundary: it lists anchors, primary
+  tombstones, and retained tombstone generations, and parses the configuration
+  section; it writes nothing, and its expiry check takes current time and
+  cutoffs through an injected clock whose default adapter uses the host clock
+  and Git date grammar. `stack_writes` is the write boundary: create, refresh,
+  preserve (archiving an incompatible earlier tip as a generation first),
+  clear, and the tombstone retirement a create performs (retaining an
+  incompatible tip as a generation before deleting the primary ref).
+  `stack_record_lock` owns the advisory lock those writes hold, placed in the
+  repository's common directory so every linked worktree of one repository
+  contends for the same lock. `stack_record_faults` maps refused record
+  operations to the observability failure vocabulary callers record, and holds
+  the shared lock wrapper and Git-failure line extractor the store, writes, and
+  sweep use without importing one another. `stack_record_sweep` is the two
+  repository-wide operations, sweeping orphaned records and pruning expired
+  tombstones, each revalidating at its mutation boundary because the list it
+  classified is a claim about a moment another command can overtake. An orphan
+  sweep preserves a tip only when the record's recorded tip still exists: after
+  a plain `git branch -D` the branch configuration and recorded tip are already
+  gone, so sweeping the orphaned anchor clears it without creating a tombstone.
+  Not every orphan sweep preserves a tip, and a branch recreated before its
+  turn is reported as skipped rather than cleared.
 - `git_donkey.wheresat_policy` reads gate results into a verdict, and is pure:
   no Git, filesystem, network, or process. `may_establish()` owns the
   corroboration rule, and the module owns precedence — candidates at the
@@ -631,18 +637,18 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   indeterminate result.
 - `git_donkey.wheresat` is the command adapter and the run itself: it owns
   `WheresatOptions` with the command-line option names, the option checks for
-  an operation id and an unpaired expectation, the mapping from domain request
-  errors to flag wording, the exit status, and the bounded observations.
-  `run_git_wheresat()` resolves what the run was asked to something immutable,
-  fetches the identified parent head through `wheresat_parent_head`, evaluates
-  the evidence, applies record and retention writes through `WheresatWrites`
-  and its injected concrete writers, writes the result through
-  `wheresat_output`, and returns the exit code. Reader and writer factories
-  arrive through `WheresatDependencies`, which lives in `wheresat_dependencies`
-  and is re-exported by `git_donkey.wheresat`; cache questions use the reader,
-  and concrete writers are built only on write paths, so the default read-only
-  run constructs no writer. `git_donkey.cli` exposes it as the `git-wheresat`
-  console script, from which Git discovers `git wheresat`.
+  an operation id and an unpaired expectation, the exit status, and the bounded
+  observations. `run_git_wheresat()` resolves what the run was asked to
+  something immutable, fetches the identified parent head through
+  `wheresat_parent_head`, evaluates the evidence, applies record and retention
+  writes through `WheresatWrites` and its injected concrete writers, writes the
+  result through `wheresat_output`, and returns the exit code. Reader and
+  writer factories arrive through `WheresatDependencies`, which lives in
+  `wheresat_dependencies` and is re-exported by `git_donkey.wheresat`; cache
+  questions use the reader, and concrete writers are built only on write paths,
+  so a read-only run with no fetch, retention, or record refresh constructs no
+  writer. `git_donkey.cli` exposes it as the `git-wheresat` console script,
+  from which Git discovers `git wheresat`.
 
 The report is deliberately wider than the verdict. A boundary that no durable
 ref reaches is retained under `refs/wheresat/boundary/<branch>` before it is

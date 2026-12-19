@@ -66,6 +66,42 @@ def test_a_sweep_separates_the_orphan_it_rescued_from_the_one_it_cleared() -> No
     )
 
 
+def test_a_recreated_branch_skipped_by_the_sweep_is_not_reported_as_cleared() -> None:
+    """A skipped branch keeps its record and is not listed as a cleared orphan."""
+    completed = candidate(WORKTREE_BRANCH, 123)
+    rescued, cleared, recreated = (
+        "issue-456-orphaned",
+        "issue-789-cleared",
+        "issue-012-recreated",
+    )
+    records = RecordingStackStore(
+        orphaned=(rescued, cleared, recreated),
+        preservable=(rescued, recreated),
+        skipped=(recreated,),
+    )
+    adapter = RecordingGitAdapter([marker_for(completed)])
+
+    result = run_cleanup(
+        [completed],
+        cleanup_surfaces(adapter, records),
+        plonk._PlonkMode.DEFAULT,
+    )
+
+    assert result.swept_records == (rescued,), (
+        "only the genuinely rescued orphan is reported under tip preserved"
+    )
+    assert result.unrescuable_records == (cleared,), (
+        "a skipped branch is excluded from the cleared-without-tip report"
+    )
+    assert recreated not in result.unrescuable_records, (
+        "a branch that exists again must not be reported as cleared"
+    )
+    summary = plonk._render_summary(result)
+    assert recreated not in summary, (
+        "a skipped branch is not listed under swept records at all"
+    )
+
+
 def test_a_prune_names_the_window_it_applied() -> None:
     """The summary must say what the tombstones were pruned by."""
     completed = candidate(WORKTREE_BRANCH, 123)

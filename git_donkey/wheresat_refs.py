@@ -559,9 +559,11 @@ class GitWheresatRefWriter(GitWheresatRefReader):
         The refspec is the whole of what is asked of the remote: nothing else
         is pruned, no tag is brought down, no ``FETCH_HEAD`` is written, and
         submodule recursion is refused, so a populated submodule's repository
-        is not written to either. The refspec is not forced, so a destination
-        that appeared before the fetch is reported rather than silently
-        replaced.
+        is not written to either. Configured ref mappings are disabled with an
+        explicit empty refmap, so a conventional ``remote.<name>.fetch``
+        mapping cannot also update a remote-tracking ref outside the evidence
+        namespace. The refspec is not forced, so a destination that appeared
+        before the fetch is reported rather than silently replaced.
 
         Parameters
         ----------
@@ -584,6 +586,7 @@ class GitWheresatRefWriter(GitWheresatRefReader):
             "--no-tags",
             "--no-write-fetch-head",
             "--no-recurse-submodules",
+            "--refmap=",
             "--end-of-options",
             remote,
             f"{source_ref}:{destination}",

@@ -13,9 +13,16 @@ import typing as typ
 from git_donkey import helpers, wheresat_parent_head, wheresat_records, wheresat_report
 from git_donkey._constants import GIT_WHERESAT_PREFIX
 from git_donkey.wheresat_errors import (
+    DefaultBranchError,
+    DetachedHeadError,
     ExpectedOldMismatchError,
     ExpectedOldRequiredError,
     ExpectedOldWithoutAnchorError,
+    InvalidBranchNameError,
+    InvalidRemoteNameError,
+    NoRemoteError,
+    ParentSyntaxError,
+    WheresatRequestError,
     WheresatUsageError,
 )
 
@@ -93,20 +100,25 @@ def parent_head_fault_text(fault: wheresat_parent_head.ParentHeadFault) -> str:
     return f"{reason}: {reported}" if reported else reason
 
 
-def usage_failure_text(error: WheresatUsageError) -> str:
-    """Return operator wording for a domain usage error.
+def _request_failure_text(error: WheresatRequestError) -> str | None:
+    """Return operator wording for a request error, or None when none applies."""
+    match error:
+        case DetachedHeadError():
+            return f"{error}; name one with --branch"
+        case InvalidBranchNameError():
+            return f"--branch cannot name a branch: {error.reason}"
+        case InvalidRemoteNameError():
+            return f"--remote cannot name a remote: {error.reason}"
+        case NoRemoteError() | DefaultBranchError():
+            return f"{error}; pass --onto to name the replay target"
+        case ParentSyntaxError():
+            return f"--parent must be OWNER/REPOSITORY#NUMBER, not {error.value!r}"
+        case _:
+            return None
 
-    Parameters
-    ----------
-    error : wheresat_errors.WheresatUsageError
-        Usage error raised by the command's domain use cases.
 
-    Returns
-    -------
-    str
-        The wording to report to the operator.
-
-    """
+def _usage_error_text(error: WheresatUsageError) -> str:
+    """Return operator wording for a record-write or command usage error."""
     match error:
         case ExpectedOldRequiredError():
             return (
@@ -128,6 +140,26 @@ def usage_failure_text(error: WheresatUsageError) -> str:
             )
         case _:
             return str(error)
+
+
+def usage_failure_text(error: WheresatRequestError | WheresatUsageError) -> str:
+    """Return operator wording for any domain usage failure.
+
+    Parameters
+    ----------
+    error : wheresat_errors.WheresatRequestError | wheresat_errors.WheresatUsageError
+        Request or usage error raised by the command's domain use cases.
+
+    Returns
+    -------
+    str
+        The wording to report to the operator.
+
+    """
+    if isinstance(error, WheresatRequestError):
+        rendered = _request_failure_text(error)
+        return rendered if rendered is not None else str(error)
+    return _usage_error_text(error)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

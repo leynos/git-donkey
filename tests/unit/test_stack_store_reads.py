@@ -463,6 +463,81 @@ def test_expiry_reads_the_configured_window(tmp_path: Path) -> None:
     )
 
 
+class _FixedClock:
+    """A clock and cutoff port pinned to test-selected instants."""
+
+    def __init__(self, *, now: int, cutoffs: dict[str, int]) -> None:
+        """Record the fixed instant and the cutoff each expression names."""
+        self.now_value = now
+        self.cutoffs = cutoffs
+        self.now_calls = 0
+        self.cutoff_calls: list[str] = []
+
+    def now(self) -> int:
+        """Return the fixed instant."""
+        self.now_calls += 1
+        return self.now_value
+
+    def cutoff(self, expire: str) -> int:
+        """Return the cutoff configured for ``expire``."""
+        self.cutoff_calls.append(expire)
+        return self.cutoffs[expire]
+
+
+def test_expiry_reads_now_and_cutoff_from_the_injected_clock(tmp_path: Path) -> None:
+    """The reader's expiry check uses the clock port, not Git's own now."""
+    repo = make_repo(tmp_path)
+    repo.git.config("--local", stack_store.TOMBSTONE_EXPIRE_KEY, "fictional.window")
+    clock = _FixedClock(now=200, cutoffs={"fictional.window": 100})
+
+    reader = stack_store.GitStackRecordReader(repo, clock=clock)
+
+    assert reader.expiry() == "fictional.window", (
+        "the configured window is accepted when the port says it is past"
+    )
+    assert clock.now_calls == 1, "expiry asks the port for now once"
+    assert clock.cutoff_calls == ["fictional.window"], (
+        "expiry asks the port for the configured expression's cutoff"
+    )
+
+
+def test_expiry_refuses_a_future_cutoff_from_the_injected_clock(
+    tmp_path: Path,
+) -> None:
+    """A cutoff at or after the port's now is refused without asking Git."""
+    repo = make_repo(tmp_path)
+    repo.git.config("--local", stack_store.TOMBSTONE_EXPIRE_KEY, "fictional.window")
+    clock = _FixedClock(now=200, cutoffs={"fictional.window": 200})
+    reader = stack_store.GitStackRecordReader(repo, clock=clock)
+
+    with pytest.raises(ValueError, match=stack_store.TOMBSTONE_EXPIRE_KEY):
+        reader.expiry()
+
+
+def test_expired_uses_the_injected_cutoff(tmp_path: Path) -> None:
+    """Whether a tombstone is stale is decided against a fixed port cutoff."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    store.preserve_tip(CHILD, base)
+    store.clear_record(CHILD)
+
+    future = stack_store.GitStackRecordReader(
+        repo, clock=_FixedClock(now=100, cutoffs={EXPIRE: 2_000_000_000})
+    )
+    ancient = stack_store.GitStackRecordReader(
+        repo, clock=_FixedClock(now=100, cutoffs={EXPIRE: 0})
+    )
+
+    assert future.expired(EXPIRE) == (CHILD,), (
+        "a fixed cutoff after the tombstone's timestamp reports it expired"
+    )
+    assert not ancient.expired(EXPIRE), (
+        "a fixed cutoff before the tombstone's timestamp keeps it"
+    )
+
+
 @pytest.mark.parametrize("value", ["", "   ", "0", "banana", "a.b.c", "now"])
 def test_expiry_refuses_a_window_that_is_not_in_the_past(
     tmp_path: Path, value: str

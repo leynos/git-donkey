@@ -445,12 +445,11 @@ JSON serialization, shell quoting, and the exit-code map (`EXIT_CODES` and
 envelope are projections of one assessment and one request, so they cannot
 disagree about what a run found, and a snapshot test can pin every forensic
 path without a repository. The command adapter in `git_donkey.wheresat` owns
-`WheresatOptions` and maps domain request errors and write refusals to option
-wording, while pure modules and the modules that raise domain errors or write
-assessment reasons name no command-line option and import no Git adapter; see
-`tests/unit/test_domain_imports.py`. Parent-head faults and record expectation
-errors are domain values there, and their operator wording lives only in
-`git_donkey.wheresat_output`.
+`WheresatOptions`, while pure modules and the modules that raise domain errors
+or write assessment reasons name no command-line option and import no Git
+adapter; see `tests/unit/test_domain_imports.py`. Request and usage errors,
+parent-head faults, and record expectation errors are domain values, and their
+operator wording lives only in `git_donkey.wheresat_output`.
 
 ## Shared stack-record internal API
 
@@ -468,13 +467,18 @@ branch's parent and replay boundary. Its modules are split by direction:
   and render through it.
 - `git_donkey.stack_record_ports` holds the reader and refresher protocols,
   the opaque adapter-issued `RefName` identifier that carries a ref between
-  adapters and pure modules without exposing ref spelling, and the bounded
-  `StackRecordError` and `StackRecordConflictError` classes, so a domain module
-  can type a reader or catch a failed read without importing GitPython.
+  adapters and pure modules without exposing ref spelling, the
+  `StackRecordClock` port for expiry time, the `SweepOutcome` value separating
+  rescued, cleared, and skipped orphans, and the bounded `StackRecordError` and
+  `StackRecordConflictError` classes, so a domain module can type a reader or
+  catch a failed read without importing GitPython.
 - `git_donkey.stack_store` is the read boundary: it lists anchors, primary
   tombstones, and retained tombstone generations, and parses the configuration
-  section. `git wheresat` holds a `GitStackRecordReader` on its default path,
-  and the writers extend it so every command reads through one interface.
+  section. `git wheresat` holds a `GitStackRecordReader` until a write path
+  constructs its writer, and the writers extend the reader so every command
+  reads through one interface. Expiry reads its current instant and cutoff
+  through an injected clock port; the default adapter reads the host clock and
+  parses expiry expressions with Git's date grammar.
 - `git_donkey.stack_writes` is the write boundary: create, refresh, preserve,
   clear, and the tombstone retirement a create performs; an incompatible
   earlier tombstone is retained under a generation-qualified ref before the
@@ -493,8 +497,9 @@ branch's parent and replay boundary. Its modules are split by direction:
   store, writes, and sweep use without importing one another.
 - `git_donkey.stack_record_sweep` owns the two repository-wide operations,
   sweeping orphaned records and pruning expired tombstones. `git plonk`'s hard
-  cleanup calls them through `StackRecordWriter.sweep` and `prune`; no other
-  command sweeps or prunes records.
+  cleanup calls them through `StackRecordWriter.sweep_outcome` and `prune`;
+  `sweep` remains the rescued-name projection. No other command sweeps or
+  prunes records.
 
 See [the stack-record design](stack-records.md) and
 [ADR-005](adrs/adr-0005-shared-stack-records.md) for the record's shape,

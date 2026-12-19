@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import typing as typ
+from unittest import mock
 
 from git_donkey import (
     stack_records,
@@ -34,7 +35,6 @@ from tests.unit.wheresat_helpers import (
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
     from git import Repo
 
     from git_donkey.stack_record_ports import (
@@ -193,9 +193,7 @@ class _RunOutcome:
     record_factory_calls: tuple[Repo, ...]
 
 
-def _run_with(
-    monkeypatch: pytest.MonkeyPatch, repo: Repo, setup: _Setup
-) -> _RunOutcome:
+def _run_with(repo: Repo, setup: _Setup) -> _RunOutcome:
     """Run the command over stubbed resolution and assessment."""
     records = _Records(_record(), setup.anchor)
     resolved = wheresat._Resolved(
@@ -226,26 +224,30 @@ def _run_with(
         record_factory_calls.append(selected)
         return typ.cast("StackRecordRefresher", setup.record_writer)
 
-    monkeypatch.setattr(wheresat, "_resolve", lambda _options, _deps: resolved)
-    monkeypatch.setattr(
-        wheresat,
-        "_assess",
-        lambda _session: (assessment_of(permissive()), ()),
-    )
-    monkeypatch.setattr(wheresat, "_warnings", lambda _session: ())
-    monkeypatch.setattr(
-        wheresat.wheresat_remotes, "named_remote", lambda _repo, _slug: "origin"
-    )
-    exit_code = wheresat.run_git_wheresat(
-        setup.options,
-        dependencies=wheresat.WheresatDependencies(
-            repo=repo,
-            graph=typ.cast("WheresatGraph", setup.graph),
-            ref_reader=make_ref_reader,
-            ref_writer=make_ref_writer,
-            record_writer=make_record_writer,
+    with (
+        mock.patch.object(wheresat, "_resolve", return_value=resolved),
+        mock.patch.object(
+            wheresat,
+            "_assess",
+            return_value=(assessment_of(permissive()), ()),
         ),
-    )
+        mock.patch.object(wheresat, "_warnings", return_value=()),
+        mock.patch.object(
+            wheresat.wheresat_remotes,
+            "named_remote",
+            return_value="origin",
+        ),
+    ):
+        exit_code = wheresat.run_git_wheresat(
+            setup.options,
+            dependencies=wheresat.WheresatDependencies(
+                repo=repo,
+                graph=typ.cast("WheresatGraph", setup.graph),
+                ref_reader=make_ref_reader,
+                ref_writer=make_ref_writer,
+                record_writer=make_record_writer,
+            ),
+        )
     return _RunOutcome(
         exit_code=exit_code,
         reader_factory_calls=tuple(reader_factory_calls),
@@ -255,7 +257,7 @@ def _run_with(
 
 
 def test_a_parent_head_fetch_uses_the_injected_ref_writer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """The parent-head fetch reads through the reader and writes through the writer."""
     ref_reader = _RefReader()
@@ -270,7 +272,7 @@ def test_a_parent_head_fetch_uses_the_injected_ref_writer(
             ref_writer=ref_writer,
         )
 
-        outcome = _run_with(monkeypatch, repo, setup)
+        outcome = _run_with(repo, setup)
 
     assert outcome.exit_code == 0, "the stubbed assessment establishes the boundary"
     assert outcome.reader_factory_calls == (repo,), (
@@ -291,7 +293,7 @@ def test_a_parent_head_fetch_uses_the_injected_ref_writer(
 
 
 def test_a_cached_parent_head_reads_without_building_a_writer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """A cache hit answers through the reader and requests no write capability."""
     with git_repo_helpers.seed_repo(tmp_path / "repo") as repo:
@@ -304,7 +306,7 @@ def test_a_cached_parent_head_reads_without_building_a_writer(
             ref_reader=ref_reader,
         )
 
-        outcome = _run_with(monkeypatch, repo, setup)
+        outcome = _run_with(repo, setup)
 
     assert outcome.exit_code == 0, "the stubbed assessment establishes the boundary"
     assert outcome.reader_factory_calls == (repo,), (
@@ -322,7 +324,7 @@ def test_a_cached_parent_head_reads_without_building_a_writer(
 
 
 def test_a_no_fetch_cache_miss_reads_without_building_a_writer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """A declined fetch whose cache misses likewise requests no write capability."""
     with git_repo_helpers.seed_repo(tmp_path / "repo") as repo:
@@ -337,7 +339,7 @@ def test_a_no_fetch_cache_miss_reads_without_building_a_writer(
             ref_reader=ref_reader,
         )
 
-        outcome = _run_with(monkeypatch, repo, setup)
+        outcome = _run_with(repo, setup)
 
     assert outcome.exit_code == 0, "the stubbed assessment establishes the boundary"
     assert outcome.reader_factory_calls == (repo,), (
@@ -355,7 +357,7 @@ def test_a_no_fetch_cache_miss_reads_without_building_a_writer(
 
 
 def test_a_record_refresh_uses_the_injected_record_writer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """A recording run refreshes through the injected record refresher."""
     record_writer = _RecordWriter()
@@ -373,7 +375,7 @@ def test_a_record_refresh_uses_the_injected_record_writer(
             record_writer=record_writer,
         )
 
-        outcome = _run_with(monkeypatch, repo, setup)
+        outcome = _run_with(repo, setup)
 
     assert outcome.exit_code == 0, (
         "the record refresh succeeds through the injected writer"
@@ -399,7 +401,7 @@ def test_a_record_refresh_uses_the_injected_record_writer(
 
 
 def test_retention_uses_the_injected_ref_writer_without_a_record_writer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """An unreachable boundary is retained through the injected ref writer."""
     ref_writer = _RefWriter()
@@ -410,7 +412,7 @@ def test_retention_uses_the_injected_ref_writer_without_a_record_writer(
             ref_writer=ref_writer,
         )
 
-        outcome = _run_with(monkeypatch, repo, setup)
+        outcome = _run_with(repo, setup)
 
     assert outcome.exit_code == 0, "the retained boundary remains established"
     assert outcome.ref_factory_calls == (repo,), (
@@ -425,7 +427,7 @@ def test_retention_uses_the_injected_ref_writer_without_a_record_writer(
 
 
 def test_a_read_only_run_builds_no_writer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """A run with nothing to write never invokes either writer factory."""
     ref_writer = _RefWriter()
@@ -438,7 +440,7 @@ def test_a_read_only_run_builds_no_writer(
             record_writer=record_writer,
         )
 
-        outcome = _run_with(monkeypatch, repo, setup)
+        outcome = _run_with(repo, setup)
 
     assert outcome.exit_code == 0, "the stubbed assessment establishes the boundary"
     assert not outcome.reader_factory_calls, "a run with no parent builds no ref reader"

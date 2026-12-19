@@ -287,6 +287,33 @@ def test_a_fork_head_repository_is_fetched_by_branch(tmp_path: pathlib.Path) -> 
     assert _cache_ref(repo) == head, "the head branch should have been fetched"
 
 
+def test_a_branch_fallback_fetch_writes_no_remote_tracking_ref(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A configured fetch mapping must not widen the refs an evidence fetch writes.
+
+    The conventional ``remote.origin.fetch`` mapping matches the branch
+    fallback's source. Without an explicit empty refmap, Git applies that
+    mapping beside the explicit cache refspec and updates
+    ``refs/remotes/origin/<head>``, a namespace the command is not permitted to
+    write.
+    """
+    origin = _origin(tmp_path)
+    head = _published(origin, _BRANCH_REF)
+    repo = _checkout(tmp_path)
+    mapping = str(repo.git.config("--get-all", "remote.origin.fetch"))
+    assert "+refs/heads/*:refs/remotes/origin/*" in mapping, (
+        "the checkout carries the conventional mapping this regression exercises"
+    )
+
+    fetched = _fetch(repo, _parent(head_sha=head))
+
+    assert fetched.fault is None, "the branch fallback should supply the head"
+    assert _cache_ref(repo) == head, "the explicit cache destination is written"
+    tracked = str(repo.git.for_each_ref("--format=%(refname)", "refs/remotes")).strip()
+    assert not tracked, "the configured mapping must not update a remote-tracking ref"
+
+
 def test_a_head_that_moved_is_refused(
     tmp_path: pathlib.Path, recording_recorder: RecordingRecorder
 ) -> None:

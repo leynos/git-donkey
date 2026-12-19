@@ -100,13 +100,7 @@ from git_donkey import (
 )
 from git_donkey.wheresat_dependencies import WheresatDependencies
 from git_donkey.wheresat_errors import (
-    DefaultBranchError,
-    DetachedHeadError,
     FailureClass,
-    InvalidBranchNameError,
-    InvalidRemoteNameError,
-    NoRemoteError,
-    ParentSyntaxError,
     RevisionUnresolvedError,
     WheresatGraphError,
     WheresatRequestError,
@@ -337,9 +331,7 @@ def run_git_wheresat(
     )
     try:
         result = _perform(options, selected, factories)
-    except WheresatRequestError as exc:
-        return _failed(options, _usage_message(exc))
-    except WheresatUsageError as exc:
+    except (WheresatRequestError, WheresatUsageError) as exc:
         return _failed(options, wheresat_output.usage_failure_text(exc))
     _publish(options, result)
     return wheresat_report.EXIT_CODES[type(result.assessment)]
@@ -580,23 +572,6 @@ def _resolution_request(
         heuristic_window=options.heuristic_window,
         offline=options.offline,
     )
-
-
-def _usage_message(error: WheresatRequestError) -> str:
-    """Return the command-line wording for a domain request error."""
-    match error:
-        case DetachedHeadError():
-            return f"{error}; name one with --branch"
-        case InvalidBranchNameError():
-            return f"--branch cannot name a branch: {error.reason}"
-        case InvalidRemoteNameError():
-            return f"--remote cannot name a remote: {error.reason}"
-        case NoRemoteError() | DefaultBranchError():
-            return f"{error}; pass --onto to name the replay target"
-        case ParentSyntaxError():
-            return f"--parent must be OWNER/REPOSITORY#NUMBER, not {error.value!r}"
-        case _:
-            return str(error)
 
 
 def _expectation(session: _Session) -> str | None:

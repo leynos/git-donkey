@@ -13,6 +13,7 @@ See ``docs/stack-records.md`` for the read and write contract.
 
 from __future__ import annotations
 
+import dataclasses
 import typing as typ
 
 if typ.TYPE_CHECKING:
@@ -36,6 +37,42 @@ class StackRecordRefresher(typ.Protocol):
 
     def refresh(self, record: stack_records.StackRecord, expected_old: str) -> None:
         """Update an existing record, requiring the current anchor value."""
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class SweepOutcome:
+    """What a sweep did to each orphan it was given.
+
+    Attributes
+    ----------
+    rescued : tuple[str, ...]
+        Orphans whose recorded tip is preserved in a tombstone.
+    cleared : tuple[str, ...]
+        Orphans whose record was cleared with no tip to preserve.
+    skipped : tuple[str, ...]
+        Orphans left untouched because their branch exists again.
+
+    """
+
+    rescued: tuple[str, ...] = ()
+    cleared: tuple[str, ...] = ()
+    skipped: tuple[str, ...] = ()
+
+
+class StackRecordClock(typ.Protocol):
+    """The time source a record reader uses for tombstone expiry.
+
+    A reader asks the clock for the current instant and for the cutoff an
+    expiry expression names. The default adapter parses the expression with
+    Git's date grammar; tests can supply a fixed instant without backdating
+    reflogs or depending on the host clock.
+    """
+
+    def now(self) -> int:
+        """Return the current instant, in seconds since the epoch."""
+
+    def cutoff(self, expire: str) -> int:
+        """Return the instant ``expire`` names, in seconds since the epoch."""
 
 
 class StackRecordError(RuntimeError):

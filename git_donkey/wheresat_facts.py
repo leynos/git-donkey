@@ -58,11 +58,20 @@ class CollectedFacts:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class _AncestryQuestion:
+    """One ordered ancestry question and the candidate tier it concerns."""
+
+    left: str
+    right: str
+    tier: EvidenceTier | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class _AncestryAnswers:
     """The ancestry answers read, and the questions that could not be put."""
 
     answers: cabc.Mapping[tuple[str, str], Ancestry]
-    faults: tuple[str, ...] = ()
+    faults: tuple[Fault, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -77,7 +86,7 @@ class _RangeAnswers:
 
     contents: cabc.Mapping[str, CommitRange]
     without_parent: cabc.Mapping[str, CommitRange]
-    faults: tuple[str, ...] = ()
+    faults: tuple[Fault, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -100,7 +109,7 @@ class _TreeAnswers:
     """
 
     twins: cabc.Mapping[str, tuple[str, ...]]
-    faults: tuple[str, ...] = ()
+    faults: tuple[Fault, ...] = ()
 
 
 def assemble_facts(
@@ -221,14 +230,15 @@ def _ancestry_answers(
 
     """
     answers: dict[tuple[str, str], Ancestry] = {}
-    faults: list[str] = []
-    for left, right in _ancestry_pairs(context, evidence):
+    faults: list[Fault] = []
+    for question in _ancestry_pairs(context, evidence):
+        left, right = question.left, question.right
         answer, fault = ask(
             f"cannot tell whether {left} is an ancestor of {right}",
             functools.partial(context.graph.is_ancestor, left, right),
         )
         if fault is not None:
-            faults.append(fault.reason)
+            faults.append(dataclasses.replace(fault, tier=question.tier))
         elif answer is not None:
             answers[left, right] = answer
     return _AncestryAnswers(answers=answers, faults=tuple(faults))
@@ -256,19 +266,19 @@ def _replay_ranges(
     subtract = _subtraction(context, evidence)
     contents: dict[str, CommitRange] = {}
     without_parent: dict[str, CommitRange] = {}
-    faults: list[str] = []
-    for commit in _commits(evidence):
+    faults: list[Fault] = []
+    for commit, tier in _tiered_commits(evidence):
         key = range_key(commit, child_tip)
-        listed, reason = _range_of(context, commit, child_tip)
-        if reason is not None:
-            faults.append(reason)
+        listed, fault = _range_of(context, commit, child_tip)
+        if fault is not None:
+            faults.append(dataclasses.replace(fault, tier=tier))
             continue
         contents[key] = listed
         if subtract is None:
             continue
-        listed, reason = _range_of(context, commit, child_tip, without=subtract)
-        if reason is not None:
-            faults.append(reason)
+        listed, fault = _range_of(context, commit, child_tip, without=subtract)
+        if fault is not None:
+            faults.append(dataclasses.replace(fault, tier=tier))
         else:
             without_parent[key] = listed
     return _RangeAnswers(
@@ -282,7 +292,7 @@ def _range_of(
     child_tip: str,
     *,
     without: str | None = None,
-) -> tuple[CommitRange, str | None]:
+) -> tuple[CommitRange, Fault | None]:
     """Return the commits one range holds, or why the listing was not made.
 
     Parameters
@@ -299,9 +309,9 @@ def _range_of(
 
     Returns
     -------
-    tuple[CommitRange, str | None]
-        The range as listed and no reason, or no commits and the reason the
-        repository would not list them.
+    tuple[CommitRange, Fault | None]
+        The range as listed and no fault, or no commits and the fault the
+        repository reported when it would not list them.
 
     """
     key = range_key(commit, child_tip)
@@ -312,7 +322,7 @@ def _range_of(
         listed = functools.partial(listed, not_reachable_from=without)
     answer, fault = ask(question, listed)
     if fault is not None:
-        return CommitRange(()), fault.reason
+        return CommitRange(()), fault
     return CommitRange(tuple(answer or ())), None
 
 
@@ -361,15 +371,19 @@ def _tree_answers(
     if landed is None or evidence.parent_head is None:
         return _TreeAnswers(twins={})
     trees: dict[str, str] = {}
-    tree, reason = _tree_of(context, landed, trees)
-    if reason is not None:
-        return _TreeAnswers(twins={}, faults=(reason,))
+    tree, fault = _tree_of(context, landed, trees)
+    if fault is not None:
+        return _TreeAnswers(twins={}, faults=(fault,))
+    tier_by_key = {
+        range_key(commit, context.request.child_tip): tier
+        for commit, tier in _tiered_commits(evidence)
+    }
     twins: dict[str, tuple[str, ...]] = {}
-    faults: list[str] = []
+    faults: list[Fault] = []
     for key, listed in contents.items():
-        compared, reason = _twins(context, tree, listed.commits, trees)
-        if reason is not None:
-            faults.append(reason)
+        compared, fault = _twins(context, tree, listed.commits, trees)
+        if fault is not None:
+            faults.append(dataclasses.replace(fault, tier=tier_by_key[key]))
         else:
             twins[key] = compared
     return _TreeAnswers(twins=twins, faults=tuple(faults))
@@ -380,7 +394,7 @@ def _twins(
     tree: str,
     commits: tuple[str, ...],
     trees: dict[str, str],
-) -> tuple[tuple[str, ...], str | None]:
+) -> tuple[tuple[str, ...], Fault | None]:
     """Return the commits that apply ``tree``, or why the comparison stopped.
 
     Sitting at a tree is not the same as applying it. A commit whose tree is
@@ -398,21 +412,21 @@ def _twins(
 
     Returns
     -------
-    tuple[tuple[str, ...], str | None]
-        The commits applying the tree, oldest first, and no reason — or no
-        commits and the reason the comparison stopped.
+    tuple[tuple[str, ...], Fault | None]
+        The commits applying the tree, oldest first, and no fault — or no
+        commits and the fault the comparison stopped on.
 
     """
     found: list[str] = []
     for commit in commits:
-        answer, reason = _tree_of(context, commit, trees)
-        if reason is not None:
-            return (), reason
+        answer, fault = _tree_of(context, commit, trees)
+        if fault is not None:
+            return (), fault
         if answer != tree:
             continue
-        applied, reason = _applies_a_change(context, commit, trees)
-        if reason is not None:
-            return (), reason
+        applied, fault = _applies_a_change(context, commit, trees)
+        if fault is not None:
+            return (), fault
         if applied:
             found.append(commit)
     return tuple(found), None
@@ -422,7 +436,7 @@ def _applies_a_change(
     context: CollectionContext,
     commit: str,
     trees: dict[str, str],
-) -> tuple[bool, str | None]:
+) -> tuple[bool, Fault | None]:
     """Return whether ``commit`` changes anything against its first parent.
 
     The question is Git's own notion of what a commit applies: the difference
@@ -434,17 +448,17 @@ def _applies_a_change(
 
     Returns
     -------
-    tuple[bool, str | None]
-        Whether the commit applies a change, and no reason — or no answer and
-        the reason the repository would not give one.
+    tuple[bool, Fault | None]
+        Whether the commit applies a change, and no fault — or no answer and
+        the fault the repository would not give one.
 
     """
-    mine, reason = _tree_of(context, commit, trees)
-    if reason is not None:
-        return False, reason
-    theirs, reason = _tree_of(context, f"{commit}^", trees)
-    if reason is not None:
-        return False, reason
+    mine, fault = _tree_of(context, commit, trees)
+    if fault is not None:
+        return False, fault
+    theirs, fault = _tree_of(context, f"{commit}^", trees)
+    if fault is not None:
+        return False, fault
     return mine != theirs, None
 
 
@@ -452,7 +466,7 @@ def _tree_of(
     context: CollectionContext,
     commit: str,
     trees: dict[str, str],
-) -> tuple[str, str | None]:
+) -> tuple[str, Fault | None]:
     """Return one commit's tree, reading it at most once per run.
 
     The revision names a commit, and may name one commit's first parent
@@ -460,15 +474,15 @@ def _tree_of(
     answer is memoized against the revision it was asked for either way.
 
     A tree is forty hexadecimal characters, so an empty one is no tree at all,
-    and the reason beside it always says why the repository named none. The
+    and the fault beside it always says why the repository named none. The
     alternative — an optional tree and a fault that the caller has to narrow
     against — leaves the caller able to compare a commit against a tree that
     was never read, which is the comparison this module exists not to make.
 
     Returns
     -------
-    tuple[str, str | None]
-        The commit's tree and no reason, or no tree and the reason the
+    tuple[str, Fault | None]
+        The commit's tree and no fault, or no tree and the fault the
         repository would not name one.
 
     """
@@ -477,7 +491,7 @@ def _tree_of(
     question = f"cannot read the tree of {commit}"
     answer, fault = ask(question, functools.partial(context.graph.tree_of, commit))
     if answer is None:
-        return "", fault.reason if fault is not None else question
+        return "", fault if fault is not None else Fault(question, "graph_read_failed")
     trees[commit] = answer
     return answer, None
 
@@ -522,7 +536,7 @@ def _empty_facts(context: CollectionContext, evidence: CollectedEvidence) -> Gra
 
 def _ancestry_pairs(
     context: CollectionContext, evidence: CollectedEvidence
-) -> tuple[tuple[str, str], ...]:
+) -> tuple[_AncestryQuestion, ...]:
     """Return every ordered ancestry question the gates will read.
 
     One pair per candidate is asked against the child tip, because every
@@ -531,35 +545,71 @@ def _ancestry_pairs(
     the integration commit is only asked about a candidate a stack record named,
     because gate 8's second clause is about a record's claim.
 
+    A question about a candidate carries that candidate's strongest evidence
+    tier, so a failed query for an inferred candidate cannot displace an
+    attested boundary. Questions about shared landing state and the recorded
+    commit carry no tier and stay conservative.
+
     Returns
     -------
-    tuple[tuple[str, str], ...]
-        Ordered ``(ancestor, descendant)`` pairs, deduplicated with the first
-        occurrence kept so the report's reasons read in the order they arose.
+    tuple[_AncestryQuestion, ...]
+        Ordered questions, deduplicated with the first occurrence kept so the
+        report's reasons read in the order they arose.
 
     """
     child_tip = context.request.child_tip
-    commits = _commits(evidence)
+    tiered = _tiered_commits(evidence)
+    questions = [_AncestryQuestion(commit, child_tip, tier) for commit, tier in tiered]
+    questions.extend(_parent_head_questions(evidence, tiered))
+    questions.extend(_shared_ancestry_questions(context, evidence, tiered))
+    return _deduplicated_questions(questions)
+
+
+def _parent_head_questions(
+    evidence: CollectedEvidence,
+    tiered: cabc.Sequence[tuple[str, EvidenceTier]],
+) -> tuple[_AncestryQuestion, ...]:
+    """Return each candidate's question against the recovered parent head."""
+    if evidence.parent_head is None:
+        return ()
+    head = evidence.parent_head.commit
+    return tuple(_AncestryQuestion(commit, head, tier) for commit, tier in tiered)
+
+
+def _shared_ancestry_questions(
+    context: CollectionContext,
+    evidence: CollectedEvidence,
+    tiered: cabc.Sequence[tuple[str, EvidenceTier]],
+) -> tuple[_AncestryQuestion, ...]:
+    """Return landing and recorded-from questions, which carry no candidate tier."""
+    questions: list[_AncestryQuestion] = []
     landed = _landed(context)
-    pairs = [(commit, child_tip) for commit in commits]
-    if evidence.parent_head is not None:
-        head = evidence.parent_head.commit
-        pairs.extend((commit, head) for commit in commits)
     if landed is not None:
-        pairs.append((landed, context.request.target))
-        pairs.extend(
-            (one.commit, landed)
+        questions.append(_AncestryQuestion(landed, context.request.target))
+        tier_by_commit = dict(tiered)
+        questions.extend(
+            _AncestryQuestion(one.commit, landed, tier_by_commit[one.commit])
             for one in evidence.candidates
             if is_record_kind(one.kind)
         )
+    child_tip = context.request.child_tip
     if evidence.recorded_from is not None and evidence.recorded_from != child_tip:
-        pairs.append((evidence.recorded_from, child_tip))
-    return tuple(dict.fromkeys(pairs))
+        questions.append(_AncestryQuestion(evidence.recorded_from, child_tip))
+    return tuple(questions)
 
 
-def _commits(evidence: CollectedEvidence) -> tuple[str, ...]:
-    """Return the distinct commits the candidates name, in evidence order."""
-    return tuple(commit for commit, _ in _tiered_commits(evidence))
+def _deduplicated_questions(
+    questions: cabc.Sequence[_AncestryQuestion],
+) -> tuple[_AncestryQuestion, ...]:
+    """Return questions in order, keeping the first occurrence of each pair."""
+    seen: set[tuple[str, str]] = set()
+    unique: list[_AncestryQuestion] = []
+    for question in questions:
+        pair = (question.left, question.right)
+        if pair not in seen:
+            seen.add(pair)
+            unique.append(question)
+    return tuple(unique)
 
 
 def _tiered_commits(

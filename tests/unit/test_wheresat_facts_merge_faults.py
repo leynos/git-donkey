@@ -96,6 +96,89 @@ class _FailingPatchIdentifier:
         return self._inner.cumulative_patch_identifier(base, tip)
 
 
+class _FailingAncestry:
+    """Graph double whose ancestry query fails for chosen ordered pairs."""
+
+    def __init__(
+        self,
+        inner: wheresat_ports.WheresatGraph,
+        failing: set[tuple[str, str]],
+    ) -> None:
+        """Wrap ``inner`` and fail ancestry for ``failing`` ordered pairs."""
+        self._inner = inner
+        self._failing = frozenset(failing)
+
+    def __getattr__(self, name: str) -> object:
+        """Return an attribute the wrapped graph answers."""
+        return getattr(self._inner, name)
+
+    def is_ancestor(self, ancestor: str, descendant: str) -> wheresat_records.Ancestry:
+        """Fail the ancestry question for a configured pair."""
+        if (ancestor, descendant) in self._failing:
+            msg = "ancestry query failed"
+            raise WheresatGraphError(msg)
+        return self._inner.is_ancestor(ancestor, descendant)
+
+
+class _FailingRangeListing:
+    """Graph double whose first unfiltered range listing fails per commit.
+
+    The first unfiltered call for a commit is the replay range listing; the
+    second is the prefix scan. Failing only the first leaves the prefix scan
+    able to report its own fault without duplicating this one.
+    """
+
+    def __init__(
+        self, inner: wheresat_ports.WheresatGraph, failing: tuple[str, ...]
+    ) -> None:
+        """Wrap ``inner`` and fail the first range listing for ``failing``."""
+        self._inner = inner
+        self._failing = frozenset(failing)
+        self._unfiltered: dict[str, int] = {}
+
+    def __getattr__(self, name: str) -> object:
+        """Return an attribute the wrapped graph answers."""
+        return getattr(self._inner, name)
+
+    def commits_in_range(
+        self,
+        exclude: str,
+        include: str,
+        *,
+        not_reachable_from: str | None = None,
+    ) -> tuple[str, ...]:
+        """Fail the first unfiltered listing for a configured commit."""
+        if not_reachable_from is None and exclude in self._failing:
+            calls = self._unfiltered.get(exclude, 0) + 1
+            self._unfiltered[exclude] = calls
+            if calls == 1:
+                msg = "range listing failed"
+                raise WheresatGraphError(msg)
+        return self._inner.commits_in_range(
+            exclude, include, not_reachable_from=not_reachable_from
+        )
+
+
+class _FailingTree:
+    """Graph double whose tree read fails for one revision."""
+
+    def __init__(self, inner: wheresat_ports.WheresatGraph, failing: str) -> None:
+        """Wrap ``inner`` and fail ``tree_of`` for ``failing``."""
+        self._inner = inner
+        self._failing = failing
+
+    def __getattr__(self, name: str) -> object:
+        """Return an attribute the wrapped graph answers."""
+        return getattr(self._inner, name)
+
+    def tree_of(self, rev: str) -> str:
+        """Fail the tree read for the configured revision."""
+        if rev == self._failing:
+            msg = "tree read failed"
+            raise WheresatGraphError(msg)
+        return self._inner.tree_of(rev)
+
+
 class _FailingPrefixListing:
     """Graph double whose second unfiltered range listing fails per commit.
 
@@ -261,23 +344,28 @@ def _build_case(
         "merge": _FailingMergeListing,
         "patch": _FailingPatchIdentifier,
         "prefix": _FailingPrefixListing,
-    }[spec.kind]
+    }
     tip = shape.boundary
     inferred: str | None = None
-    if spec.inferred:
-        inferred = _commit_above(shape, "lead.txt", "lead")
-        tip = inferred
-        if spec.kind == "prefix":
+    match (spec.inferred, spec.kind):
+        case (True, "prefix"):
+            inferred = _commit_above(shape, "lead.txt", "lead")
             tip = _commit_above(shape, "next.txt", "next")
-    elif spec.kind == "prefix":
-        tip = _commit_above(shape, "lead.txt", "lead")
-    if spec.landing:
-        failing = (f"{shape.landed}^",)
-    elif inferred is not None:
-        failing = (inferred,)
-    else:
-        failing = (shape.boundary,)
-    graph = graph_type(wheresat_graph.GitWheresatGraph(shape.repo), failing=failing)
+        case (True, _):
+            inferred = _commit_above(shape, "lead.txt", "lead")
+            tip = inferred
+        case (False, "prefix"):
+            tip = _commit_above(shape, "lead.txt", "lead")
+    failing_commit = inferred if inferred is not None else shape.boundary
+    inner = wheresat_graph.GitWheresatGraph(shape.repo)
+    match spec.kind:
+        case "ancestry":
+            graph = _FailingAncestry(inner, failing={(failing_commit, tip)})
+        case "range":
+            graph = _FailingRangeListing(inner, failing=(failing_commit,))
+        case _:
+            failing = (f"{shape.landed}^",) if spec.landing else (failing_commit,)
+            graph = graph_type[spec.kind](inner, failing=failing)
     candidates: tuple[AttestedCandidate | InferredCandidate, ...] = (
         (_attested(shape.boundary), _inferred(inferred))
         if inferred is not None
@@ -318,6 +406,26 @@ _INFERRED_FAULT_CASES: typ.Final = (
             expected_tier=EvidenceTier.INFERRED,
         ),
         id="prefix",
+    ),
+    pytest.param(
+        _CaseSpec(
+            "ancestry",
+            "ancestry query failed",
+            "ancestry",
+            inferred=True,
+            expected_tier=EvidenceTier.INFERRED,
+        ),
+        id="ancestry",
+    ),
+    pytest.param(
+        _CaseSpec(
+            "range listing",
+            "range listing failed",
+            "range",
+            inferred=True,
+            expected_tier=EvidenceTier.INFERRED,
+        ),
+        id="range",
     ),
 )
 
@@ -362,6 +470,26 @@ _ATTESTED_FAULT_CASES: typ.Final = (
             expected_tier=EvidenceTier.ATTESTED,
         ),
         id="prefix",
+    ),
+    pytest.param(
+        _CaseSpec(
+            "ancestry",
+            "ancestry query failed",
+            "ancestry",
+            inferred=False,
+            expected_tier=EvidenceTier.ATTESTED,
+        ),
+        id="ancestry",
+    ),
+    pytest.param(
+        _CaseSpec(
+            "range listing",
+            "range listing failed",
+            "range",
+            inferred=False,
+            expected_tier=EvidenceTier.ATTESTED,
+        ),
+        id="range",
     ),
 )
 
@@ -409,4 +537,74 @@ def test_a_commit_named_by_stronger_evidence_takes_its_strongest_tier(
     fault = _one_fault(collected, "merge listing failed", "merge listing")
     assert fault.tier is EvidenceTier.ATTESTED, (
         "the strongest kind naming the commit decides its merge fault tier"
+    )
+
+
+def _tree_fault_collected(
+    shape: _SquashedParent, *, inferred: bool
+) -> wheresat_facts.CollectedFacts:
+    """Build facts whose single range fails to read a commit's tree."""
+    tip = _commit_above(shape, "lead.txt", "lead")
+    candidate = _inferred(shape.boundary) if inferred else _attested(shape.boundary)
+    graph = _FailingTree(wheresat_graph.GitWheresatGraph(shape.repo), failing=tip)
+    return _collected_with(
+        dataclasses.replace(shape, graph=graph), (candidate,), child_tip=tip
+    )
+
+
+@pytest.mark.parametrize(
+    ("inferred", "expected_tier"),
+    [
+        pytest.param(True, EvidenceTier.INFERRED, id="inferred"),
+        pytest.param(False, EvidenceTier.ATTESTED, id="attested"),
+    ],
+)
+def test_a_tree_fault_carries_the_candidate_tier(
+    tmp_path: Path,
+    *,
+    inferred: bool,
+    expected_tier: EvidenceTier,
+) -> None:
+    """A tree read failure inherits the tier of the candidate whose range it was."""
+    collected = _tree_fault_collected(_squashed_parent(tmp_path), inferred=inferred)
+    spec = _CaseSpec(
+        "tree read",
+        "tree read failed",
+        "tree",
+        inferred=inferred,
+        expected_tier=expected_tier,
+    )
+    fault = (
+        _assert_preserved(collected, spec)
+        if inferred
+        else _assert_indeterminate(collected, spec)
+    )
+    assert fault.tier is expected_tier, (
+        f"the tree fault should carry the {expected_tier} candidate tier"
+    )
+
+
+def test_a_shared_landing_ancestry_fault_stays_untiered(tmp_path: Path) -> None:
+    """A shared landing query has no candidate tier and stays conservative."""
+    shape = _squashed_parent(tmp_path)
+    graph = _FailingAncestry(
+        wheresat_graph.GitWheresatGraph(shape.repo),
+        failing={(shape.landed, shape.target)},
+    )
+    collected = _collected_with(
+        dataclasses.replace(shape, graph=graph),
+        (_attested(shape.boundary),),
+        child_tip=shape.boundary,
+    )
+    spec = _CaseSpec(
+        "shared landing ancestry",
+        "ancestry query failed",
+        "ancestry",
+        inferred=False,
+        expected_tier=None,
+    )
+
+    fault = _assert_indeterminate(collected, spec)
+    assert fault.tier is None, (
+        "a shared landing fault is not tied to any candidate's evidence tier"
     )

@@ -284,6 +284,13 @@ class FailingStackStore:
         pytest.fail(f"dry run should not sweep orphans {orphans}")
 
     @staticmethod
+    def sweep_outcome(
+        orphans: cabc.Sequence[str],
+    ) -> stack_record_ports.SweepOutcome:
+        """Fail the test unconditionally — a dry run clears no record."""
+        pytest.fail(f"dry run should not sweep orphans {orphans}")
+
+    @staticmethod
     def prune(expire: str) -> tuple[str, ...]:
         """Fail the test unconditionally — a dry run deletes no tombstone."""
         pytest.fail(f"dry run should not prune tombstones older than {expire!r}")
@@ -364,6 +371,7 @@ class RecordingStackStore:
     branch_tips: dict[str, str | None] = dataclasses.field(default_factory=dict)
     orphaned: cabc.Sequence[str] = ()
     preservable: cabc.Sequence[str] = ()
+    skipped: cabc.Sequence[str] = ()
     stale: cabc.Sequence[str] = ()
     expire: str = stack_records.DEFAULT_TOMBSTONE_EXPIRE
     entomb_failures: cabc.Sequence[str] = ()
@@ -456,8 +464,27 @@ class RecordingStackStore:
 
     def sweep(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
         """Record a sweep, preserving the orphans whose record still parses."""
+        return self.sweep_outcome(orphans).rescued
+
+    def sweep_outcome(
+        self, orphans: cabc.Sequence[str]
+    ) -> stack_record_ports.SweepOutcome:
+        """Record a sweep and report rescued, cleared, and skipped names apart."""
         self.swept.append(tuple(orphans))
-        return self.rescuable(orphans)
+        skipped = frozenset(self.skipped)
+        rescued = tuple(
+            branch for branch in self.rescuable(orphans) if branch not in skipped
+        )
+        rescued_set = frozenset(rescued)
+        cleared = tuple(
+            branch
+            for branch in orphans
+            if branch not in rescued_set and branch not in skipped
+        )
+        skipped_names = tuple(branch for branch in orphans if branch in skipped)
+        return stack_record_ports.SweepOutcome(
+            rescued=rescued, cleared=cleared, skipped=skipped_names
+        )
 
     def prune(self, expire: str) -> tuple[str, ...]:
         """Record a prune, deleting the tombstones the window reaches."""
@@ -471,10 +498,9 @@ class UnnameableStackStore(RecordingStackStore):
     A branch read out of the record namespace need not be one Git will accept
     back: ``refs/stack-bases/-x`` is a ref Git itself would write, and the
     anchor path built from it raises ``ValueError`` rather than reporting an
-    orphan. Both halves of the sweep read every orphan's anchor — the dry run
-    through ``rescuable`` and the run that writes through ``sweep`` — so both
-    refuse here: a run that only reports what it would do must stop on exactly
-    the names the writing run stops on.
+    orphan. Both the dry run and the writing run read every orphan's anchor
+    through ``rescuable``, so both refuse here: a run that only reports what it
+    would do must stop on exactly the names the writing run stops on.
     """
 
     @staticmethod
@@ -483,12 +509,7 @@ class UnnameableStackStore(RecordingStackStore):
         return f"invalid ref path component {next(iter(orphans))!r}: it begins with '-'"
 
     def rescuable(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
-        """Refuse the orphan list in the read half of a sweep."""
-        msg = self._refusal(orphans)
-        raise ValueError(msg)
-
-    def sweep(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
-        """Refuse the orphan list in the write half of a sweep."""
+        """Refuse the orphan list while classifying a sweep."""
         msg = self._refusal(orphans)
         raise ValueError(msg)
 

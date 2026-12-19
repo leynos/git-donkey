@@ -51,6 +51,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import re
+import time
 import typing as typ
 
 from git import GitCommandError, Repo
@@ -82,6 +83,37 @@ _RECORD_KEY_NAMES: typ.Final = frozenset(
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class GitStackRecordClock:
+    """The default Git-backed clock and date-expression cutoff for expiry.
+
+    Parameters
+    ----------
+    repo : Repo
+        Repository Git is asked to parse date expressions against.
+
+    """
+
+    repo: Repo
+    now_clock: typ.Callable[[], float] = time.time
+
+    def now(self) -> int:
+        """Return the host clock's current instant in seconds since the epoch."""
+        return int(self.now_clock())
+
+    def cutoff(self, expire: str) -> int:
+        """Return the instant Git's date grammar reads ``expire`` as."""
+        if not expire.strip():
+            msg = "a tombstone expiry must not be empty"
+            raise ValueError(msg)
+        output = self.repo.git.rev_parse(f"--since={expire}")
+        _, separator, value = str(output).partition("=")
+        if not separator or not value.isdigit():
+            msg = f"git reported no expiry cutoff for {expire!r}"
+            raise ValueError(msg)
+        return int(value)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class GitStackRecordReader:
     """Git-backed reads of stack records, anchors, and tombstones.
 
@@ -89,10 +121,15 @@ class GitStackRecordReader:
     ----------
     repo : Repo
         Repository holding the configuration and the refs.
+    clock : stack_record_ports.StackRecordClock | None, optional
+        Time source used for tombstone expiry. ``None`` uses the Git-backed
+        default, which reads the host clock and parses expiry expressions with
+        Git's date grammar.
 
     """
 
     repo: Repo
+    clock: stack_record_ports.StackRecordClock | None = None
     _configuration: tuple[tuple[str, str], ...] | None = dataclasses.field(
         default=None, init=False, repr=False, compare=False
     )
@@ -373,7 +410,7 @@ class GitStackRecordReader:
             Each expired tombstone's branch name, ref path, and the tip its
             ref held when it was read.
         """
-        cutoff = self._expiry_cutoff(expire)
+        cutoff = self._clock_port().cutoff(expire)
         stale: list[tuple[str, str, str]] = []
         for branch, ref, tip in self._tombstone_generations():
             timestamp = self._tombstone_timestamp(ref)
@@ -409,9 +446,9 @@ class GitStackRecordReader:
 
         Git reads a date expression it cannot parse as *now*, and a window of
         no length prunes every tombstone in the repository. The window is
-        therefore measured before it is used: the reader asks Git for the
-        instant *now* names first and for the configured expression second, so
-        a window that is not strictly in the past is refused rather than
+        therefore measured before it is used: the clock port supplies the
+        current instant and the cutoff the configured expression names, so a
+        window that is not strictly in the past is refused rather than
         applied. A partially parsable expression is read by Git as its
         parsable prefix and cannot be detected here; the caller reports the
         window it used, which is the mitigation for that case.
@@ -437,8 +474,9 @@ class GitStackRecordReader:
                 "would prune every tombstone"
             )
             raise ValueError(msg)
-        now = self._expiry_cutoff("now")
-        cutoff = self._expiry_cutoff(expire)
+        clock = self._clock_port()
+        now = clock.now()
+        cutoff = clock.cutoff(expire)
         if cutoff >= now:
             msg = (
                 f"the configured {TOMBSTONE_EXPIRE_KEY} ({expire!r}) names no "
@@ -665,17 +703,9 @@ class GitStackRecordReader:
             raise
         return str(value).strip()
 
-    def _expiry_cutoff(self, expire: str) -> int:
-        """Return the instant ``expire`` names, in seconds since the epoch."""
-        if not expire.strip():
-            msg = "a tombstone expiry must not be empty"
-            raise ValueError(msg)
-        output = self.repo.git.rev_parse(f"--since={expire}")
-        _, separator, value = str(output).partition("=")
-        if not separator or not value.isdigit():
-            msg = f"git reported no expiry cutoff for {expire!r}"
-            raise ValueError(msg)
-        return int(value)
+    def _clock_port(self) -> stack_record_ports.StackRecordClock:
+        """Return the injected clock, or the Git-backed default."""
+        return self.clock if self.clock is not None else GitStackRecordClock(self.repo)
 
     def _tombstone_timestamp(self, ref: str) -> int | None:
         """Return when the tombstone named by ``ref`` was written, if readable.

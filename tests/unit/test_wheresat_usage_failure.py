@@ -14,16 +14,26 @@ import json
 import typing as typ
 from pathlib import Path
 
+import pytest
+
 from git_donkey import (
     observability,
     wheresat,
     wheresat_graph,
+    wheresat_output,
     wheresat_report,
+)
+from git_donkey.wheresat_errors import (
+    DetachedHeadError,
+    InvalidBranchNameError,
+    InvalidRemoteNameError,
+    NoRemoteError,
+    ParentSyntaxError,
+    WheresatRequestError,
 )
 from tests import git_repo_helpers
 
 if typ.TYPE_CHECKING:
-    import pytest
     from git import Repo
 
     from tests.observability_helpers import RecordingRecorder
@@ -96,6 +106,46 @@ def test_a_refusal_kind_is_declared_bounded() -> None:
     """The kind a refusal records is in the declared vocabulary, not ad hoc."""
     assert "usage_refusal" in typ.get_args(observability.ErrorKind.__value__), (
         "the kind a refused run records is part of the declared ErrorKind set"
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        pytest.param(
+            DetachedHeadError(),
+            "name one with --branch",
+            id="detached-head",
+        ),
+        pytest.param(
+            InvalidBranchNameError("bad?name", "it contains '?'"),
+            "--branch cannot name a branch: it contains '?'",
+            id="invalid-branch",
+        ),
+        pytest.param(
+            InvalidRemoteNameError("bad?name", "it contains '?'"),
+            "--remote cannot name a remote: it contains '?'",
+            id="invalid-remote",
+        ),
+        pytest.param(
+            NoRemoteError(),
+            "pass --onto to name the replay target",
+            id="no-remote",
+        ),
+        pytest.param(
+            ParentSyntaxError("not-a-parent"),
+            "--parent must be OWNER/REPOSITORY#NUMBER, not 'not-a-parent'",
+            id="parent-syntax",
+        ),
+    ],
+)
+def test_request_errors_render_their_operator_wording(
+    error: WheresatRequestError,
+    expected: str,
+) -> None:
+    """Request-error wording is produced by the output unit, not the command."""
+    assert expected in wheresat_output.usage_failure_text(error), (
+        "the rendered output names the option an operator must change"
     )
 
 

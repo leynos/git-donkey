@@ -242,6 +242,10 @@ crash, as a defensive check against a layout fault no encoding can cause.
 Tombstones expire. `git plonk` prunes those older than `stack.tombstoneExpire`,
 which defaults to 90 days: the same horizon as Git's own `gc.reflogExpire`, so
 a tombstone lasts exactly as long as the reflog it stands in for would have.
+The reader's expiry check obtains the current instant and the cutoff an
+expression names through an injected `StackRecordClock` port; the default
+adapter reads the host clock and parses the expression with Git's date grammar,
+so tests can supply a fixed instant without backdating reflogs.
 
 Tombstones preserve the tip only, not the reflog. The consequence is stated
 plainly because it is a real limitation: a tombstone rescues the parent's
@@ -293,10 +297,12 @@ A deletion through plain Git is the one case the record cannot answer for.
 branch, so the only artefact left is the anchor, which holds the base and not
 the tip. The sweep reports such an orphan and clears it, but there is no
 recorded tip left for it to preserve, and `git plonk` cannot tombstone a branch
-nobody asked it to delete. A deletion that removes only the ref —
-`git update-ref -d refs/heads/<name>`, as some scripts and other tools do —
-leaves the configuration behind, and there the sweep does salvage the tip it
-recorded.
+nobody asked it to delete. A branch recreated between the orphan listing and
+its sweep turn keeps its record and is reported as skipped, apart from the
+records genuinely cleared with no tip to preserve. A deletion that removes only
+the ref — `git update-ref -d refs/heads/<name>`, as some scripts and other
+tools do — leaves the configuration behind, and there the sweep does salvage
+the tip it recorded.
 
 ## Verification contract
 
