@@ -5,18 +5,32 @@ on `git-donkey`.
 
 ## Scratch command boundaries
 
-The `git scratch` entrypoint uses Cyclopts as its command adapter. Keep
-retention decisions and manifest validation in pure policy code. Filesystem and
-GitPython adapters gather classification and repository state, while the CLI
-composes them and writes JSON reports and TOML manifests. This keeps policy
-tests independent of Git and the filesystem. Shell commands are not needed to
-inspect Git state.
+The `git scratch` entrypoint uses Cyclopts as its command adapter. Its public
+commands retain the existing create, migrate, update, inventory, audit and
+clean interface. Their reports remain JSON. The new safety boundaries do not
+change this command interface.
+
+`git_donkey.scratch_policy` validates task names and manifests and decides
+retention status without authorizing removal. `git_donkey.scratch_store`
+validates and writes TOML manifests and serializes sidecar mutations under a
+root lock. `git_donkey.scratch_inspect` classifies and fingerprints filesystem
+trees. `git_donkey.scratch_process` checks Linux processes for open files,
+mapped files, working directories and watches. `git_donkey.scratch_review`
+builds inventories and previews removals. `git_donkey.scratch_remove`
+quarantines and rechecks the approved tree before removing its inventoried
+entries. `git_donkey.scratch` composes those components and owns command
+rendering.
 
 Scratch creation defaults to a 48-hour expiry and reports the resulting
 timestamp. Cleanup is an explicit preview-and-confirm operation. Expiry only
 makes an item eligible for review, recovery data needs additional
 authorization, and repository contents are retained for manual inspection.
 Process inspection is best-effort and must never stop another task's process.
+The [scratch retention policy](scratch-retention-policy.md) records the
+authorization, locking and quarantine decisions.
+
+The runtime `tomli-w` dependency writes the task manifests. It is separate from
+Docutils and `hatch-build-scripts`, which remain build-only dependencies.
 
 ## Spelling policy
 
@@ -1051,9 +1065,11 @@ installed pages.
 The hook's single entry in
 `[[tool.hatch.build.targets.wheel.hooks.build-scripts.scripts]]` runs Docutils'
 `rst2man` once per console script, reading `<command>.rst` and writing
-`<command>.1`. Generation is bounded to `docs/man/` by that entry's `work_dir`
-and `out_dir`, with cleanup and artefact registration disabled, so the plugin
-never scans the checkout root and cannot race with uv pruning its build cache.
+`<command>.1`. The `git-scratch` source and generated manual are included in
+the console-script inventory, `rst2man` command list and wheel `shared-data`
+mapping. Generation is bounded to `docs/man/` by that entry's `work_dir` and
+`out_dir`, with cleanup and artefact registration disabled, so the plugin never
+scans the checkout root and cannot race with uv pruning its build cache.
 `tests/unit/test_manpage_sources.py` pins those settings, the `rst2man` command
 list, and the one-source-per-console-script inventory, so a revert to the
 plugin's defaults fails the suite.

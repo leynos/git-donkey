@@ -1,4 +1,9 @@
-"""Read-only filesystem and process observations for scratch retirement."""
+"""Read-only filesystem and process observations for scratch retirement.
+
+``classify`` identifies migration sources. ``inspect_tree`` fingerprints their
+contents and collects process blockers from ``scratch_process``. The
+``scratch_review`` module consumes the resulting ``Inspection``.
+"""
 
 import collections.abc as cabc
 import dataclasses
@@ -7,6 +12,8 @@ import os
 import re
 import stat
 from pathlib import Path
+
+from git_donkey import scratch_process
 
 
 @dataclasses.dataclass(slots=True)
@@ -19,6 +26,8 @@ class Inspection:
         Logical size of all regular files, in bytes.
     digest : str
         Fingerprint of names, identities, metadata and file contents.
+    entries : dict[Path, tuple[int, int]]
+        Absolute names mapped to the device and inode approved for removal.
     git_state : list[str]
         Git checkouts and databases requiring separate publication checks.
     blockers : list[str]
@@ -29,6 +38,7 @@ class Inspection:
 
     size: int = 0
     digest: str = ""
+    entries: dict[Path, tuple[int, int]] = dataclasses.field(default_factory=dict)
     git_state: list[str] = dataclasses.field(default_factory=list)
     blockers: list[str] = dataclasses.field(default_factory=list)
 
@@ -93,7 +103,7 @@ def _mounts() -> set[Path]:
     return points
 
 
-def _tree(root: Path, report: Inspection) -> cabc.Iterator[Path]:
+def _walk(root: Path) -> cabc.Iterator[tuple[Path, str]]:
     """Traverse real directories in stable order without crossing mounts."""
     mounts = _mounts()
     pending = [root]
@@ -101,71 +111,27 @@ def _tree(root: Path, report: Inspection) -> cabc.Iterator[Path]:
         path = pending.pop()
         kind = "mount" if path in mounts else classify(path)
         if kind in {"symlink", "special", "mount"} or path.is_mount():
-            report.blockers.append(f"Unsafe entry or mount at {path}")
+            yield path, "unsafe"
             continue
-        yield path
+        yield path, kind
         if kind == "file":
             continue
-        if kind in {"worktree", "repository"}:
-            _note_git(path, kind, report)
         pending.extend(sorted(path.iterdir(), reverse=True))
 
 
-_WATCH = re.compile(rb"inotify wd:\w+ ino:(\w+) sdev:(\w+) ")
-
-
-def _watches(info: Path, identities: set[tuple[int, int]]) -> bool:
-    """Compare the kernel's raw device numbers and inode pairs."""
-    return any(
-        (int(device, 16), int(inode, 16)) in identities
-        for inode, device in _WATCH.findall(info.read_bytes())
-    )
-
-
-def _uses_task(fd: Path, root: Path, identities: set[tuple[int, int]]) -> bool:
-    """Resolve ordinary descriptors by path and anonymous watches by inode."""
-    target = fd.readlink()
-    if str(target) == "anon_inode:inotify":
-        return _watches(fd.parent.parent / "fdinfo" / fd.name, identities)
-    return target.is_relative_to(root)
-
-
-def _busy(proc: Path, root: Path, identities: set[tuple[int, int]]) -> bool:
-    """Check accessible files and watches, tolerating disappearing descriptors."""
-    if proc.joinpath("cwd").readlink().is_relative_to(root):
-        return True
-    for fd in (proc / "fd").iterdir():
-        try:
-            if _uses_task(fd, root, identities):
-                return True
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
-            continue
-    return False
-
-
-def _users(root: Path, identities: set[tuple[int, int]]) -> cabc.Iterator[str]:
-    """Report observable users, leaving inaccessible processes to human review."""
-    procfs = Path("/proc")
-    if not (procfs / "self/fd").is_dir():
-        yield "Process inspection requires procfs"
-        return
-    for proc in procfs.iterdir():
-        if not proc.name.isdecimal():
-            continue
-        try:
-            if proc.stat().st_uid == os.getuid() and _busy(proc, root, identities):
-                yield f"Process {proc.name} uses {root}"
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
-            continue
-
-
-def inspect_tree(path: Path) -> Inspection:
+def inspect_tree(
+    path: Path, *, procfs: Path = Path("/proc"), uid: int | None = None
+) -> Inspection:
     """Inspect one task or migration source without modifying it.
 
     Parameters
     ----------
     path : Path
         Existing task directory or individual artefact.
+    procfs : Path, optional
+        Process filesystem for user and watcher checks.
+    uid : int, optional
+        User to inspect. Defaults to the current user.
 
     Returns
     -------
@@ -175,29 +141,38 @@ def inspect_tree(path: Path) -> Inspection:
 
     """
     root = path.absolute()
+    report = _tree(root)
+    identities = set(report.entries.values())
+    owner = os.getuid() if uid is None else uid
+    report.blockers.extend(scratch_process.users(root, identities, procfs, owner))
+    return report
+
+
+def _tree(root: Path) -> Inspection:
+    """Return blockers and a fingerprint that survives quarantine renames."""
     report = Inspection()
     digest = hashlib.sha256()
-    identities = set()
-    for entry in _tree(root, report):
+    for entry, kind in _walk(root):
+        if kind == "unsafe":
+            report.blockers.append(f"Unsafe entry or mount at {entry}")
+            continue
+        if kind in {"worktree", "repository"}:
+            _note_git(entry, kind, report)
         info = entry.lstat()
-        identities.add(_watch_identity(info))
-        digest.update(os.fsencode(entry) + b"\0")
-        digest.update(f"{info.st_dev}:{info.st_ino}:{info.st_ctime_ns}:".encode())
+        report.entries[entry] = (info.st_dev, info.st_ino)
+        digest.update(os.fsencode(entry.relative_to(root)) + b"\0")
+        digest.update(f"{info.st_dev}:{info.st_ino}:{info.st_mode}:".encode())
+        digest.update(f"{info.st_size}:{info.st_mtime_ns}:".encode())
+        if entry != root:
+            digest.update(f"{info.st_ctime_ns}:".encode())
         if stat.S_ISREG(info.st_mode):
             report.size += info.st_size
             with os.fdopen(_no_links(entry, os.O_RDONLY), "rb") as stream:
                 digest.update(hashlib.file_digest(stream, "sha256").digest())
     report.digest = digest.hexdigest()
-    report.blockers.extend(_users(root, identities))
     return report
 
 
 def _no_links(name: Path, flags: int) -> int:
     """Reject a symlink substituted between enumeration and opening a file."""
     return os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
-
-
-def _watch_identity(info: os.stat_result) -> tuple[int, int]:
-    """Convert userspace dev_t to the kernel representation in fdinfo."""
-    device = (os.major(info.st_dev) << 20) | os.minor(info.st_dev)
-    return device, info.st_ino

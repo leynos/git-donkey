@@ -21,6 +21,8 @@ This index summarizes the maintained project documentation.
 - [Plonk cleanup policy](plonk-cleanup-policy.md) records which completed
   worktrees `git plonk` removes, which it skips or leaves unverified, and how
   completion is judged.
+- [Scratch retention policy](scratch-retention-policy.md) records scratch
+  ownership, expiry, authorization, and safe removal decisions.
 - [Scripting standards](scripting-standards.md) records requirements for local
   automation.
 - [Squash-restack boundary recovery](squash-restack-boundary-recovery.md)
@@ -37,6 +39,8 @@ This index summarizes the maintained project documentation.
 - [0.2.0 migration guide](v0-2-0-migration-guide.md) records the user-visible
   changes for users upgrading from 0.1.0, including the base-selection and
   cleanup changes and the new comparison commands.
+- [0.3.0 migration guide](v0-3-0-migration-guide.md) records the new scratch
+  command and its reviewed retention workflow for users upgrading from 0.2.0.
 
 [adr-003]: adrs/adr-0003-python-lint-architecture.md
 [adr-004]: adrs/adr-0004-release-pipeline.md

@@ -199,6 +199,34 @@ skips rather than forcing removal are recorded in the
 `syrupy` pins the exact summary rendering. Hypothesis checks marker-shape
 invariants in the pure policy layer.
 
+## git-scratch module boundaries
+
+`git-scratch` organizes task data under a repository sidecar. Policy, storage,
+inspection, process checks and removal have separate boundaries:
+
+- `git_donkey.scratch` defines the Cyclopts commands and composes their JSON
+  reports and error handling.
+- `git_donkey.scratch_policy` defines manifest and category types, validates
+  task names and manifest fields, and classifies expiry. It has no filesystem
+  access and does not authorize removal.
+- `git_donkey.scratch_store` owns manifest reads and writes, task path
+  validation, migration checks, and the exclusive sidecar-root lock used to
+  serialize mutations.
+- `git_donkey.scratch_inspect` classifies and fingerprints filesystem trees
+  and records Git state without removing files.
+- `git_donkey.scratch_process` checks Linux process directories, descriptors,
+  file-backed mappings and inotify watches for task use.
+- `git_donkey.scratch_review` inventories tasks and unclassified paths,
+  computes cleanup previews, and enforces the preview confirmation token and
+  recovery authorization.
+- `git_donkey.scratch_remove` implements the withdrawal adapter. It moves the
+  approved task into quarantine, rechecks its identity and inventory, and
+  removes only entries recorded in the approved inspection.
+
+These safety boundaries preserve the public command names, options and JSON
+report shape. The [scratch retention policy](scratch-retention-policy.md)
+records the expiry, authorization, serialization and quarantine decisions.
+
 ## git-incoming and git-outgoing module boundaries
 
 `git-incoming` and `git-outgoing` answer the two questions a developer asks

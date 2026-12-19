@@ -1,8 +1,15 @@
-"""Exercise scratch classification without filesystem or clock access."""
+"""Exercise the pure scratch policy without filesystem or clock access.
+
+A manifest fixture supplies decoded task data. Hypothesis generates task names
+and pairs of UTC timestamps to check the grammar and review deadline.
+"""
 
 import datetime as dt
+import string
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from git_donkey.scratch_policy import Category, decide, validate_manifest, validate_task
 
@@ -34,8 +41,8 @@ def test_invalid_task(task: str) -> None:
 def test_open_ended_experiment(manifest: dict[str, object]) -> None:
     """The plural directory maps to singular retention without assuming expiry."""
     validate_task("issue-456-parser-probe")
-    validate_manifest(manifest, Category.EXPERIMENTS)
-    assert decide(manifest, _NOW) == "no-expiry", "Missing expiry must retain data"
+    record = validate_manifest(manifest, Category.EXPERIMENTS)
+    assert decide(record, _NOW) == "no-expiry", "Missing expiry must retain data"
 
 
 @pytest.mark.parametrize(
@@ -80,7 +87,10 @@ def test_unreproducible_cache(manifest: dict[str, object]) -> None:
     manifest.update(retention="cache", expires_at=_EXPIRED)
     with pytest.raises(ValueError, match="reproducible"):
         validate_manifest(manifest, Category.CACHE)
-    assert decide(manifest, _NOW) == "not-reproducible", "Retain unique cache data"
+    manifest["reproducible"] = True
+    record = validate_manifest(manifest, Category.CACHE)
+    record["reproducible"] = False
+    assert decide(record, _NOW) == "not-reproducible", "Retain unique cache data"
 
 
 @pytest.mark.parametrize(
@@ -104,5 +114,45 @@ def test_expiry_boundary(
         provenance={"verification": "bundle verified"},
         related_issues=[1, 2],
     )
-    validate_manifest(manifest, category)
-    assert decide(manifest, _NOW) == expected, "Review must respect retention"
+    record = validate_manifest(manifest, category)
+    assert decide(record, _NOW) == expected, "Review must respect retention"
+
+
+@given(task=st.text())
+def test_task_grammar(task: str) -> None:
+    """Only ASCII alphanumerics may start a task, with ._- allowed thereafter."""
+    initial = string.ascii_letters + string.digits
+    allowed = initial + "._-"
+    valid = task.startswith(tuple(initial)) and all(c in allowed for c in task)
+    if valid:
+        validate_task(task)
+    else:
+        with pytest.raises(ValueError, match="task"):
+            validate_task(task)
+
+
+_UTC_TIMES = st.datetimes(timezones=st.just(dt.UTC))
+
+
+@pytest.mark.parametrize("category", [c for c in Category if c is not Category.ACTIVE])
+@given(now=_UTC_TIMES, expiry=_UTC_TIMES)
+def test_review_deadline(
+    category: Category, now: dt.datetime, expiry: dt.datetime
+) -> None:
+    """Reproducible material outside active is due exactly at or after expiry."""
+    record = validate_manifest(
+        {
+            "schema_version": 1,
+            "owner": "session-1",
+            "purpose": "test the parser",
+            "source_repository": "/repo",
+            "created_at": min(now, expiry).isoformat(),
+            "expires_at": expiry.isoformat(),
+            "retention": category.retention,
+            "reproducible": True,
+            "provenance": {"verification": "bundle verified"},
+        },
+        category,
+    )
+    expected = "expired" if expiry <= now else "unexpired"
+    assert decide(record, now) == expected, "Review deadline must be inclusive"
