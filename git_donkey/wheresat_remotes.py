@@ -14,13 +14,13 @@ caller is looking for the one remote that holds a particular repository, and a
 guess would fetch a parent's head from a stranger or ask about the child's
 commits in somebody else's repository.
 
-The configuration is read directly rather than through ``git remote get-url
---all``, which reads the same keys but also applies ``url.<base>.insteadOf``
-rewrites. A checkout whose remotes are reachable only through a rewrite
-therefore names no repository to this reader, and the run reports the head as
-unfetchable rather than fetching from a guess: the rewrite is a fact about the
-user's configuration, and the command will not turn it into an assumption about
-which repository the evidence came from.
+The configuration is read directly rather than through ``git remote get-url``
+with its all-versions option, which reads the same keys but also applies
+``url.<base>.insteadOf`` rewrites. A checkout whose remotes are reachable only
+through a rewrite therefore names no repository to this reader, and the run
+reports the head as unfetchable rather than fetching from a guess: the rewrite
+is a fact about the user's configuration, and the command will not turn it
+into an assumption about which repository the evidence came from.
 
 """
 
@@ -31,6 +31,7 @@ import dataclasses
 import typing as typ
 
 from git_donkey import stack_records
+from git_donkey.wheresat_errors import WheresatConfigurationError
 
 if typ.TYPE_CHECKING:
     from git import Repo
@@ -187,15 +188,27 @@ def remote_repositories(repo: Repo) -> tuple[RemoteRepository, ...]:
         One entry per remote that names a GitHub repository, in the order Git
         is configured with them.
 
+    Raises
+    ------
+    WheresatConfigurationError
+        If the repository configuration cannot be read or parsed. A remote
+        with no URL is a missing value and names nothing, but a configuration
+        that cannot be read is a permission or format fault rather than an
+        answer that no remote exists.
+
     """
     named: list[RemoteRepository] = []
-    with repo.config_reader() as reader:
-        for remote in repo.remotes:
-            repository = _first_repository(_urls(reader, remote.name))
-            if repository is not None:
-                named.append(
-                    RemoteRepository(remote=remote.name, repository=repository)
-                )
+    try:
+        with repo.config_reader() as reader:
+            for remote in repo.remotes:
+                repository = _first_repository(_urls(reader, remote.name))
+                if repository is not None:
+                    named.append(
+                        RemoteRepository(remote=remote.name, repository=repository)
+                    )
+    except configparser.Error as exc:
+        msg = f"the repository configuration could not be read: {exc}"
+        raise WheresatConfigurationError(msg) from exc
     return tuple(named)
 
 
@@ -218,6 +231,11 @@ def named_remote(repo: Repo, repository: str) -> str | None:
         is compared without regard to case: a remote is configured by hand,
         while the slug it is looked up by comes from the API's own stored
         spelling, and GitHub treats the two as the same repository.
+
+    Raises
+    ------
+    WheresatConfigurationError
+        If the repository configuration cannot be read or parsed.
 
     """
     wanted = repository.casefold()
@@ -246,6 +264,11 @@ def principal_repository(repo: Repo) -> str | None:
         The ``OWNER/REPOSITORY`` slug, or ``None`` when no configured remote
         names one, which is a run with no question to put rather than a
         question that went unanswered.
+
+    Raises
+    ------
+    WheresatConfigurationError
+        If the repository configuration cannot be read or parsed.
 
     """
     named = remote_repositories(repo)
@@ -298,14 +321,21 @@ def _urls(reader: GitConfigParser, remote: str) -> tuple[str, ...]:
     tuple[str, ...]
         The URLs the remote carries, in configuration order.
 
+    Raises
+    ------
+    configparser.Error
+        If the configuration cannot be parsed or read while the URLs are
+        looked up. A read failure is deliberately not turned into an empty
+        tuple: ``remote_repositories`` converts it into an explicit command
+        fault, whereas only a missing URL key means the remote carries none.
+
     """
     try:
-        # GitPython reads a remote that carries no URL as a ``KeyError`` rather
-        # than as a configuration error, so both are the same answer here. The
+        # GitPython reads a remote that carries no URL as a ``KeyError``. The
         # option is asked for without a default, because a default is returned
         # as ``[default]``: it would make a URL-less remote carry the string of
         # whatever default was passed instead of carrying nothing.
         urls = reader.get_values(_CONFIG_SECTION.format(remote=remote), "url")
-    except (KeyError, configparser.Error):
+    except KeyError:
         return ()
     return tuple(str(url) for url in urls)

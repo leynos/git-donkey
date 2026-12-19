@@ -24,7 +24,8 @@ refusal keeps the usage class so that it reads as a failure to start. What the
 run reports it as is decided one layer up, where the ladder that opens the
 forge names this class ahead of its parent: the question went unanswered, so
 the result is indeterminate with status ``3`` — Table 3's row — and the refusal
-names ``--offline`` as the way to ask GitHub nothing at all.
+names the credential sources it tried without embedding command-line wording in
+the transport error.
 
 Usage
 -----
@@ -529,12 +530,12 @@ def test_a_missing_credential_is_refused_without_a_prompt(
 
     The refusal is asserted whole rather than by fragment, because it is the
     operator's only account of a run that could not ask the forge anything: it
-    has to name both environment variables, the cache it looked in, the reason
-    it did not ask a human, and the flag that asks GitHub nothing. The path is
-    resolved here exactly as the reader resolves it, so the comparison is exact
-    without being machine-dependent. The class stays the usage one because the
-    run's result is decided above this boundary: the ladder that opens the forge
-    reads the refusal as an unanswered question and reports ``3``.
+    has to name both environment variables, the cache it looked in, and the
+    reason it did not ask a human. The path is resolved here exactly as the
+    reader resolves it, so the comparison is exact without being
+    machine-dependent. The class stays the usage one because the run's result
+    is decided above this boundary: the ladder that opens the forge reads the
+    refusal as an unanswered question and reports ``3``.
     """
     path = (tmp_path / "absent-token").resolve()
     _without_credential(monkeypatch, path)
@@ -547,9 +548,8 @@ def test_a_missing_credential_is_refused_without_a_prompt(
     )
     assert str(raised.value) == (
         "no GitHub credential: set GITHUB_TOKEN or GH_TOKEN, or run git fafo "
-        f"to authorize one and cache it in {path}; git wheresat never prompts, "
-        "and --offline asks nothing of GitHub at all"
-    ), "the refusal should name every source it tried, why it did not ask, and the flag"
+        f"to authorize one and cache it in {path}; git wheresat never prompts"
+    ), "the refusal should name every source it tried and why it did not ask"
 
 
 def test_the_environment_is_read_before_the_cache(

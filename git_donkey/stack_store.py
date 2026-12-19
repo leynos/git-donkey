@@ -129,18 +129,18 @@ class GitStackRecordReader:
             )
 
     @staticmethod
-    def anchor_ref(branch: str) -> str:
-        """Return the ref path of ``branch``'s anchor.
+    def anchor_ref(branch: str) -> stack_record_ports.RefName:
+        """Return the opaque ref identifier of ``branch``'s anchor.
 
         Parameters
         ----------
         branch : str
-            Branch whose anchor ref path is wanted.
+            Branch whose anchor ref identifier is wanted.
 
         Returns
         -------
-        str
-            The anchor ref path.
+        stack_record_ports.RefName
+            The anchor ref identifier.
 
         Raises
         ------
@@ -148,7 +148,7 @@ class GitStackRecordReader:
             If the branch name would be unsafe in a ref path.
 
         """
-        return stack_record_git.base_ref_path(branch)
+        return stack_record_ports.RefName(stack_record_git.base_ref_path(branch))
 
     def anchor(self, branch: str) -> str | None:
         """Return the commit ``branch``'s anchor ref names, if it has one.
@@ -194,7 +194,9 @@ class GitStackRecordReader:
         """
         return self._ref_value(stack_record_git.tombstone_ref_path(branch))
 
-    def tombstones(self, branch: str) -> tuple[tuple[str, str], ...]:
+    def tombstones(
+        self, branch: str
+    ) -> tuple[tuple[stack_record_ports.RefName, str], ...]:
         """Return every preserved tip for ``branch``, with the ref naming it.
 
         The primary tombstone is first when it exists, followed by earlier
@@ -210,8 +212,9 @@ class GitStackRecordReader:
 
         Returns
         -------
-        tuple[tuple[str, str], ...]
-            Each tombstone as ``(ref, commit)``.
+        tuple[tuple[stack_record_ports.RefName, str], ...]
+            Each tombstone as ``(ref, commit)``, with ``ref`` the adapter's
+            opaque identifier.
 
         Raises
         ------
@@ -231,8 +234,10 @@ class GitStackRecordReader:
             raise stack_record_ports.StackRecordError(msg) from exc
         entries = []
         if primary is not None:
-            entries.append((primary_ref, primary))
-        entries.extend(generations)
+            entries.append((stack_record_ports.RefName(primary_ref), primary))
+        entries.extend(
+            (stack_record_ports.RefName(ref), commit) for ref, commit in generations
+        )
         return tuple(entries)
 
     def _generation_tombstones(self, branch: str) -> tuple[tuple[str, str], ...]:

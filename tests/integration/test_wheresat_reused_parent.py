@@ -29,6 +29,7 @@ from git_donkey import (
     wheresat,
     wheresat_heads,
 )
+from git_donkey.stack_record_ports import RefName
 from git_donkey.wheresat_graph import GitWheresatGraph
 from tests import git_repo_helpers
 from tests.integration.conftest import _setup_repo
@@ -185,10 +186,10 @@ def test_each_child_recovers_its_own_parent_incarnation(
     assert old_reason is None, "the old child recovers without a fault"
     assert new_reason is None, "the new child recovers without a fault"
     assert old_head == wheresat_heads.ParentHead(
-        reused.old_boundary, stack_record_git.tombstone_ref_path(_TOPIC)
+        reused.old_boundary, RefName(stack_record_git.tombstone_ref_path(_TOPIC))
     ), "the old child's boundary selects the old incarnation's tombstone"
     assert new_head == wheresat_heads.ParentHead(
-        reused.advanced, f"refs/heads/{_TOPIC}"
+        reused.advanced, RefName(f"refs/heads/{_TOPIC}")
     ), "the new child's boundary selects the current live parent"
 
     _assert_established(
@@ -236,11 +237,11 @@ def test_a_second_deletion_retains_the_old_incarnation_as_a_generation(
     )
     assert old_reason is None, "the old child still recovers without a fault"
     assert new_reason is None, "the new child still recovers without a fault"
-    assert old_head == wheresat_heads.ParentHead(reused.old_boundary, generation), (
-        "the old child is answered by the archived generation"
-    )
+    assert old_head == wheresat_heads.ParentHead(
+        reused.old_boundary, RefName(generation)
+    ), "the old child is answered by the archived generation"
     assert new_head == wheresat_heads.ParentHead(
-        reused.advanced, f"refs/remotes/origin/{_TOPIC}"
+        reused.advanced, RefName(f"refs/remotes/origin/{_TOPIC}")
     ), "the new child is answered by the remote-tracking ref"
 
 

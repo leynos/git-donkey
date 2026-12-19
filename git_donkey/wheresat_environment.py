@@ -51,7 +51,7 @@ def forge_opener(
     """Return what opens the forge, or nothing when this run may not ask one.
 
     An offline run is offered no opener at all rather than one it declines to
-    call, which is what makes ``--offline`` a property of the run instead of a
+    call, which is what makes offline mode a property of the run instead of a
     promise the ladder's first rung happens to keep.
 
     Parameters

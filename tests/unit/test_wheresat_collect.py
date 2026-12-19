@@ -45,6 +45,7 @@ from git_donkey import (
     wheresat_graph,
     wheresat_shared_record,
 )
+from git_donkey.stack_record_ports import RefName
 from git_donkey.wheresat_heads import ParentHead
 from git_donkey.wheresat_records import (
     TIERS,
@@ -124,7 +125,9 @@ def _head(repo: Repo, *, ref: str | None = None) -> ParentHead:
         The parent's head, in hand either way and read differently.
 
     """
-    return ParentHead(repo.head.commit.hexsha, ref)
+    return ParentHead(
+        repo.head.commit.hexsha, RefName(ref) if ref is not None else None
+    )
 
 
 def _context(

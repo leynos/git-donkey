@@ -21,11 +21,6 @@ namespaces:
   otherwise reachable from the per-run refs alone, which is what keeps a
   reported boundary alive across ``git gc --prune=now`` (INV-8).
 
-A stack record is the one write here that is not a ref of this module's own:
-:meth:`WheresatRefWriter.write_record` delegates to
-:mod:`git_donkey.stack_store`, so INV-7's create-only and expected-old
-semantics are written once for all three commands rather than re-derived here.
-
 Every value that reaches a ref path is validated first. A branch name and both
 components of a repository slug pass through
 :func:`git_donkey.stack_record_git.validate_ref_component`. An operation id
@@ -45,16 +40,20 @@ import contextlib
 import dataclasses
 import typing as typ
 
-from git_donkey import stack_record_git, stack_records, stack_writes, wheresat_records
+from git_donkey import stack_record_git, stack_records, wheresat_records
 from git_donkey._constants import (
     GIT_ANSWERED_YES,
     REF_NAME_FORMAT,
     WHERESAT_OPERATION_NAMESPACE,
 )
+from git_donkey.wheresat_errors import WheresatRefError
 from git_donkey.wheresat_git_failures import failure_line
+from git_donkey.wheresat_ports import PullRequestHeadFetch
 
 if typ.TYPE_CHECKING:
     from git import Repo
+
+    from git_donkey.wheresat_records import ParentPullRequest
 
 _CACHE_NAMESPACE: typ.Final = "refs/wheresat/parent-head"
 """Durable refs caching a fetched pull request head, one per pull request."""
@@ -70,17 +69,14 @@ run wrote has to name it too.
 _SLUG_COMPONENTS: typ.Final = 2
 """Number of components an ``owner/name`` repository slug is made of."""
 
+_EVIDENCE_FETCH_ENV: typ.Final[dict[str, str]] = {"GIT_TERMINAL_PROMPT": "0"}
+"""Environment additions every evidence fetch runs with.
 
-class WheresatRefError(RuntimeError):
-    """A ref Git would not fetch, retain, or release.
-
-    Raised for every way a write of this module can fail, so the run reports
-    that it could not complete rather than continuing with evidence it does
-    not have (INV-5). Record writes are not wrapped: they raise
-    :class:`git_donkey.stack_record_ports.StackRecordError` from the store that owns
-    their semantics.
-
-    """
+A credential helper or ``GIT_ASKPASS`` may answer a fetch, but Git must never
+stop and read a terminal prompt from a scripted run. The adapter adds this to
+the inherited environment rather than replacing it, so configured helpers keep
+working.
+"""
 
 
 EvidenceRef = typ.NewType("EvidenceRef", str)
@@ -229,48 +225,102 @@ def _slug_parts(repository: str) -> tuple[str, str]:
     )
 
 
-class WheresatRefWriter(typ.Protocol):
-    """The only Git surface in this command that mutates anything."""
-
-    def fetch_evidence(
-        self,
-        remote: str,
-        source_ref: str,
-        destination: EvidenceRef,
-        *,
-        expected: str | None = None,
-    ) -> str:
-        """Fetch one ref into the evidence namespace and nowhere else."""
-
-    def commit_at(self, ref: str) -> str | None:
-        """Return the commit ``ref`` names, or ``None`` when it names none."""
-
-    def retain_boundary(self, branch: str, commit: str) -> str:
-        """Keep a durable ref for an otherwise unreachable boundary (INV-8)."""
-
-    def release(self, op_id: str) -> None:
-        """Delete a run's per-run namespace, and only that namespace."""
-
-    def write_record(
-        self, record: stack_records.StackRecord, expected_old: str | None
-    ) -> None:
-        """Write a stack record through ``stack_store``, honouring INV-7."""
-
-
 @dataclasses.dataclass(frozen=True, slots=True)
 class GitWheresatRefWriter:
-    """Git-backed evidence fetches, boundary retainers, and record writes.
+    """Git-backed evidence fetches and boundary retainers.
 
     Parameters
     ----------
     repo : Repo
         Repository to write to. This is the one object in the command that
         may change a repository, and a run builds it only when it has
-        something to fetch or to record.
+        something to fetch or to retain.
 
     """
 
     repo: Repo
+
+    def cached_pull_request_head(self, parent: ParentPullRequest) -> str | None:
+        """Return the cached head commit for ``parent``, or ``None`` when uncached.
+
+        Parameters
+        ----------
+        parent : wheresat_records.ParentPullRequest
+            Pull request whose head the cache ref is asked about.
+
+        Returns
+        -------
+        str | None
+            The commit the cache ref names, or ``None`` when it names none.
+
+        Raises
+        ------
+        WheresatRefError
+            If the pull request's cache ref cannot be named.
+
+        """
+        return self.commit_at(self._cache_ref(parent))
+
+    def fetch_pull_request_head(
+        self, remote: str, parent: ParentPullRequest
+    ) -> PullRequestHeadFetch:
+        """Fetch ``parent``'s head from ``remote`` into the durable cache ref.
+
+        The pull request's own ref is tried first, then its head branch, which
+        is what a fork carries when it has no pull request ref of its own. Each
+        result is held to the head the payload reports. A source that refuses
+        or yields another commit is recorded in ``failures`` and the next
+        source is tried; the first matching commit answers.
+
+        Parameters
+        ----------
+        remote : str
+            Remote to fetch from, by name.
+        parent : wheresat_records.ParentPullRequest
+            Pull request whose head is fetched.
+
+        Returns
+        -------
+        PullRequestHeadFetch
+            The matching commit when one was obtained, and the failures of
+            every source tried before or instead.
+
+        Raises
+        ------
+        WheresatRefError
+            If the parent's cache ref cannot be named, which is a refusal of
+            the pull request's repository rather than of a source ref.
+
+        """
+        identity = parent.identity
+        destination = self._cache_ref(parent)
+        source_refs = (
+            f"refs/pull/{identity.number}/head",
+            f"refs/heads/{parent.head_ref}",
+        )
+        failures: list[str] = []
+        mismatched: str | None = None
+        for source_ref in source_refs:
+            try:
+                commit = self.fetch_evidence(
+                    remote, source_ref, destination, expected=parent.head_sha
+                )
+            except WheresatRefError as exc:
+                failures.append(f"{source_ref}: {exc}")
+                continue
+            if commit == parent.head_sha:
+                return PullRequestHeadFetch(commit=commit, failures=tuple(failures))
+            mismatched = mismatched or commit
+            failures.append(f"{source_ref}: fetched {commit}, not the reported head")
+        return PullRequestHeadFetch(commit=mismatched, failures=tuple(failures))
+
+    @staticmethod
+    def _cache_ref(parent: ParentPullRequest) -> EvidenceRef:
+        """Return the durable cache ref for ``parent``'s head."""
+        try:
+            return parent_head_ref(parent.identity)
+        except ValueError as exc:
+            raise WheresatRefError(str(exc)) from exc
 
     def fetch_evidence(
         self,
@@ -409,43 +459,6 @@ class GitWheresatRefWriter:
         for ref in self._refs_under(_per_run_namespace(op_id)):
             self._delete_ref(ref)
 
-    def write_record(
-        self, record: stack_records.StackRecord, expected_old: str | None
-    ) -> None:
-        """Write a stack record through ``stack_store``, honouring INV-7.
-
-        An expected value of ``None`` means the caller saw no record at all,
-        and only a create can follow: ``stack_store`` refuses to create over a
-        record that exists, so a record written between the run's read and
-        this call is not silently replaced. A supplied value is the one the
-        caller read from the anchor ref, and Git's compare-and-swap refuses
-        the write when the anchor has moved since.
-
-        Parameters
-        ----------
-        record : stack_records.StackRecord
-            The record to store.
-        expected_old : str | None
-            Commit the caller observed in the anchor ref, or ``None`` when it
-            observed no record at all.
-
-        Raises
-        ------
-        stack_record_ports.StackRecordError
-            If the record cannot be written, including the conflict raised
-            when a create finds a record already there, or a refresh finds a
-            different anchor value. Nothing has been written in that case.
-        ValueError
-            If the record is not one the reader reads back, or the branch
-            name would be unsafe in a ref path.
-
-        """
-        writer = stack_writes.GitStackRecordWriter(self.repo)
-        if expected_old is None:
-            writer.create(record)
-            return
-        writer.refresh(record, expected_old)
-
     def commit_at(self, ref: str) -> str | None:
         """Return the commit ``ref`` names, or ``None`` when it names none.
 
@@ -560,6 +573,7 @@ class GitWheresatRefWriter:
             "--end-of-options",
             remote,
             f"{source_ref}:{destination}",
+            env=_EVIDENCE_FETCH_ENV,
             with_extended_output=True,
             with_exceptions=False,
         )

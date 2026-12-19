@@ -193,12 +193,9 @@ def test_a_run_that_may_not_fetch_leaves_the_head_unfetched(
 
     assert fetched.parent is None, "a run that may not fetch has no head"
     assert fetched.fault is not None, "and it has a reason for that"
-    assert _HEAD_NOT_FETCHED in fetched.fault, (
-        f"the run should report no head; it says {fetched.fault!r}"
-    )
-    assert "--no-fetch" in fetched.fault, (
-        f"the refusal should name the flag that decided it; it says {fetched.fault!r}"
-    )
+    assert fetched.fault.kind is (
+        wheresat_parent_head.ParentHeadFaultKind.NOT_REQUESTED
+    ), f"the domain reason should report the declined fetch; it is {fetched.fault!r}"
     assert _cache_ref(repo) is None, "a run that may not fetch should cache nothing"
     assert recording_recorder.outcomes(_FETCH) == ["not_requested"], (
         "the run should record that no fetch was asked for"
@@ -226,11 +223,11 @@ def test_a_head_in_a_repository_no_remote_names_is_unavailable(
     fetched = _fetch(repo, _parent(head_sha=head))
 
     assert fetched.fault is not None, "no remote names the head's repository"
-    assert _HEAD_NOT_FETCHED in fetched.fault, (
-        f"the run should report no head; it says {fetched.fault!r}"
+    assert fetched.fault.kind is wheresat_parent_head.ParentHeadFaultKind.NO_REMOTE, (
+        f"the domain reason should name the missing remote; it is {fetched.fault!r}"
     )
-    assert PR_REPOSITORY in fetched.fault, (
-        f"the refusal should name the repository it looked for; {fetched.fault!r}"
+    assert fetched.fault.repository == PR_REPOSITORY, (
+        "the refusal names the repository it looked for"
     )
     assert _cache_ref(repo) is None, "nothing should have been fetched"
     assert recording_recorder.outcomes(_FETCH) == ["unavailable"], (
@@ -303,19 +300,16 @@ def test_a_head_that_moved_is_refused(
 
     assert fetched.parent is None, "a head that moved is not the reported one"
     assert fetched.fault is not None, "and the run says so"
-    assert "moved" in fetched.fault, (
-        f"the refusal should say the head moved; it says {fetched.fault!r}"
+    assert fetched.fault.kind is (
+        wheresat_parent_head.ParentHeadFaultKind.MOVED_HEAD
+    ), f"the domain reason should report the moved head; it is {fetched.fault!r}"
+    assert fetched.fault.pull_request == f"{PR_REPOSITORY}#{PR_IDENTITY.number}", (
+        "the refusal names the pull request"
     )
-    assert f"{PR_REPOSITORY}#{PR_IDENTITY.number}" in fetched.fault, (
-        f"the refusal should name the pull request; it says {fetched.fault!r}"
+    assert fetched.fault.reported == reported, (
+        "the refusal names the commit the pull request reports"
     )
-    assert reported in fetched.fault, (
-        f"the refusal should name the commit the pull request reports; "
-        f"it says {fetched.fault!r}"
-    )
-    assert head in fetched.fault, (
-        f"the refusal should name the commit it fetched; it says {fetched.fault!r}"
-    )
+    assert fetched.fault.fetched == head, "the refusal names the commit it fetched"
     assert recording_recorder.outcomes(_FETCH) == ["failure"], (
         "a fetch that obtained the wrong commit failed"
     )
@@ -340,14 +334,14 @@ def test_a_head_no_ref_holds_reports_every_attempt(
     fetched = _fetch(repo, _parent(head_sha=head))
 
     assert fetched.fault is not None, "no ref at the remote holds the head"
-    assert _HEAD_NOT_FETCHED in fetched.fault, (
-        f"the run should report no head; it says {fetched.fault!r}"
+    assert fetched.fault.kind is (wheresat_parent_head.ParentHeadFaultKind.UNFETCHED), (
+        f"the domain reason should report an unfetched head; it is {fetched.fault!r}"
     )
-    assert _PULL_REF in fetched.fault, (
-        f"the refusal should name the first ref tried; it says {fetched.fault!r}"
+    assert any(_PULL_REF in failure for failure in fetched.fault.failures), (
+        f"the refusal names the first ref tried; got {fetched.fault.failures!r}"
     )
-    assert _BRANCH_REF in fetched.fault, (
-        f"the refusal should name the second ref tried; it says {fetched.fault!r}"
+    assert any(_BRANCH_REF in failure for failure in fetched.fault.failures), (
+        f"the refusal names the second ref tried; got {fetched.fault.failures!r}"
     )
     assert _cache_ref(repo) is None, "a fetch that failed leaves no cached head"
     assert recording_recorder.outcomes(_FETCH) == ["failure"], (
@@ -408,12 +402,60 @@ def test_a_parent_in_a_dot_prefixed_repository_is_a_fault_not_a_crash(
 
     assert fetched.parent is None, "a ref that cannot be built yields no head"
     assert fetched.fault is not None, "and the run says so"
-    assert "acme/.github" in fetched.fault, (
-        f"the refusal should name the parent repository; it says {fetched.fault!r}"
+    assert fetched.fault.kind is (
+        wheresat_parent_head.ParentHeadFaultKind.UNNAMEABLE_CACHE
+    ), f"the domain reason should report an unnameable cache; it is {fetched.fault!r}"
+    assert fetched.fault.repository == "acme/.github", (
+        "the refusal names the parent repository"
     )
     assert recording_recorder.outcomes(_FETCH) == ["failure"], (
         "the run should record that the fetch produced no head"
     )
+
+
+def test_an_evidence_fetch_blocks_the_terminal_prompt(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every evidence-fetch attempt runs without a terminal credential prompt.
+
+    The pull ref fetches another commit and the head branch supplies the
+    reported one, so both source attempts run. Each fetch is expected to carry
+    ``GIT_TERMINAL_PROMPT=0``; GitPython merges that addition into the inherited
+    environment, so configured credential helpers and ``GIT_ASKPASS`` remain
+    available while a scripted run never blocks on a prompt.
+    """
+    origin = _origin(tmp_path)
+    head = _published(origin, _BRANCH_REF)
+    _published(origin, _PULL_REF)
+    repo = _checkout(tmp_path)
+    fetch_environments: list[dict[str, str] | None] = []
+    git_type = type(repo.git)
+    original_execute = git_type.execute
+
+    def recording_execute(
+        self: object,
+        command: str | typ.Sequence[str],
+        *args: object,
+        **kwargs: object,
+    ) -> object:
+        """Record the environment of each Git fetch executed."""
+        if "fetch" in command:
+            fetch_environments.append(
+                typ.cast("dict[str, str] | None", kwargs.get("env"))
+            )
+        execute = typ.cast("typ.Callable[..., object]", original_execute)
+        return execute(self, command, *args, **kwargs)
+
+    monkeypatch.setattr(git_type, "execute", recording_execute)
+
+    fetched = _fetch(repo, _parent(head_sha=head))
+
+    assert fetched.fault is None, "the branch rung supplies the reported head"
+    assert fetch_environments == [
+        {"GIT_TERMINAL_PROMPT": "0"},
+        {"GIT_TERMINAL_PROMPT": "0"},
+    ], "both source attempts should disable the terminal credential prompt"
 
 
 def test_a_stale_cached_head_is_replaced_rather_than_reported(

@@ -73,6 +73,7 @@ from git_donkey.wheresat_records import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from git_donkey.stack_record_ports import RefName
     from git_donkey.wheresat_heads import ParentHead
     from git_donkey.wheresat_ports import WheresatGraph
 
@@ -97,9 +98,9 @@ class CollectionContext:
     ----------
     request : BoundaryRequest
         What the run set out to answer.
-    target_ref : str | None
-        Full ref path the target was resolved from, when it was resolved from
-        one, because a fork point is read out of a ref's reflog.
+    target_ref : RefName | None
+        Opaque identifier of the ref the target was resolved from, when it was
+        resolved from one, because a fork point is read out of a ref's reflog.
     parent : ParentPullRequest | None
         The parent pull request the run identified, as the forge reported it
         and with the head the run fetched set on it.
@@ -146,7 +147,7 @@ class CollectionContext:
     """
 
     request: BoundaryRequest
-    target_ref: str | None
+    target_ref: RefName | None
     parent: ParentPullRequest | None
     graph: WheresatGraph
     records: stack_record_ports.StackRecordReader
@@ -671,7 +672,7 @@ def _rung_results(
     return tuple(candidates), tuple(faults), tuple(outcomes)
 
 
-def _fork_point_refs(context: CollectionContext) -> tuple[str, ...]:
+def _fork_point_refs(context: CollectionContext) -> tuple[RefName, ...]:
     """Return the refs whose reflogs hold a fork point of the child."""
     refs = [context.target_ref] if context.target_ref else []
     if context.parent_head is not None and context.parent_head.ref:
@@ -715,7 +716,7 @@ def _record_candidate(
             error_kind="stack_record_malformed",
         )
     source = context.records.anchor_ref(context.request.branch)
-    return CollectionResult((candidate_for(base, kind, source=source),))
+    return CollectionResult((candidate_for(base, kind, source=str(source)),))
 
 
 def _read_record(context: CollectionContext) -> stack_records.RecordResult:

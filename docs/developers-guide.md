@@ -445,9 +445,12 @@ JSON serialization, shell quoting, and the exit-code map (`EXIT_CODES` and
 envelope are projections of one assessment and one request, so they cannot
 disagree about what a run found, and a snapshot test can pin every forensic
 path without a repository. The command adapter in `git_donkey.wheresat` owns
-`WheresatOptions` and maps domain request errors to option wording, while pure
-modules name no command-line option and import no Git adapter; see
-`tests/unit/test_domain_imports.py`.
+`WheresatOptions` and maps domain request errors and write refusals to option
+wording, while pure modules and the modules that raise domain errors or write
+assessment reasons name no command-line option and import no Git adapter; see
+`tests/unit/test_domain_imports.py`. Parent-head faults and record expectation
+errors are domain values there, and their operator wording lives only in
+`git_donkey.wheresat_output`.
 
 ## Shared stack-record internal API
 
@@ -463,7 +466,9 @@ branch's parent and replay boundary. Its modules are split by direction:
   namespaces and paths, branch-name component encoding, the configuration-key
   enum, and the stored parent spelling. `stack_store` and `stack_writes` decode
   and render through it.
-- `git_donkey.stack_record_ports` holds the reader protocol and the bounded
+- `git_donkey.stack_record_ports` holds the reader and refresher protocols,
+  the opaque adapter-issued `RefName` identifier that carries a ref between
+  adapters and pure modules without exposing ref spelling, and the bounded
   `StackRecordError` and `StackRecordConflictError` classes, so a domain module
   can type a reader or catch a failed read without importing GitPython.
 - `git_donkey.stack_store` is the read boundary: it lists anchors, primary
@@ -475,8 +480,9 @@ branch's parent and replay boundary. Its modules are split by direction:
   earlier tombstone is retained under a generation-qualified ref before the
   primary ref is replaced or retired. `git donkey` creates records at birth,
   `git plonk --hard` preserves and clears them, and `git wheresat --record`
-  refreshes an existing record through an injected `StackRecordWriter`, while
-  the orchestrator builds the concrete writers only on write paths.
+  refreshes an existing record through the narrow injected
+  `StackRecordRefresher` port, while the orchestrator builds the concrete
+  writers only on write paths.
 - `git_donkey.stack_record_lock` owns the advisory lock the writers hold,
   placed in the repository's common directory so every linked worktree contends
   for the same lock. Every module that mutates a record acquires it through

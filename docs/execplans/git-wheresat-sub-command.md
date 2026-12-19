@@ -9306,27 +9306,30 @@ can run.
 
 ### `git_donkey/wheresat_refs.py`
 
-The only writing capability in the command. `run_git_wheresat` constructs it
-when a fetch or a record write is required, and not otherwise, so the default
-path has no object that can write.
+The Git adapter implementing the `WheresatRefWriter` port. The protocol lives
+in the pure :mod:`git_donkey.wheresat_ports` module, and `run_git_wheresat`
+constructs the adapter when a fetch or a boundary retention is required, and
+not otherwise, so the default path has no object that can write. Record refresh
+reaches its own injected `StackRecordRefresher` port and is never a method of
+the ref writer.
 
 ```python
 class WheresatRefWriter(typ.Protocol):
-    """The only Git surface in this command that mutates anything."""
+    """The ref-writing surface the command reaches through a port."""
 
-    def fetch_evidence(
-        self, remote: str, source_ref: str, destination: EvidenceRef
-    ) -> None:
-        """Fetch one ref into the evidence namespace and nowhere else."""
+    def cached_pull_request_head(self, parent: ParentPullRequest) -> str | None:
+        """Return the cached head commit for the parent, or None when uncached."""
+
+    def fetch_pull_request_head(
+        self, remote: str, parent: ParentPullRequest
+    ) -> PullRequestHeadFetch:
+        """Fetch the parent's head from the remote into the durable cache ref."""
 
     def retain_boundary(self, branch: str, commit: str) -> str:
         """Keep a durable ref for an otherwise unreachable boundary (INV-8)."""
 
     def release(self, op_id: str) -> None:
         """Delete this run's per-run namespace, and only that namespace."""
-
-    def write_record(self, record: StackRecord, expected_old: str | None) -> None:
-        """Delegate to `stack_store`, honouring INV-7. Never writes directly."""
 ```
 
 The fetch is confined by its flags: `--no-prune`, `--no-tags`,
@@ -10800,3 +10803,85 @@ and tests.
   100.0%, pyscn clean, Pylint 10.00/10 on both configs, ambrleaks clean, skylos
   gate passed), `make typecheck`, `make test` (2041 passed, 48 snapshots), and
   `make crosshair` (9 conditions confirmed over all paths).
+
+### Formal-review remediation, round seven (2026-12-19)
+
+Formal review `6421574127` at `d060157` returned `CHANGES_REQUESTED` with four
+inline findings and two failed pre-merge rows (Unit Architecture error and
+Domain Architecture warning). All four findings and both architecture concerns
+were addressed in source, tests, and documentation.
+
+- **Patch faults retain candidate evidence tiers.** Failed cumulative-patch and
+  prefix-scan queries in `wheresat_patches` now carry the tier of the candidate
+  whose question failed, instead of being stored as untiered strings.
+  `wheresat_facts` passes `_tiered_commits()` into `_patch_answers`, so an
+  inferred candidate's patch fault cannot displace an attested boundary while
+  an attested candidate's fault still forces `Indeterminate`; landing-patch
+  faults remain untiered and conservative. `test_wheresat_facts_merge_faults`
+  covers the merged, cumulative-patch, landing-patch, and prefix cases with
+  parameterized inferred and attested scenarios, including tier assertions.
+- **Evidence fetches never prompt on the terminal.** Every ref fetch in
+  `wheresat_refs` passes `GIT_TERMINAL_PROMPT=0` in the environment additions
+  handed to Git, leaving configured helpers and `GIT_ASKPASS` available. A
+  `test_wheresat_parent_head` regression wraps Git's fetch execution and checks
+  both source attempts receive that environment.
+- **Retention interface documentation and stronger assertion.** The public
+  `Retention`, `inspect_retention`, and `retain_boundary` interfaces in
+  `wheresat_boundary_retention` now carry NumPy-style parameter, return, and
+  attribute sections, including the `writer_needed=False` indeterminate case.
+  The merge-fault test now asserts `Indeterminate` and its retained reason
+  rather than only object identity.
+- **Single record-write route.** `WheresatRefWriter` no longer declares or
+  implements `write_record`; the protocol lives in pure `wheresat_ports` and its
+  `GitWheresatRefWriter` adapter constructs no stack-record writer. The record
+  refresh uses the narrow `StackRecordRefresher` port in `stack_record_ports`,
+  and `WheresatWrites` accepts that port.
+- **Configuration failures are explicit.** `wheresat_remotes._urls` catches only
+  the `KeyError` that means a remote has no URL; parse and read failures
+  propagate to `remote_repositories`, which wraps them in
+  `WheresatConfigurationError`. `GitWheresatCheckout.configured_remotes` wraps
+  the same failures so a command run reports a usage fault instead of a
+  traceback. `test_wheresat_remotes` covers an unparsable `.git/config`, and
+  `test_wheresat_usage_failure` covers the command's JSON usage envelope.
+- **Writer factories injected at the command boundary.** `WheresatDependencies`
+  carries optional `ref_writer` and `record_writer` factories beside the
+  repository, graph, and forge; `run_git_wheresat` resolves the concrete
+  Git-backed factories only on write paths. The dependency value object keeps
+  the command signature within the repository's four-argument limit.
+  `tests/unit/test_wheresat_command_writes.py` injects recording doubles and
+  exercises parent-head fetching, record refresh, retention-only, and read-only
+  paths.
+- **Plonk record housekeeping extracted.** The repository-wide retention-window,
+  orphan-sweep, and tombstone-prune functions moved from `plonk_cleanup` into
+  `git_donkey.plonk_record_housekeeping`; `plonk.py` imports them there, and
+  `plonk_cleanup` retains per-branch removal and tombstone lifecycle work.
+- **Domain fault values and opaque ref identifiers.** Parent-head refusals are
+  domain `ParentHeadFault` values whose wording, including `--no-fetch` and
+  `--offline`, is produced only by `wheresat_output.parent_head_fault_text`.
+  Record expectation failures are domain error classes mapped by
+  `wheresat_output.usage_failure_text`; `WheresatRefError` moved to
+  `wheresat_errors`, and `wheresat_boundary_retention` imports only errors and
+  the `WheresatRefWriter` port. Ref fetch and cache refspec construction moved
+  behind `GitWheresatRefWriter.fetch_pull_request_head`; `RefName` is an opaque
+  `NewType` in `stack_record_ports` returned by the graph and record reader
+  adapters, so pure modules never construct `refs/...` strings.
+- **Guard coverage and documentation.** `wheresat_payload` and
+  `wheresat_boundary_retention` joined `_PURE_MODULES`, and the CLI-spelling
+  guard now also covers non-pure modules that raise domain errors or write
+  assessment reasons; the credential transport error no longer names
+  `--offline`. `docs/repository-layout.md`, `docs/developers-guide.md`, and
+  `docs/users-guide.md` were updated to match the module boundaries, writer
+  injection, configuration faults, opaque ref identifiers, and credential
+  wording.
+- **Skylos false positives recorded.** `df12-skylos` credited no call below
+  the protocol-typed writer methods, reporting four live helpers as unused;
+  documented exceptions in `pyproject.toml` now record the reachability of
+  `_grouped_values`, `_is_ancestor`, `parent_head_ref`, and `_slug_parts`.
+- **Validation.** The full sequential commit gates pass on CPython 3.13.13:
+  `make build`, `make check-fmt` (314 files formatted; 32 Markdown files
+  unchanged), `make spelling`, `make markdownlint` (32 files, 0 issues),
+  `make nixie`, `make test-workflow-contracts`, `make lint` (ruff clean;
+  interrogate 4127/4127 = 100%; pyscn clean; Pylint 10.00/10 on both configs;
+  ambrleaks clean; skylos gate passed), `make typecheck` (ty 0.0.79, all checks
+  passed), `make test` (2066 passed, 48 snapshots), and `make crosshair` (9
+  conditions confirmed over all paths).

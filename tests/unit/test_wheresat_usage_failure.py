@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import typing as typ
+from pathlib import Path
 
 from git_donkey import (
     observability,
@@ -22,8 +23,6 @@ from git_donkey import (
 from tests import git_repo_helpers
 
 if typ.TYPE_CHECKING:
-    from pathlib import Path
-
     import pytest
     from git import Repo
 
@@ -35,7 +34,10 @@ _ABSENT_BRANCH = "no-such-branch"
 def _recorded(repo: Repo, options: wheresat.WheresatOptions) -> int:
     """Run ``git wheresat`` against ``repo`` and return its exit status."""
     return wheresat.run_git_wheresat(
-        options, repo=repo, graph=wheresat_graph.GitWheresatGraph(repo)
+        options,
+        dependencies=wheresat.WheresatDependencies(
+            repo=repo, graph=wheresat_graph.GitWheresatGraph(repo)
+        ),
     )
 
 
@@ -129,3 +131,25 @@ def test_an_invalid_remote_is_a_usage_failure_in_text_and_json(
     assert not text_output.out, "the text mode writes no envelope"
     assert "--remote" in text_output.err, "the diagnostic names the option it refused"
     assert bad_remote in text_output.err, "the diagnostic names the value it refused"
+
+
+def test_an_unparsable_configuration_is_a_usage_failure(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An unreadable repository configuration is an explicit fault, not a traceback."""
+    with git_repo_helpers.seed_repo(tmp_path / "repo") as repo:
+        config_path = Path(repo.git_dir) / "config"
+        config_path.write_text("this line has no section header\n", encoding="utf-8")
+
+        exit_code = _recorded(repo, wheresat.WheresatOptions(json=True, offline=True))
+        captured = capsys.readouterr()
+
+    assert exit_code == wheresat_report.EXIT_USAGE, (
+        "an unreadable configuration is a usage failure rather than an escape"
+    )
+    assert not captured.err, "the JSON mode writes only its envelope"
+    payload = json.loads(captured.out)
+    assert "repository configuration could not be read" in payload["error"], (
+        "the envelope names the configuration fault"
+    )

@@ -3,8 +3,9 @@
 A run is a read unless it fetched the parent's head, was asked to record, or
 reported a boundary no durable ref reaches. The record refresh, boundary
 retention, and parent-head fetch live in their own modules; this module is the
-single value object that composes them over an injected ``WheresatRefWriter``
-and record writer, so the command has one explicit writing surface.
+single value object that composes them over an injected
+:class:`~git_donkey.wheresat_ports.WheresatRefWriter` and record refresher, so
+the command has one explicit writing surface.
 """
 
 from __future__ import annotations
@@ -16,12 +17,8 @@ from git_donkey.wheresat_boundary_retention import retain_boundary
 from git_donkey.wheresat_record_refresh import refresh_record
 
 if typ.TYPE_CHECKING:
-    from git_donkey import (
-        stack_writes,
-        wheresat_collect,
-        wheresat_records,
-        wheresat_refs,
-    )
+    from git_donkey import stack_record_ports, wheresat_collect, wheresat_records
+    from git_donkey.wheresat_ports import WheresatRefWriter
 
 __all__ = ["WheresatWrites"]
 
@@ -34,16 +31,16 @@ class WheresatWrites:
     ----------
     context : wheresat_collect.CollectionContext
         What the run resolved, and the readers a write may ask.
-    writer : wheresat_refs.WheresatRefWriter
+    writer : wheresat_ports.WheresatRefWriter
         The ref-writing port every ref write is put through.
-    records : stack_writes.StackRecordWriter
+    records : stack_record_ports.StackRecordRefresher
         The record writer the record refresh is put through.
 
     """
 
     context: wheresat_collect.CollectionContext
-    writer: wheresat_refs.WheresatRefWriter
-    records: stack_writes.StackRecordWriter
+    writer: WheresatRefWriter
+    records: stack_record_ports.StackRecordRefresher
 
     def record(
         self,

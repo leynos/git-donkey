@@ -770,8 +770,9 @@ _Table 1: The four exit statuses._
 A missing or unusable GitHub credential is not status `2`. A run that reaches
 the forge reads the refusal as a question it could not ask, reports
 `indeterminate`, and exits with status `3`, naming `GITHUB_TOKEN`, `GH_TOKEN`,
-the credential cache path, and `--offline` in its reasons. Status `2` stays for
-a failure with no boundary assessment behind it at all.
+and the credential cache path in its reasons; a run asked to stay offline is
+offered no forge at all. Status `2` stays for a failure with no boundary
+assessment behind it at all.
 
 `--json` prints a versioned envelope (`"schema": "git-wheresat/1"`) on every
 exit status, refusals included.

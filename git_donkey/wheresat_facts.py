@@ -137,7 +137,7 @@ def assemble_facts(
     ancestry = _ancestry_answers(context, evidence)
     ranges = _replay_ranges(context, evidence)
     patches = _patch_answers(
-        context, landed=_landed(context), commits=_commits(evidence)
+        context, landed=_landed(context), commits=_tiered_commits(evidence)
     )
     trees = _tree_answers(context, evidence, ranges.contents)
     merges = _merge_answers(context, evidence)

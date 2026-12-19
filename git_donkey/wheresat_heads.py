@@ -24,7 +24,7 @@ reason from the wrong parent head. A rewritten parent whose candidates all fail
 that ancestry question falls back to the first candidate so the parent-history
 gate can still refute it.
 
-A record that names a ``refs/remotes/`` ref itself skips the local and tombstone
+A record that names a remote-tracking ref itself skips the local and tombstone
 rungs and reads that ref as the head: the value names a remote-tracking ref
 rather than a local branch, so a tombstone keyed by a same-named local branch
 describes another branch's death, and the ref the record did name is the
@@ -53,6 +53,7 @@ from git_donkey.wheresat_errors import WheresatGraphError
 from git_donkey.wheresat_records import Ancestry
 
 if typ.TYPE_CHECKING:
+    from git_donkey.stack_record_ports import RefName
     from git_donkey.wheresat_ports import WheresatGraph
 
 
@@ -65,15 +66,15 @@ class ParentHead:
     commit : str
         The parent's head commit, which is what the gates ask their ancestry
         questions about.
-    ref : str | None
-        The ref it was read from, when it was read from one. A fork point is
-        read out of a reflog, so a head that arrived as a bare object ID has no
-        fork-point question to ask about it.
+    ref : RefName | None
+        The opaque ref identifier it was read from, when it was read from one.
+        A fork point is read out of a reflog, so a head that arrived as a bare
+        object ID has no fork-point question to ask about it.
 
     """
 
     commit: str
-    ref: str | None
+    ref: RefName | None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

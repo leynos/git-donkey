@@ -37,6 +37,7 @@ from git_donkey.wheresat_errors import (
 )
 
 if typ.TYPE_CHECKING:
+    from git_donkey.stack_record_ports import RefName
     from git_donkey.wheresat_ports import WheresatCheckout, WheresatGraph
 
 
@@ -83,7 +84,7 @@ def resolve(
     request: ResolutionRequest,
     graph: WheresatGraph,
     checkout: WheresatCheckout,
-) -> tuple[wheresat_records.BoundaryRequest, str | None]:
+) -> tuple[wheresat_records.BoundaryRequest, RefName | None]:
     """Resolve the branch, the target, and the tip into the run's question.
 
     Resolution is where a run can fail before it has anything to report: a
@@ -104,9 +105,9 @@ def resolve(
 
     Returns
     -------
-    tuple[BoundaryRequest, str | None]
-        The question every later phase reads, and the ref the target was read
-        from when a ref named it.
+    tuple[BoundaryRequest, RefName | None]
+        The question every later phase reads, and the opaque ref identifier
+        the target was read from when a ref named it.
 
     Raises
     ------
@@ -139,8 +140,8 @@ def _branch(
     request: ResolutionRequest,
     graph: WheresatGraph,
     checkout: WheresatCheckout,
-) -> tuple[str, str]:
-    """Return the child branch and its local ref path.
+) -> tuple[str, RefName]:
+    """Return the child branch and its local ref identifier.
 
     Parameters
     ----------
@@ -153,8 +154,8 @@ def _branch(
 
     Returns
     -------
-    tuple[str, str]
-        The branch name and its full local ref path.
+    tuple[str, RefName]
+        The branch name and its opaque local ref identifier.
 
     Raises
     ------
@@ -172,8 +173,8 @@ def _branch(
     return _usable_branch(checked_out, graph)
 
 
-def _usable_branch(branch: str, graph: WheresatGraph) -> tuple[str, str]:
-    """Return ``branch`` and its ref when a record may be kept for it.
+def _usable_branch(branch: str, graph: WheresatGraph) -> tuple[str, RefName]:
+    """Return ``branch`` and its ref identifier when a record may be kept for it.
 
     The branch names the refs a record is written to and read from, and it
     reaches the command line of the Git commands those refs are written with.
@@ -192,8 +193,8 @@ def _usable_branch(branch: str, graph: WheresatGraph) -> tuple[str, str]:
 
     Returns
     -------
-    tuple[str, str]
-        ``branch`` and its full local ref path.
+    tuple[str, RefName]
+        ``branch`` and its opaque local ref identifier.
 
     Raises
     ------
@@ -211,7 +212,7 @@ def _target(
     request: ResolutionRequest,
     graph: WheresatGraph,
     checkout: WheresatCheckout,
-) -> tuple[str, str | None]:
+) -> tuple[str, RefName | None]:
     """Return the replay target and the ref it was read from, if any.
 
     A target named by the request is resolved as given. Without one the target
@@ -231,11 +232,11 @@ def _target(
 
     Returns
     -------
-    tuple[str, str | None]
-        The target as an immutable object ID, and the full ref path it was
-        resolved from when it was resolved from one. A fork-point question can
-        only be asked about a ref, so a target that named none has no reflog to
-        read.
+    tuple[str, RefName | None]
+        The target as an immutable object ID, and the opaque ref identifier it
+        was resolved from when it was resolved from one. A fork-point question
+        can only be asked about a ref, so a target that named none has no
+        reflog to read.
 
     Raises
     ------
@@ -282,8 +283,8 @@ def _principal_remote(checkout: WheresatCheckout) -> str:
     return remotes[0]
 
 
-def _default_branch_ref(remote: str, graph: WheresatGraph) -> str:
-    """Return the ref the default branch of ``remote`` is tracked at.
+def _default_branch_ref(remote: str, graph: WheresatGraph) -> RefName:
+    """Return the ref identifier the default branch of ``remote`` is tracked at.
 
     Parameters
     ----------
@@ -295,8 +296,9 @@ def _default_branch_ref(remote: str, graph: WheresatGraph) -> str:
 
     Returns
     -------
-    str
-        The remote-tracking ref the remote's own symbolic ``HEAD`` names.
+    RefName
+        The opaque identifier of the remote-tracking ref the remote's own
+        symbolic ``HEAD`` names.
 
     Raises
     ------
@@ -319,9 +321,9 @@ def _default_branch_ref(remote: str, graph: WheresatGraph) -> str:
     try:
         ref = graph.symbolic_ref(alias)
     except WheresatGraphError as exc:
-        raise DefaultBranchError(alias, remote, str(exc)) from exc
+        raise DefaultBranchError(str(alias), remote, str(exc)) from exc
     if ref is None:
-        raise DefaultBranchError(alias, remote)
+        raise DefaultBranchError(str(alias), remote)
     return ref
 
 
@@ -363,15 +365,15 @@ def _named_parent(
     return identity
 
 
-def object_id(graph: WheresatGraph, rev: str, *, what: str) -> str:
+def object_id(graph: WheresatGraph, rev: str | RefName, *, what: str) -> str:
     """Return ``rev`` resolved to an object ID.
 
     Parameters
     ----------
     graph : WheresatGraph
         Graph the revision is resolved through.
-    rev : str
-        Revision, ref, or object ID to resolve.
+    rev : str | RefName
+        Revision, ref identifier, or object ID to resolve.
     what : str
         What the revision was for, phrased to read after a subject: the refusal
         names it so the operator knows which of the run's names did not resolve.
@@ -396,7 +398,7 @@ def object_id(graph: WheresatGraph, rev: str, *, what: str) -> str:
         raise RevisionUnresolvedError(what, str(exc)) from exc
 
 
-def _ref_name(graph: WheresatGraph, rev: str, *, what: str) -> str | None:
+def _ref_name(graph: WheresatGraph, rev: str, *, what: str) -> RefName | None:
     """Return the full ref path ``rev`` names, or ``None`` when it names none.
 
     Naming no ref is an answer rather than a fault — a revision that resolves to
@@ -419,8 +421,9 @@ def _ref_name(graph: WheresatGraph, rev: str, *, what: str) -> str | None:
 
     Returns
     -------
-    str | None
-        The full ref path ``rev`` names, or ``None`` when ``rev`` names none.
+    RefName | None
+        The opaque identifier of the ref ``rev`` names, or ``None`` when
+        ``rev`` names none.
 
     Raises
     ------

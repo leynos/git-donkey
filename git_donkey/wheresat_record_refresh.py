@@ -15,11 +15,15 @@ from git_donkey import (
     observability,
     stack_record_ports,
     stack_records,
-    stack_writes,
     wheresat_collect,
     wheresat_records,
 )
-from git_donkey.wheresat_errors import WheresatUsageError
+from git_donkey.wheresat_errors import (
+    ExpectedOldMismatchError,
+    ExpectedOldRequiredError,
+    ExpectedOldWithoutAnchorError,
+    WheresatUsageError,
+)
 from git_donkey.wheresat_write_trace import observe
 
 if typ.TYPE_CHECKING:
@@ -31,13 +35,13 @@ _RECORD_OPERATION: typ.Final[observability.Operation] = "stack_record_write"
 _NOTHING_TO_RECORD: typ.Final = (
     "nothing was recorded: the run established no boundary to record"
 )
-"""Warning for a ``--record`` run whose evidence established nothing."""
+"""Warning for a recording run whose evidence established nothing."""
 
 _UNATTESTED_TO_RECORD: typ.Final = (
     "nothing was recorded: the boundary rests on derived evidence, and only an "
     "attested claim is written back"
 )
-"""Warning for a ``--record`` run whose boundary no deliberate statement carries."""
+"""Warning for a recording run whose boundary no deliberate statement carries."""
 
 
 def refresh_record(
@@ -45,7 +49,7 @@ def refresh_record(
     *,
     expected: str | None,
     context: wheresat_collect.CollectionContext,
-    records: stack_writes.StackRecordWriter,
+    records: stack_record_ports.StackRecordRefresher,
 ) -> tuple[str, ...]:
     """Refresh the branch's stack record, and say what was left unwritten.
 
@@ -57,7 +61,7 @@ def refresh_record(
         The expected old anchor value, already resolved.
     context : wheresat_collect.CollectionContext
         What the run resolved, and the readers a write may ask.
-    records : stack_writes.StackRecordWriter
+    records : stack_record_ports.StackRecordRefresher
         The record writer the refresh is put through.
 
     Returns
@@ -88,7 +92,7 @@ def _refresh(
     expected: str | None,
     *,
     context: wheresat_collect.CollectionContext,
-    records: stack_writes.StackRecordWriter,
+    records: stack_record_ports.StackRecordRefresher,
 ) -> None:
     """Write the established boundary into the branch's stack record."""
     branch = context.request.branch
@@ -142,26 +146,13 @@ def _expected_old(branch: str, anchor: str | None, expected: str | None) -> str:
         if anchor is None:
             return ""
         observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_conflict")
-        msg = (
-            f"an expected old object ID is required: the branch {branch!r} "
-            f"already has a stack record whose anchor ref is {anchor}; pass "
-            "--expected-old with that commit to replace it"
-        )
-        raise WheresatUsageError(msg)
+        raise ExpectedOldRequiredError(branch, anchor)
     if anchor is None:
         observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_conflict")
-        msg = (
-            f"--expected-old was given, but the branch {branch!r} has no "
-            "stack-base ref; there is nothing to replace"
-        )
-        raise WheresatUsageError(msg)
+        raise ExpectedOldWithoutAnchorError(branch)
     if anchor != expected:
         observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_conflict")
-        msg = (
-            f"--expected-old does not match: the branch {branch!r} holds "
-            f"{anchor}, not {expected}"
-        )
-        raise WheresatUsageError(msg)
+        raise ExpectedOldMismatchError(branch, anchor, expected)
     return expected
 
 
@@ -169,7 +160,7 @@ def _write_record(
     record: stack_records.StackRecord,
     expected_old: str,
     *,
-    records: stack_writes.StackRecordWriter,
+    records: stack_record_ports.StackRecordRefresher,
 ) -> None:
     """Write ``record`` through the injected record writer."""
     observe(_RECORD_OPERATION, "started")

@@ -83,6 +83,8 @@ _PURE_MODULES: typ.Final = (
     "wheresat_facts",
     "wheresat_request",
     "wheresat_ports",
+    "wheresat_payload",
+    "wheresat_boundary_retention",
 )
 
 
@@ -263,9 +265,29 @@ def _string_constants(source: str) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("module", _PURE_MODULES)
-def test_a_pure_domain_module_names_no_command_line_option(module: str) -> None:
-    """A pure module names no CLI option in code, prose, or comments."""
+_DOMAIN_REASON_MODULES: typ.Final = (
+    *_PURE_MODULES,
+    "wheresat_parent_head",
+    "wheresat_record_refresh",
+    "wheresat_remotes",
+    "wheresat_environment",
+    "wheresat_github",
+    "wheresat_github_refusals",
+    "wheresat_github_search",
+    "wheresat_github_transport",
+    "wheresat_writes",
+)
+"""Modules that raise domain errors or write assessment reasons.
+
+Beyond the pure modules, these command-side modules produce reason strings or
+raise errors that can reach an assessment; none may embed operator option
+wording, which belongs to the command adapter.
+"""
+
+
+@pytest.mark.parametrize("module", _DOMAIN_REASON_MODULES)
+def test_a_domain_reason_module_names_no_command_line_option(module: str) -> None:
+    """A domain module names no CLI option in code, prose, or comments."""
     source = (_PACKAGE / f"{module}.py").read_text(encoding="utf-8")
     strings = _string_constants(source)
     strings.extend(line.split("#", 1)[1] for line in source.splitlines() if "#" in line)

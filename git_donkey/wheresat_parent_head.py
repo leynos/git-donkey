@@ -1,59 +1,76 @@
 """Fetch the identified parent pull request's head into its durable cache ref.
 
 The head is the whole of what a run reasons about the parent's history from.
-This module owns the parent-head fetch and the faults that say why a run has no
-head, taking a :class:`~git_donkey.wheresat_refs.WheresatRefWriter` port and a
-remote name rather than a bare repository, so the fetch unit can be exercised
-with a writer double.
+This module owns the parent-head fetch and the domain faults that say why a run
+has no head, taking a :class:`~git_donkey.wheresat_ports.WheresatRefWriter`
+port and a remote name rather than a bare repository, so the fetch unit can be
+exercised with a writer double. The ref adapter owns the cache and source ref
+spelling; the operator wording that names a command-line option belongs to the
+command adapter.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import enum
 import typing as typ
 
-from git_donkey import observability, stack_records, wheresat_records, wheresat_refs
+from git_donkey import observability, stack_records, wheresat_records
+from git_donkey.wheresat_errors import WheresatRefError
 from git_donkey.wheresat_write_trace import observe
+
+if typ.TYPE_CHECKING:
+    from git_donkey.wheresat_ports import WheresatRefWriter
 
 _FETCH_OPERATION: typ.Final[observability.Operation] = "evidence_fetch"
 """Operation a run's fetch of the parent's head is recorded under."""
 
-_NO_FETCH: typ.Final = (
-    "the parent's head was not fetched: --no-fetch was given and the durable "
-    "cache holds no head for it; the cache is filled by a run that may fetch, "
-    "so run once without --no-fetch to fill it"
-)
-"""Why a ``--no-fetch`` run whose cache misses has no head to reason from."""
 
-_NO_REMOTE: typ.Final = (
-    "the parent's head was not fetched: no configured remote names "
-    "{repository}, the repository the pull request's head lives in, so the "
-    "head could not be fetched from its own repository; add that repository as "
-    "a remote, or pass --offline to work from local evidence alone"
-)
-"""Why a head in a repository no remote names was not fetched."""
+class ParentHeadFaultKind(enum.StrEnum):
+    """The domain reason a run has no parent head in hand."""
 
-_NO_HEAD: typ.Final = (
-    "the parent's head was not fetched: {identity} could not be fetched from "
-    "the remote {remote!r} and the run has no evidence of where the parent's "
-    "work begins without it"
-)
-"""Why the head could not be fetched from the repository that holds it."""
+    NOT_REQUESTED = "not-requested"
+    """The run declined a fetch and the durable cache held no head."""
+    NO_REMOTE = "no-remote"
+    """No configured remote names the repository the head lives in."""
+    UNNAMEABLE_CACHE = "unnameable-cache"
+    """The parent's repository cannot name a durable cache ref."""
+    UNFETCHED = "unfetched"
+    """No source ref at the chosen remote supplied a head."""
+    MOVED_HEAD = "moved-head"
+    """The fetched commit is not the head the pull request reports."""
 
-_NO_HEAD_REF: typ.Final = (
-    "the parent's head was not fetched: the cache ref for a parent in "
-    "{repository} cannot be built, because GitHub allows a repository name "
-    "that begins with a dot and Git allows no ref component that does, so the "
-    "run has no evidence of where the parent's work begins"
-)
-"""Why a parent whose repository cannot name a cache ref has no head."""
 
-_MOVED_HEAD: typ.Final = (
-    "the parent's head was not used: {identity} reports its head as {reported} "
-    "but fetching it produced {fetched}, so the head moved while the run was "
-    "reading it; run again to read the pull request as it now is"
-)
-"""Why a fetched head the payload no longer names was refused."""
+@dataclasses.dataclass(frozen=True, slots=True)
+class ParentHeadFault:
+    """Why the parent's head is unavailable, in domain terms.
+
+    Parameters
+    ----------
+    kind : ParentHeadFaultKind
+        The kind of refusal.
+    repository : str, optional
+        Repository whose cache ref or remote is in question.
+    pull_request : str, optional
+        ``OWNER/REPOSITORY#NUMBER`` spelling of the parent pull request.
+    remote : str | None, optional
+        Name of the remote that was asked, or ``None`` when none was asked.
+    reported : str | None, optional
+        Head commit the pull request reports, for a moved head.
+    fetched : str | None, optional
+        Head commit the remote actually supplied, for a moved head.
+    failures : tuple[str, ...], optional
+        Per-source failure details collected while fetching.
+
+    """
+
+    kind: ParentHeadFaultKind
+    repository: str = ""
+    pull_request: str = ""
+    remote: str | None = None
+    reported: str | None = None
+    fetched: str | None = None
+    failures: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -71,20 +88,20 @@ class ParentHeadFetch:
     ----------
     parent : wheresat_records.ParentPullRequest | None
         The payload with ``head_fetched_from`` set, when the head is in hand.
-    fault : str | None
-        Why the head is not in hand, or ``None`` when it is.
+    fault : ParentHeadFault | None
+        The domain reason the head is not in hand, or ``None`` when it is.
     error_kind : observability.ErrorKind | None
         The bounded class of that failure, for the run's observation.
 
     """
 
     parent: wheresat_records.ParentPullRequest | None = None
-    fault: str | None = None
+    fault: ParentHeadFault | None = None
     error_kind: observability.ErrorKind | None = None
 
 
 def fetch_parent_head(
-    writer: wheresat_refs.WheresatRefWriter,
+    writer: WheresatRefWriter,
     parent: wheresat_records.ParentPullRequest,
     *,
     remote: str | None,
@@ -94,10 +111,10 @@ def fetch_parent_head(
 
     The head is fetched into the durable cache ref and nowhere else. A cache
     that already holds the commit the payload reports is the answer without a
-    fetch, and that check comes before ``--no-fetch`` rather than after it: a
-    second run on the same pull request performs no transport at all, so a run
-    that may not use the network can still reason from the head a previous run
-    brought down.
+    fetch, and that check comes before the run's decision not to fetch rather
+    than after it: a second run on the same pull request performs no transport
+    at all, so a run that may not use the network can still reason from the
+    head a previous run brought down.
 
     The fetched commit is held to the payload's ``head_sha`` rather than
     believed, because the boundary this run is about to establish would
@@ -105,8 +122,8 @@ def fetch_parent_head(
 
     Parameters
     ----------
-    writer : wheresat_refs.WheresatRefWriter
-        The command's only writing surface.
+    writer : wheresat_ports.WheresatRefWriter
+        The command's ref-writing port.
     parent : wheresat_records.ParentPullRequest
         The parent pull request the ladder identified, as the forge reported
         it.
@@ -120,45 +137,51 @@ def fetch_parent_head(
     Returns
     -------
     ParentHeadFetch
-        The payload with ``head_fetched_from`` set, or the reason the run has
-        no head to reason from.
+        The payload with ``head_fetched_from`` set, or the domain fault saying
+        why the run has no head to reason from.
 
     """
-    destination = _cache_destination(parent)
-    if destination is None:
+    try:
+        cached = writer.cached_pull_request_head(parent)
+    except WheresatRefError:
         return _unnamed_head(parent)
-    if writer.commit_at(destination) == parent.head_sha:
+    if cached == parent.head_sha:
         observe(_FETCH_OPERATION, "success")
         return _fetched(parent)
     if no_fetch:
         observe(_FETCH_OPERATION, "not_requested")
-        return ParentHeadFetch(fault=_NO_FETCH)
+        return ParentHeadFetch(
+            fault=ParentHeadFault(kind=ParentHeadFaultKind.NOT_REQUESTED)
+        )
     if remote is None:
         observe(_FETCH_OPERATION, "unavailable")
         return ParentHeadFetch(
-            fault=_NO_REMOTE.format(repository=parent.head_repository)
+            fault=ParentHeadFault(
+                kind=ParentHeadFaultKind.NO_REMOTE,
+                repository=parent.head_repository,
+            )
         )
-    return _fetch_from(writer, parent, remote, destination)
+    return _fetch_from(writer, parent, remote)
 
 
 def _fetch_from(
-    writer: wheresat_refs.WheresatRefWriter,
+    writer: WheresatRefWriter,
     parent: wheresat_records.ParentPullRequest,
     remote: str,
-    destination: wheresat_refs.EvidenceRef,
 ) -> ParentHeadFetch:
     """Return the result of fetching the head from the remote that holds it."""
     with observability.get_recorder().span(_FETCH_OPERATION):
-        commit, failures = _fetched_commit(writer, parent, remote, destination)
-    if commit is None:
-        return _fetch_failed(parent, remote, failures)
-    if commit != parent.head_sha:
+        fetched = writer.fetch_pull_request_head(remote, parent)
+    if fetched.commit is None:
+        return _fetch_failed(parent, remote, fetched.failures)
+    if fetched.commit != parent.head_sha:
         observe(_FETCH_OPERATION, "failure", error_kind="github_api_error")
         return ParentHeadFetch(
-            fault=_MOVED_HEAD.format(
-                identity=stack_records.identity_text(parent.identity),
+            fault=ParentHeadFault(
+                kind=ParentHeadFaultKind.MOVED_HEAD,
+                pull_request=stack_records.identity_text(parent.identity),
                 reported=parent.head_sha,
-                fetched=commit,
+                fetched=fetched.commit,
             ),
             error_kind="github_api_error",
         )
@@ -166,50 +189,16 @@ def _fetch_from(
     return _fetched(parent)
 
 
-def _fetched_commit(
-    writer: wheresat_refs.WheresatRefWriter,
-    parent: wheresat_records.ParentPullRequest,
-    remote: str,
-    destination: wheresat_refs.EvidenceRef,
-) -> tuple[str | None, tuple[str, ...]]:
-    """Return the commit the head was fetched to, or every refusal to fetch it."""
-    identity = parent.identity
-    source_refs = (
-        f"refs/pull/{identity.number}/head",
-        f"refs/heads/{parent.head_ref}",
-    )
-    failures: list[str] = []
-    mismatched: str | None = None
-    for source_ref in source_refs:
-        try:
-            commit = writer.fetch_evidence(
-                remote, source_ref, destination, expected=parent.head_sha
-            )
-        except (wheresat_refs.WheresatRefError, ValueError) as exc:
-            failures.append(f"{source_ref}: {exc}")
-            continue
-        if commit == parent.head_sha:
-            return commit, tuple(failures)
-        mismatched = mismatched or commit
-        failures.append(f"{source_ref}: fetched {commit}, not the reported head")
-    return mismatched, tuple(failures)
-
-
-def _cache_destination(
-    parent: wheresat_records.ParentPullRequest,
-) -> wheresat_refs.EvidenceRef | None:
-    """Return the cache ref the head is fetched into, or ``None`` when none may be."""
-    try:
-        return wheresat_refs.parent_head_ref(parent.identity)
-    except ValueError:
-        return None
-
-
 def _unnamed_head(parent: wheresat_records.ParentPullRequest) -> ParentHeadFetch:
     """Return the fetch result of a parent whose cache ref cannot be built."""
     observe(_FETCH_OPERATION, "failure", error_kind="git_command_error")
-    reason = _NO_HEAD_REF.format(repository=parent.head_repository)
-    return ParentHeadFetch(fault=reason, error_kind="git_command_error")
+    return ParentHeadFetch(
+        fault=ParentHeadFault(
+            kind=ParentHeadFaultKind.UNNAMEABLE_CACHE,
+            repository=parent.head_repository,
+        ),
+        error_kind="git_command_error",
+    )
 
 
 def _fetch_failed(
@@ -219,12 +208,13 @@ def _fetch_failed(
 ) -> ParentHeadFetch:
     """Return the result of a head no source ref could be fetched from."""
     observe(_FETCH_OPERATION, "failure", error_kind="git_command_error")
-    reason = _NO_HEAD.format(
-        identity=stack_records.identity_text(parent.identity), remote=remote
-    )
-    reported = "; ".join(failures)
     return ParentHeadFetch(
-        fault=f"{reason}: {reported}" if reported else reason,
+        fault=ParentHeadFault(
+            kind=ParentHeadFaultKind.UNFETCHED,
+            pull_request=stack_records.identity_text(parent.identity),
+            remote=remote,
+            failures=failures,
+        ),
         error_kind="git_command_error",
     )
 

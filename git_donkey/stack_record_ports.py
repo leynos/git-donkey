@@ -21,6 +21,23 @@ if typ.TYPE_CHECKING:
     from git_donkey import stack_records
 
 
+RefName = typ.NewType("RefName", str)
+"""Opaque identifier of a Git ref issued by an adapter.
+
+The domain passes this identifier between its use cases and the graph or
+record ports, and uses it as a display label in evidence sources. It never
+inspects or constructs a Git ref path; an adapter alone knows how a
+``RefName`` maps to the ref store.
+"""
+
+
+class StackRecordRefresher(typ.Protocol):
+    """Write-only access to an existing stack record."""
+
+    def refresh(self, record: stack_records.StackRecord, expected_old: str) -> None:
+        """Update an existing record, requiring the current anchor value."""
+
+
 class StackRecordError(RuntimeError):
     """A stack record could not be read or written as the caller required."""
 
@@ -39,8 +56,8 @@ class StackRecordReader(typ.Protocol):
     def read(self, branch: str) -> stack_records.RecordResult:
         """Return the reconciled record for one branch."""
 
-    def anchor_ref(self, branch: str) -> str:
-        """Return the ref path of ``branch``'s anchor, whether or not it exists."""
+    def anchor_ref(self, branch: str) -> RefName:
+        """Return the opaque ref identifier of ``branch``'s anchor."""
 
     def anchor(self, branch: str) -> str | None:
         """Return the commit ``branch``'s anchor ref names, if it has one.
@@ -56,10 +73,11 @@ class StackRecordReader(typ.Protocol):
     def tombstone(self, branch: str) -> str | None:
         """Return the tip preserved when ``branch`` was deleted, if any."""
 
-    def tombstones(self, branch: str) -> tuple[tuple[str, str], ...]:
+    def tombstones(self, branch: str) -> tuple[tuple[RefName, str], ...]:
         """Return every preserved tip for ``branch``, with the ref naming it.
 
-        Each pair is ``(ref, commit)``. The primary tombstone is first when it
+        Each pair is ``(ref, commit)``, where ``ref`` is the opaque identifier
+        of the ref the adapter read. The primary tombstone is first when it
         exists, followed by any earlier incarnations retained under
         generation-qualified refs. A reader that cannot enumerate them raises
         :class:`StackRecordError` rather than answering that none exist.
@@ -69,7 +87,7 @@ class StackRecordReader(typ.Protocol):
         """Return branches with a record and no branch (INV-9 violations)."""
 
     def branch_tip(self, branch: str) -> str | None:
-        """Return the commit ``refs/heads/<branch>`` names, if it still exists."""
+        """Return the commit the branch ``branch`` names, if it still exists."""
 
     def rescuable(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
         """Return the orphans whose recorded tip a sweep would preserve.

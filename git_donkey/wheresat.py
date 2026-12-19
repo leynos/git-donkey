@@ -76,6 +76,7 @@ import typing as typ
 
 from git_donkey import (
     observability,
+    stack_record_ports,
     stack_store,
     stack_writes,
     wheresat_boundary_retention,
@@ -115,9 +116,19 @@ if typ.TYPE_CHECKING:
 
     from git import Repo
 
-    from git_donkey.wheresat_ports import WheresatGitHub, WheresatGraph
+    from git_donkey.stack_record_ports import RefName
+    from git_donkey.wheresat_ports import (
+        WheresatGitHub,
+        WheresatGraph,
+        WheresatRefWriter,
+    )
 
-__all__ = ["DEFAULT_OPTIONS", "WheresatOptions", "run_git_wheresat"]
+__all__ = [
+    "DEFAULT_OPTIONS",
+    "WheresatDependencies",
+    "WheresatOptions",
+    "run_git_wheresat",
+]
 """What this module's callers reach for: the run, and what it was asked."""
 
 
@@ -275,12 +286,53 @@ class _Session:
     parent_faults: tuple[str, ...] = ()
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class WheresatDependencies:
+    """Replaceable collaborators injected at the command's boundary.
+
+    Parameters
+    ----------
+    repo : git.Repo | None, optional
+        Repository to read. The current directory's repository is used when it
+        is omitted.
+    graph : WheresatGraph | None, optional
+        Read-only history questions. A Git-backed graph over ``repo`` is used
+        when it is omitted.
+    github : WheresatGitHub | None, optional
+        Forge the run consults. ``None`` opens the real forge unless the run
+        is offline.
+    ref_writer : collections.abc.Callable[[Repo], WheresatRefWriter] | None, optional
+        Factory for the ref writer used when a fetch or retention needs one.
+        ``None`` uses the Git-backed writer.
+    record_writer : collections.abc.Callable[
+        [Repo], stack_record_ports.StackRecordRefresher
+    ] | None, optional
+        Factory for the record writer used when a recording run needs one.
+        ``None`` uses the Git-backed writer.
+
+    """
+
+    repo: Repo | None = None
+    graph: WheresatGraph | None = None
+    github: WheresatGitHub | None = None
+    ref_writer: cabc.Callable[[Repo], WheresatRefWriter] | None = None
+    record_writer: (
+        cabc.Callable[[Repo], stack_record_ports.StackRecordRefresher] | None
+    ) = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _WriterFactories:
+    """The write-seam factories one invocation resolved."""
+
+    ref_writer: cabc.Callable[[Repo], WheresatRefWriter]
+    record_writer: cabc.Callable[[Repo], stack_record_ports.StackRecordRefresher]
+
+
 def run_git_wheresat(
     options: WheresatOptions,
     *,
-    repo: Repo | None = None,
-    graph: WheresatGraph | None = None,
-    github: WheresatGitHub | None = None,
+    dependencies: WheresatDependencies | None = None,
 ) -> int:
     """Run the write-capable command and return its exit status.
 
@@ -296,19 +348,9 @@ def run_git_wheresat(
     ----------
     options : WheresatOptions
         What the command line asked for.
-    repo : git.Repo | None, optional
-        Repository to read. The current directory's repository is used when it
-        is omitted, and a test uses this to point the run at a fixture.
-    graph : WheresatGraph | None, optional
-        Read-only history questions. A Git-backed graph over ``repo`` is used
-        when it is omitted.
-    github : WheresatGitHub | None, optional
-        Forge the run consults. ``None`` means nothing was injected, and the
-        run opens the real one through
-        :func:`git_donkey.wheresat_github.open_github`, so a caller that
-        supplies nothing gets the command's own behaviour rather than a
-        quietly weaker one. A run that was told ``--offline`` asks nothing of
-        the forge whatever this names.
+    dependencies : WheresatDependencies | None, optional
+        Replaceable collaborators for this invocation. ``None`` uses the
+        command's own repository, graph, forge, and Git-backed writers.
 
     Returns
     -------
@@ -318,12 +360,17 @@ def run_git_wheresat(
         the procedure asked could not be answered.
 
     """
+    selected = dependencies if dependencies is not None else WheresatDependencies()
+    factories = _WriterFactories(
+        ref_writer=selected.ref_writer or wheresat_refs.GitWheresatRefWriter,
+        record_writer=(selected.record_writer or stack_writes.GitStackRecordWriter),
+    )
     try:
-        result = _perform(options, repo=repo, graph=graph, github=github)
+        result = _perform(options, selected, factories)
     except WheresatRequestError as exc:
         return _failed(options, _usage_message(exc))
     except WheresatUsageError as exc:
-        return _failed(options, str(exc))
+        return _failed(options, wheresat_output.usage_failure_text(exc))
     _publish(options, result)
     return wheresat_report.EXIT_CODES[type(result.assessment)]
 
@@ -340,18 +387,20 @@ class _RunResult:
 
 def _perform(
     options: WheresatOptions,
-    *,
-    repo: Repo | None,
-    graph: WheresatGraph | None,
-    github: WheresatGitHub | None,
+    dependencies: WheresatDependencies,
+    factories: _WriterFactories,
 ) -> _RunResult:
     """Resolve, fetch, assess, and apply writes for one command invocation."""
-    resolved = _resolve(options, repo=repo, graph=graph, github=github)
-    writer, fetched = _fetch_parent_head(options, resolved)
+    resolved = _resolve(options, dependencies)
+    writer, fetched = _fetch_parent_head(
+        options, resolved, writer_factory=factories.ref_writer
+    )
     session = _session(options, resolved, fetched)
     _observe_parent(session.parent)
     assessment, caveats = _assess(session)
-    assessment, recorded = _apply_writes(session, assessment, writer=writer)
+    assessment, recorded = _apply_writes(
+        session, assessment, writer=writer, factories=factories
+    )
     return _RunResult(
         session=session,
         assessment=assessment,
@@ -361,14 +410,15 @@ def _perform(
 
 
 def _fetch_parent_head(
-    options: WheresatOptions, resolved: _Resolved
-) -> tuple[
-    wheresat_refs.WheresatRefWriter | None, wheresat_parent_head.ParentHeadFetch
-]:
+    options: WheresatOptions,
+    resolved: _Resolved,
+    *,
+    writer_factory: cabc.Callable[[Repo], WheresatRefWriter],
+) -> tuple[WheresatRefWriter | None, wheresat_parent_head.ParentHeadFetch]:
     """Fetch the identified parent's head, building a writer only when needed."""
     if resolved.identified.parent is None:
         return None, wheresat_parent_head.ParentHeadFetch()
-    writer = wheresat_refs.GitWheresatRefWriter(resolved.repo)
+    writer = writer_factory(resolved.repo)
     remote = wheresat_remotes.named_remote(
         resolved.repo, resolved.identified.parent.head_repository
     )
@@ -404,25 +454,23 @@ class _Resolved:
     repo: Repo
     graph: WheresatGraph
     request: wheresat_records.BoundaryRequest
-    target_ref: str | None
-    records: stack_store.GitStackRecordReader
+    target_ref: RefName | None
+    records: stack_record_ports.StackRecordReader
     identified: wheresat_parents.ParentIdentification
 
 
-def _resolve(
-    options: WheresatOptions,
-    *,
-    repo: Repo | None,
-    graph: WheresatGraph | None,
-    github: WheresatGitHub | None,
-) -> _Resolved:
+def _resolve(options: WheresatOptions, dependencies: WheresatDependencies) -> _Resolved:
     """Resolve the question and identify the parent without writing."""
     validate_op_id(options)
     validate_record_options(options)
-    repository = repo if repo is not None else wheresat_environment.open_repository()
+    repository = (
+        dependencies.repo
+        if dependencies.repo is not None
+        else wheresat_environment.open_repository()
+    )
     questions = (
-        graph
-        if graph is not None
+        dependencies.graph
+        if dependencies.graph is not None
         else GitWheresatGraph(repository, offline=options.offline)
     )
     request, target_ref = wheresat_request.resolve(
@@ -440,7 +488,9 @@ def _resolve(
         reads=wheresat_parents.LadderReads(
             graph=questions,
             records=records,
-            opener=wheresat_environment.forge_opener(github, offline=options.offline),
+            opener=wheresat_environment.forge_opener(
+                dependencies.github, offline=options.offline
+            ),
         ),
     )
     return _Resolved(
@@ -482,18 +532,16 @@ def _apply_writes(
     session: _Session,
     assessment: wheresat_records.Assessment,
     *,
-    writer: wheresat_refs.WheresatRefWriter | None,
+    writer: WheresatRefWriter | None,
+    factories: _WriterFactories,
 ) -> tuple[wheresat_records.Assessment, tuple[str, ...]]:
     """Apply the run's record and boundary-retention writes."""
-    active_writer = writer
     if session.options.record:
-        active_writer = active_writer or wheresat_refs.GitWheresatRefWriter(
-            session.repo
-        )
+        active_writer = writer or factories.ref_writer(session.repo)
         writes = wheresat_writes.WheresatWrites(
             session.context,
             active_writer,
-            stack_writes.GitStackRecordWriter(session.repo),
+            factories.record_writer(session.repo),
         )
         recorded = writes.record(
             assessment,
@@ -506,13 +554,15 @@ def _apply_writes(
     )
     if not retention.writer_needed:
         return retention.assessment, ()
-    active_writer = active_writer or wheresat_refs.GitWheresatRefWriter(session.repo)
-    writes = wheresat_writes.WheresatWrites(
-        session.context,
-        active_writer,
-        stack_writes.GitStackRecordWriter(session.repo),
+    active_writer = writer or factories.ref_writer(session.repo)
+    return (
+        wheresat_boundary_retention.retain_boundary(
+            retention.assessment,
+            context=session.context,
+            writer=active_writer,
+        ),
+        (),
     )
-    return writes.retain(retention.assessment), ()
 
 
 def _head(
@@ -527,8 +577,10 @@ def _head(
 def _faults_of(
     fetched: wheresat_parent_head.ParentHeadFetch,
 ) -> tuple[str, ...]:
-    """Return the fault a fetch reported, when it reported one."""
-    return (fetched.fault,) if fetched.fault is not None else ()
+    """Return the operator wording of a fetch fault, when it reported one."""
+    if fetched.fault is None:
+        return ()
+    return (wheresat_output.parent_head_fault_text(fetched.fault),)
 
 
 def _resolution_request(

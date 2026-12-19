@@ -28,6 +28,7 @@ from git_donkey import (
     wheresat_heads,
     wheresat_ports,
 )
+from git_donkey.stack_record_ports import RefName
 from git_donkey.wheresat_errors import WheresatGraphError
 from git_donkey.wheresat_records import Ancestry
 
@@ -214,7 +215,7 @@ def test_a_qualified_parent_ref_searches_by_the_branch_it_qualifies() -> None:
     head, _ = _head(_Graph({}), _Records({"topic": tip}), "refs/heads/topic")
 
     assert head == wheresat_heads.ParentHead(
-        tip, stack_record_git.tombstone_ref_path("topic")
+        tip, RefName(stack_record_git.tombstone_ref_path("topic"))
     ), "the tip is found under the branch's own name, not the qualified one"
 
 
@@ -225,7 +226,7 @@ def test_a_plain_parent_ref_searches_by_itself() -> None:
     head, _ = _head(_Graph({}), _Records({"topic": tip}), "topic")
 
     assert head == wheresat_heads.ParentHead(
-        tip, stack_record_git.tombstone_ref_path("topic")
+        tip, RefName(stack_record_git.tombstone_ref_path("topic"))
     ), "a bare branch name is already the identity"
 
 
@@ -259,7 +260,7 @@ def test_a_recorded_remote_tracking_parent_supplies_its_own_tip() -> None:
 
     head, reason = _head(_Graph({recorded: tip}), _Records({}), recorded)
 
-    assert head == wheresat_heads.ParentHead(tip, recorded), (
+    assert head == wheresat_heads.ParentHead(tip, RefName(recorded)), (
         "the tip comes from the ref the record named, and the ref is reported"
     )
     assert reason is None, "a head that was found reports no fault"
@@ -282,7 +283,7 @@ def test_a_recorded_remote_tracking_parent_does_not_read_the_local_tombstone() -
         recorded,
     )
 
-    assert head == wheresat_heads.ParentHead(remote_tip, recorded), (
+    assert head == wheresat_heads.ParentHead(remote_tip, RefName(recorded)), (
         "the recorded ref's tip is the head, not the local branch's tombstone"
     )
     assert reason is None, "and the skipped tombstone is not a fault"
@@ -353,7 +354,7 @@ def test_a_local_parent_still_reads_its_tombstone() -> None:
     head, reason = _head(_Graph({}), _Records({"topic": tip}), "refs/heads/topic")
 
     assert head == wheresat_heads.ParentHead(
-        tip, stack_record_git.tombstone_ref_path("topic")
+        tip, RefName(stack_record_git.tombstone_ref_path("topic"))
     ), "a local parent's head still comes from the tombstone git plonk wrote"
     assert reason is None, "and a tombstone that was read reports no fault"
 
@@ -372,7 +373,7 @@ def test_a_live_local_parent_is_the_head_when_it_descends_from_the_boundary() ->
         base=base,
     )
 
-    assert head == wheresat_heads.ParentHead(live, "refs/heads/topic"), (
+    assert head == wheresat_heads.ParentHead(live, RefName("refs/heads/topic")), (
         "the live branch is the candidate that descends from the child's boundary"
     )
     assert reason is None, "a selected candidate reports no fault"
@@ -399,7 +400,7 @@ def test_an_old_child_selects_the_old_tombstone_over_a_new_live_parent() -> None
     )
 
     assert head == wheresat_heads.ParentHead(
-        old, stack_record_git.tombstone_ref_path("topic")
+        old, RefName(stack_record_git.tombstone_ref_path("topic"))
     ), "the tombstone from the child's incarnation is selected"
     assert reason is None, "choosing a compatible candidate is not a fault"
 
@@ -418,7 +419,7 @@ def test_a_new_child_selects_the_live_parent_over_an_old_tombstone() -> None:
         base=base,
     )
 
-    assert head == wheresat_heads.ParentHead(live, "refs/heads/topic"), (
+    assert head == wheresat_heads.ParentHead(live, RefName("refs/heads/topic")), (
         "the live branch descends from the new child's boundary"
     )
     assert reason is None, "the incompatible old tombstone is skipped"
@@ -437,9 +438,9 @@ def test_children_of_both_incarnations_recover_their_own_parent_head() -> None:
     new_head, new_reason = _head(graph, records, "topic", base=new_base)
 
     assert old_head == wheresat_heads.ParentHead(
-        old, stack_record_git.tombstone_ref_path("topic")
+        old, RefName(stack_record_git.tombstone_ref_path("topic"))
     ), "the old child recovers the old incarnation's tip"
-    assert new_head == wheresat_heads.ParentHead(live, "refs/heads/topic"), (
+    assert new_head == wheresat_heads.ParentHead(live, RefName("refs/heads/topic")), (
         "the new child recovers the live incarnation's tip"
     )
     assert old_reason is None, "the old child's recovery reports no fault"
@@ -465,7 +466,7 @@ def test_a_retained_generation_tombstone_is_selected_for_the_old_child() -> None
         base=base,
     )
 
-    assert head == wheresat_heads.ParentHead(old, generation_ref), (
+    assert head == wheresat_heads.ParentHead(old, RefName(generation_ref)), (
         "the generation-qualified tombstone is still evidence for the old child"
     )
     assert reason is None, "reading a retained generation is not a fault"
@@ -489,7 +490,7 @@ def test_the_remote_tracking_ref_answers_when_the_live_parent_is_gone() -> None:
         base=base,
     )
 
-    assert head == wheresat_heads.ParentHead(live, remote), (
+    assert head == wheresat_heads.ParentHead(live, RefName(remote)), (
         "the remote-tracking ref is the deepest tip on the one lineage"
     )
     assert reason is None, "the chosen remote head reports no fault"
@@ -578,7 +579,7 @@ def test_a_rewritten_parent_falls_back_to_the_first_candidate() -> None:
 
     head, reason = _head(_Graph({}), records, "topic", base=base)
 
-    assert head == wheresat_heads.ParentHead(live, "refs/heads/topic"), (
+    assert head == wheresat_heads.ParentHead(live, RefName("refs/heads/topic")), (
         "the first candidate is returned so parent-history-intact can fail it"
     )
     assert reason is None, "a rewritten parent is not a ladder fault"
@@ -635,7 +636,7 @@ def test_a_single_candidate_is_returned_without_an_ancestry_question() -> None:
         base="f" * 40,
     )
 
-    assert head == wheresat_heads.ParentHead(live, "refs/heads/topic"), (
+    assert head == wheresat_heads.ParentHead(live, RefName("refs/heads/topic")), (
         "the only candidate is returned as it stands"
     )
     assert reason is None, "no ancestry question means no first-candidate fault"

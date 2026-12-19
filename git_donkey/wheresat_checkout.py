@@ -12,8 +12,11 @@ leaves the local repository: ``HEAD`` and the remote entries are local state.
 
 from __future__ import annotations
 
+import configparser
 import dataclasses
 import typing as typ
+
+from git_donkey.wheresat_errors import WheresatConfigurationError
 
 if typ.TYPE_CHECKING:
     from git import Repo
@@ -55,5 +58,14 @@ class GitWheresatCheckout:
             One name per configured remote, in the order Git's configuration
             lists them, so the first is the principal remote.
 
+        Raises
+        ------
+        WheresatConfigurationError
+            If the repository configuration cannot be read or parsed.
+
         """
-        return tuple(remote.name for remote in self.repo.remotes)
+        try:
+            return tuple(remote.name for remote in self.repo.remotes)
+        except configparser.Error as exc:
+            msg = f"the repository configuration could not be read: {exc}"
+            raise WheresatConfigurationError(msg) from exc

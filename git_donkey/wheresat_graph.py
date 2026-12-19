@@ -53,6 +53,7 @@ from git_donkey._constants import (
     REF_NAME_FORMAT,
     WHERESAT_OPERATION_NAMESPACE,
 )
+from git_donkey.stack_record_ports import RefName
 from git_donkey.wheresat_errors import ShallowHistoryError, WheresatGraphError
 from git_donkey.wheresat_git_failures import failure_line
 from git_donkey.wheresat_merges import merge_commits_in_range
@@ -93,13 +94,13 @@ class GitWheresatGraph:
         """Return the environment additions an offline read needs."""
         return OFFLINE_GIT_ENV if self.offline else None
 
-    def resolve(self, rev: str) -> str:
-        """Return the full commit object ID for a revision.
+    def resolve(self, rev: str | RefName) -> str:
+        """Return the full commit object ID for a revision or ref identifier.
 
         Parameters
         ----------
-        rev : str
-            Revision to resolve, such as a branch name, a ref, or an
+        rev : str | RefName
+            Revision to resolve, such as a branch name, a ref identifier, or an
             abbreviated object ID.
 
         Returns
@@ -113,16 +114,17 @@ class GitWheresatGraph:
             If Git cannot resolve ``rev`` to exactly one commit.
 
         """
+        text = str(rev)
         try:
             value = self.repo.git.rev_parse(
                 "--verify",
                 "--end-of-options",
-                f"{rev}^{{commit}}",
+                f"{text}^{{commit}}",
                 env=self._git_env(),
             )
         except GitCommandError as exc:
             reported = failure_line(exc.stderr, exc.status)
-            msg = f"cannot resolve {rev!r} to a commit: {reported}"
+            msg = f"cannot resolve {text!r} to a commit: {reported}"
             raise WheresatGraphError(msg) from exc
         return str(value).strip()
 
@@ -233,7 +235,7 @@ class GitWheresatGraph:
             raise WheresatGraphError(msg)
         return tuple(str(output).split())
 
-    def fork_point(self, upstream_ref: str, head: str) -> str | None:
+    def fork_point(self, upstream_ref: RefName, head: str) -> str | None:
         """Return the reflog-derived fork point, or ``None`` when unavailable.
 
         ``git merge-base --fork-point`` reads the upstream ref's reflog, so it
@@ -244,8 +246,8 @@ class GitWheresatGraph:
 
         Parameters
         ----------
-        upstream_ref : str
-            Ref whose reflog is read, such as ``refs/remotes/origin/main``.
+        upstream_ref : RefName
+            Opaque identifier of the ref whose reflog is read.
         head : str
             Commit to find the fork point of.
 
@@ -263,12 +265,13 @@ class GitWheresatGraph:
             If Git cannot answer.
 
         """
-        question = f"cannot trust a fork point of {head} and {upstream_ref}"
+        upstream = str(upstream_ref)
+        question = f"cannot trust a fork point of {head} and {upstream}"
         self._refuse_if_shallow(question)
         status, output, stderr = self.repo.git.merge_base(
             "--fork-point",
             "--end-of-options",
-            upstream_ref,
+            upstream,
             head,
             with_extended_output=True,
             with_exceptions=False,
@@ -277,20 +280,21 @@ class GitWheresatGraph:
         self._refuse_if_shallow(question)
         if status not in {GIT_ANSWERED_YES, GIT_ANSWERED_NO}:
             reported = failure_line(stderr, status)
-            msg = f"cannot find the fork point of {head} and {upstream_ref}: {reported}"
+            msg = f"cannot find the fork point of {head} and {upstream}: {reported}"
             raise WheresatGraphError(msg)
         if status == GIT_ANSWERED_NO:
             return None
         return str(output).strip()
 
-    def ref_name(self, rev: str) -> str | None:
-        """Return the full ref path a revision names, or ``None`` when it names none.
+    def ref_name(self, rev: str) -> RefName | None:
+        """Return the ref identifier a revision names, or ``None`` when it names none.
 
         The fork-point question is about a *ref*: it reads that ref's reflog,
         and Git refuses the question outright when the revision names no ref at
         all. So the caller asks this first and puts the fork-point question only
-        about a name it got back, which is also how a run keeps the ref it read
-        its target from beside the object ID it resolved that target to.
+        about an identifier it got back, which is also how a run keeps the ref
+        it read its target from beside the object ID it resolved that target
+        to.
 
         Parameters
         ----------
@@ -299,13 +303,13 @@ class GitWheresatGraph:
 
         Returns
         -------
-        str | None
-            The full ref path ``rev`` names, or ``None`` when ``rev`` names no
-            ref — an object ID has no ref name, and neither has a revision Git
-            cannot resolve. Naming no ref is an answer here and not a fault:
-            the rev has already been resolved to a commit by the time a caller
-            asks, and the only thing in question is whether a reflog exists to
-            read.
+        RefName | None
+            The opaque identifier of the ref ``rev`` names, or ``None`` when
+            ``rev`` names no ref — an object ID has no ref name, and neither
+            has a revision Git cannot resolve. Naming no ref is an answer here
+            and not a fault: the rev has already been resolved to a commit by
+            the time a caller asks, and the only thing in question is whether a
+            reflog exists to read.
 
         Raises
         ------
@@ -329,26 +333,27 @@ class GitWheresatGraph:
             reported = failure_line(stderr, status)
             msg = f"cannot tell whether {rev!r} names a ref: {reported}"
             raise WheresatGraphError(msg)
-        return str(output).strip() or None
+        named = str(output).strip()
+        return RefName(named) if named else None
 
-    def symbolic_ref(self, name: str) -> str | None:
+    def symbolic_ref(self, name: RefName) -> RefName | None:
         """Return what a symbolic ref points at, or ``None`` when it is not one.
 
         This is how a run reads the remote-tracking default without asking the
-        remote: ``refs/remotes/<remote>/HEAD`` is a symbolic ref a clone leaves
-        behind, and the branch name inside it is the name the remote advertised
-        the last time it was asked.
+        remote: the remote's symbolic ``HEAD`` is a ref a clone leaves behind,
+        and the branch name inside it is the name the remote advertised the
+        last time it was asked.
 
         Parameters
         ----------
-        name : str
-            Ref path to read, such as ``refs/remotes/origin/HEAD``.
+        name : RefName
+            Opaque identifier of the symbolic ref to read.
 
         Returns
         -------
-        str | None
-            The ref path ``name`` points at, or ``None`` when ``name`` is not a
-            symbolic ref — an ordinary ref, or no ref at all.
+        RefName | None
+            The identifier of the ref ``name`` points at, or ``None`` when
+            ``name`` is not a symbolic ref — an ordinary ref, or no ref at all.
 
         Raises
         ------
@@ -356,10 +361,11 @@ class GitWheresatGraph:
             If Git cannot put the question.
 
         """
+        ref = str(name)
         status, output, stderr = self.repo.git.symbolic_ref(
             "--quiet",
             "--end-of-options",
-            name,
+            ref,
             with_extended_output=True,
             with_exceptions=False,
             env=self._git_env(),
@@ -368,23 +374,25 @@ class GitWheresatGraph:
             return None
         if status != GIT_ANSWERED_YES:
             reported = failure_line(stderr, status)
-            msg = f"cannot read what {name} points at: {reported}"
+            msg = f"cannot read what {ref} points at: {reported}"
             raise WheresatGraphError(msg)
-        return str(output).strip() or None
+        target = str(output).strip()
+        return RefName(target) if target else None
 
     @staticmethod
-    def local_branch_ref(branch: str) -> str:
-        """Return ``refs/heads/<branch>`` after validating ``branch``."""
-        return stack_record_git.local_branch_ref(branch)
+    def local_branch_ref(branch: str) -> RefName:
+        """Return the opaque local ref identifier for ``branch``."""
+        return RefName(stack_record_git.local_branch_ref(branch))
 
     @staticmethod
-    def remote_head_ref(remote: str) -> str:
-        """Return ``refs/remotes/<remote>/HEAD`` after validating ``remote``."""
-        return stack_record_git.remote_head_ref(remote)
+    def remote_head_ref(remote: str) -> RefName:
+        """Return the opaque remote ``HEAD`` alias identifier for ``remote``."""
+        return RefName(stack_record_git.remote_head_ref(remote))
 
-    def remote_tracking_ref(self, branch: str) -> str | None:
+    def remote_tracking_ref(self, branch: str) -> RefName | None:
         """Return the remote-tracking ref a branch names, or ``None`` when none does."""
-        return remote_tracking_ref(self.repo, branch, offline=self.offline)
+        ref = remote_tracking_ref(self.repo, branch, offline=self.offline)
+        return RefName(ref) if ref is not None else None
 
     def history(self, rev: str, *, limit: int | None = None) -> tuple[str, ...]:
         """Return the commits reachable from ``rev``, oldest first.

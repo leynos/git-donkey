@@ -21,8 +21,10 @@ trunk `git donkey` creates worktrees from.
 The implementation is split by responsibility:
 :mod:`git_donkey.plonk_adapters` owns the Git and filesystem boundaries,
 :mod:`git_donkey.plonk_completion` owns the completion tiers,
-:mod:`git_donkey.plonk_cleanup` performs the planned removals, and
-:mod:`git_donkey.plonk_workflow` owns options, logs, and bounded observations.
+:mod:`git_donkey.plonk_cleanup` performs the planned removals,
+:mod:`git_donkey.plonk_record_housekeeping` owns the repository-wide record
+sweep and tombstone prune, and :mod:`git_donkey.plonk_workflow` owns options,
+logs, and bounded observations.
 This module resolves the repository state and orchestrates one run.
 """
 
@@ -45,14 +47,13 @@ from git_donkey.plonk_cleanup import (
     _CleanupSurfaces,
     _CleanupTally,
     _default_surfaces,
-    _RecordSweep,
-    _sweep_records,
 )
 from git_donkey.plonk_completion import (
     _offline_evidence,
     _resolve_fallbacks,
     _SweepState,
 )
+from git_donkey.plonk_record_housekeeping import _RecordSweep, _sweep_records
 from git_donkey.plonk_records import (
     GIT_PLONK_PREFIX,
     MergedPullRequestLookup,

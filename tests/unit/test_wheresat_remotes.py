@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import tempfile
 import typing as typ
+from pathlib import Path
 
 import pytest
 
@@ -34,8 +35,6 @@ from git_donkey import wheresat_remotes
 from tests import git_repo_helpers
 
 if typ.TYPE_CHECKING:
-    from pathlib import Path
-
     from git import Repo
 
 _GITHUB_SPELLINGS: typ.Final = (
@@ -185,6 +184,33 @@ def test_a_remote_with_no_url_names_nothing(tmp_path: Path) -> None:
         "the remote should be configured, so that naming nothing is the answer"
     )
     assert not _names(repo), "a remote with no URL names no repository"
+
+
+def test_an_unparsable_configuration_is_reported_not_read_as_absent(
+    tmp_path: Path,
+) -> None:
+    """A configuration that cannot be parsed is a fault, not an empty lookup.
+
+    A parse failure in ``.git/config`` is not the same fact as a checkout with
+    no remote naming a repository. Returning ``()`` or ``None`` would make the
+    run skip the parent's head as though none were configured, so the public
+    lookups must surface the read failure as an explicit configuration error.
+    """
+    repo = _repo(tmp_path)
+    _configure(repo, ("origin", "https://github.com/acme/widget"))
+    config_path = Path(repo.git_dir) / "config"
+    config_path.write_text("this line has no section header\n", encoding="utf-8")
+
+    with pytest.raises(wheresat_remotes.WheresatConfigurationError) as listed:
+        _names(repo)
+    with pytest.raises(wheresat_remotes.WheresatConfigurationError):
+        wheresat_remotes.named_remote(repo, "acme/widget")
+    with pytest.raises(wheresat_remotes.WheresatConfigurationError):
+        wheresat_remotes.principal_repository(repo)
+
+    assert "could not be read" in str(listed.value), (
+        "the fault should say the repository configuration was unreadable"
+    )
 
 
 def test_the_first_remote_naming_a_repository_is_the_principal(

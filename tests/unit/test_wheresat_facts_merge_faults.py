@@ -11,6 +11,8 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
+import pytest
+
 from git_donkey import (
     stack_store,
     wheresat_collect,
@@ -41,6 +43,9 @@ from tests.unit.wheresat_helpers import (
     permissive,
 )
 
+_PREFIX_LISTING_CALL: typ.Final = 2
+"""Call number of the prefix scan's unfiltered range listing."""
+
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
@@ -67,6 +72,67 @@ class _FailingMergeListing:
             msg = "merge listing failed"
             raise WheresatGraphError(msg)
         return self._inner.merge_commits_in_range(base, tip)
+
+
+class _FailingPatchIdentifier:
+    """Graph double whose cumulative patch identifier fails for chosen bases."""
+
+    def __init__(
+        self, inner: wheresat_ports.WheresatGraph, failing: tuple[str, ...]
+    ) -> None:
+        """Wrap ``inner`` and fail patch identification for ``failing`` bases."""
+        self._inner = inner
+        self._failing = frozenset(failing)
+
+    def __getattr__(self, name: str) -> object:
+        """Return an attribute the wrapped graph answers."""
+        return getattr(self._inner, name)
+
+    def cumulative_patch_identifier(self, base: str, tip: str) -> str | None:
+        """Fail the cumulative patch query for a chosen base."""
+        if base in self._failing:
+            msg = "cumulative patch identification failed"
+            raise WheresatGraphError(msg)
+        return self._inner.cumulative_patch_identifier(base, tip)
+
+
+class _FailingPrefixListing:
+    """Graph double whose second unfiltered range listing fails per commit.
+
+    The replay-range listing is the first unfiltered call for a commit; the
+    prefix scan's listing is the second. Failing only the second leaves the
+    replay range intact and makes the prefix scan report its own fault.
+    """
+
+    def __init__(
+        self, inner: wheresat_ports.WheresatGraph, failing: tuple[str, ...]
+    ) -> None:
+        """Wrap ``inner`` and fail the prefix listing for ``failing`` commits."""
+        self._inner = inner
+        self._failing = frozenset(failing)
+        self._unfiltered: dict[str, int] = {}
+
+    def __getattr__(self, name: str) -> object:
+        """Return an attribute the wrapped graph answers."""
+        return getattr(self._inner, name)
+
+    def commits_in_range(
+        self,
+        exclude: str,
+        include: str,
+        *,
+        not_reachable_from: str | None = None,
+    ) -> tuple[str, ...]:
+        """Fail the prefix listing while leaving the range listing intact."""
+        if not_reachable_from is None and exclude in self._failing:
+            calls = self._unfiltered.get(exclude, 0) + 1
+            self._unfiltered[exclude] = calls
+            if calls == _PREFIX_LISTING_CALL:
+                msg = "prefix listing failed"
+                raise WheresatGraphError(msg)
+        return self._inner.commits_in_range(
+            exclude, include, not_reachable_from=not_reachable_from
+        )
 
 
 def _collected_with(
@@ -110,80 +176,219 @@ def _collected_with(
     )
 
 
-def test_an_inferred_only_merge_listing_fault_does_not_outrank_attested(
-    tmp_path: Path,
-) -> None:
-    """A merge listing that failed only for an inferred candidate is weaker."""
-    shape = _squashed_parent(tmp_path)
-    tip = git_repo_helpers.commit_file(
-        shape.repo, shape.root / "lead.txt", "lead", "Lead commit"
-    )
-    failing = dataclasses.replace(
-        shape,
-        graph=_FailingMergeListing(
-            wheresat_graph.GitWheresatGraph(shape.repo), failing=(tip,)
-        ),
-    )
-    collected = _collected_with(
-        failing,
-        (
-            AttestedCandidate(
-                commit=shape.boundary,
-                kind=EvidenceKind.STACK_RECORD_BIRTH,
-                source="stack record",
-            ),
-            InferredCandidate(
-                commit=tip,
-                kind=EvidenceKind.TREE_IDENTITY,
-                source="tree identity",
-            ),
-        ),
-        child_tip=tip,
+def _attested(commit: str) -> AttestedCandidate:
+    """Return an attested candidate naming ``commit``."""
+    return AttestedCandidate(
+        commit=commit,
+        kind=EvidenceKind.STACK_RECORD_BIRTH,
+        source="stack record",
     )
 
-    merge_faults = [
+
+def _inferred(commit: str) -> InferredCandidate:
+    """Return an inferred candidate naming ``commit``."""
+    return InferredCandidate(
+        commit=commit,
+        kind=EvidenceKind.TREE_IDENTITY,
+        source="tree identity",
+    )
+
+
+def _commit_above(shape: _SquashedParent, name: str, text: str) -> str:
+    """Commit a file above the boundary and return the new tip."""
+    return git_repo_helpers.commit_file(shape.repo, shape.root / name, text, "Lead")
+
+
+def _one_fault(
+    collected: wheresat_facts.CollectedFacts, text: str, label: str
+) -> Fault:
+    """Return the single collected fault matching ``text``."""
+    faults = [
         fault
         for fault in collected.faults
-        if isinstance(fault, Fault) and "merge listing failed" in fault.reason
+        if isinstance(fault, Fault) and text in fault.reason
     ]
-    assert len(merge_faults) == 1, f"one merge fault expected, got {collected.faults}"
-    assert merge_faults[0].tier is EvidenceTier.INFERRED, (
-        "an inferred candidate's merge listing fault is tagged inferred"
-    )
+    assert len(faults) == 1, f"one {label} fault expected, got {collected.faults}"
+    return faults[0]
+
+
+def _assert_preserved(
+    collected: wheresat_facts.CollectedFacts, spec: _CaseSpec
+) -> Fault:
+    """Assert a fault leaves the permissive attested boundary established."""
+    fault = _one_fault(collected, spec.text, spec.label)
     established = assessment_of(permissive())
     assert apply_collection_faults(established, collected.faults) is established, (
-        "an inferred-only merge fault leaves an attested boundary established"
+        f"an inferred-only {spec.label} fault leaves an attested boundary established"
     )
+    return fault
 
 
-def test_an_attested_merge_listing_fault_makes_the_answer_indeterminate(
-    tmp_path: Path,
-) -> None:
-    """A merge listing that failed for an attested candidate can outrank it."""
-    shape = _squashed_parent(tmp_path)
-    failing = dataclasses.replace(
-        shape,
-        graph=_FailingMergeListing(
-            wheresat_graph.GitWheresatGraph(shape.repo),
-            failing=(shape.boundary,),
-        ),
-    )
-    collected = _collected_with(
-        failing,
-        (
-            AttestedCandidate(
-                commit=shape.boundary,
-                kind=EvidenceKind.STACK_RECORD_BIRTH,
-                source="stack record",
-            ),
-        ),
-        child_tip=shape.boundary,
-    )
-
+def _assert_indeterminate(
+    collected: wheresat_facts.CollectedFacts, spec: _CaseSpec
+) -> Fault:
+    """Assert a fault forces an indeterminate result retaining its reason."""
+    fault = _one_fault(collected, spec.text, spec.label)
     established = assessment_of(permissive())
     forced = apply_collection_faults(established, collected.faults)
-    assert forced is not established, (
-        "an attested candidate's merge fault must force an indeterminate answer"
+    assert isinstance(forced, wheresat_records.Indeterminate), (
+        f"the {spec.label} fault must force an indeterminate answer"
+    )
+    assert any(spec.text in reason for reason in forced.reasons), (
+        f"the indeterminate answer must retain the {spec.label} failure, got "
+        f"{forced.reasons}"
+    )
+    return fault
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _CaseSpec:
+    """One fault-tier case: how to build it, find its fault, and what tier it has."""
+
+    label: str
+    text: str
+    kind: str
+    inferred: bool
+    expected_tier: EvidenceTier | None
+    landing: bool = False
+
+
+def _build_case(
+    shape: _SquashedParent, spec: _CaseSpec
+) -> wheresat_facts.CollectedFacts:
+    """Build the fact set a case describes over the squash shape."""
+    graph_type = {
+        "merge": _FailingMergeListing,
+        "patch": _FailingPatchIdentifier,
+        "prefix": _FailingPrefixListing,
+    }[spec.kind]
+    tip = shape.boundary
+    inferred: str | None = None
+    if spec.inferred:
+        inferred = _commit_above(shape, "lead.txt", "lead")
+        tip = inferred
+        if spec.kind == "prefix":
+            tip = _commit_above(shape, "next.txt", "next")
+    elif spec.kind == "prefix":
+        tip = _commit_above(shape, "lead.txt", "lead")
+    if spec.landing:
+        failing = (f"{shape.landed}^",)
+    elif inferred is not None:
+        failing = (inferred,)
+    else:
+        failing = (shape.boundary,)
+    graph = graph_type(wheresat_graph.GitWheresatGraph(shape.repo), failing=failing)
+    candidates: tuple[AttestedCandidate | InferredCandidate, ...] = (
+        (_attested(shape.boundary), _inferred(inferred))
+        if inferred is not None
+        else (_attested(shape.boundary),)
+    )
+    return _collected_with(
+        dataclasses.replace(shape, graph=graph), candidates, child_tip=tip
+    )
+
+
+_INFERRED_FAULT_CASES: typ.Final = (
+    pytest.param(
+        _CaseSpec(
+            "merge listing",
+            "merge listing failed",
+            "merge",
+            inferred=True,
+            expected_tier=EvidenceTier.INFERRED,
+        ),
+        id="merge",
+    ),
+    pytest.param(
+        _CaseSpec(
+            "patch",
+            "cumulative patch identification failed",
+            "patch",
+            inferred=True,
+            expected_tier=EvidenceTier.INFERRED,
+        ),
+        id="patch",
+    ),
+    pytest.param(
+        _CaseSpec(
+            "prefix listing",
+            "prefix listing failed",
+            "prefix",
+            inferred=True,
+            expected_tier=EvidenceTier.INFERRED,
+        ),
+        id="prefix",
+    ),
+)
+
+_ATTESTED_FAULT_CASES: typ.Final = (
+    pytest.param(
+        _CaseSpec(
+            "merge listing",
+            "merge listing failed",
+            "merge",
+            inferred=False,
+            expected_tier=EvidenceTier.ATTESTED,
+        ),
+        id="merge",
+    ),
+    pytest.param(
+        _CaseSpec(
+            "patch",
+            "cumulative patch identification failed",
+            "patch",
+            inferred=False,
+            expected_tier=EvidenceTier.ATTESTED,
+        ),
+        id="patch",
+    ),
+    pytest.param(
+        _CaseSpec(
+            "landing patch",
+            "cumulative patch identification failed",
+            "patch",
+            inferred=False,
+            expected_tier=None,
+            landing=True,
+        ),
+        id="landing-patch",
+    ),
+    pytest.param(
+        _CaseSpec(
+            "prefix listing",
+            "prefix listing failed",
+            "prefix",
+            inferred=False,
+            expected_tier=EvidenceTier.ATTESTED,
+        ),
+        id="prefix",
+    ),
+)
+
+
+@pytest.mark.parametrize("spec", _INFERRED_FAULT_CASES)
+def test_an_inferred_fault_does_not_outrank_attested(
+    tmp_path: Path, spec: _CaseSpec
+) -> None:
+    """An inferred-candidate fault carries its tier and preserves attested answers."""
+    collected = _build_case(_squashed_parent(tmp_path), spec)
+
+    fault = _assert_preserved(collected, spec)
+    assert fault.tier is spec.expected_tier, (
+        f"the {spec.label} fault should carry the inferred candidate's tier"
+    )
+
+
+@pytest.mark.parametrize("spec", _ATTESTED_FAULT_CASES)
+def test_an_attested_or_untiered_fault_makes_the_answer_indeterminate(
+    tmp_path: Path, spec: _CaseSpec
+) -> None:
+    """A fault that can outrank an attested answer makes the result indeterminate."""
+    collected = _build_case(_squashed_parent(tmp_path), spec)
+
+    fault = _assert_indeterminate(collected, spec)
+    assert fault.tier is spec.expected_tier, (
+        f"the {spec.label} fault should carry the expected candidate tier"
     )
 
 
@@ -192,36 +397,16 @@ def test_a_commit_named_by_stronger_evidence_takes_its_strongest_tier(
 ) -> None:
     """A commit named by two candidate kinds carries the stronger tier."""
     shape = _squashed_parent(tmp_path)
-    failing = dataclasses.replace(
-        shape,
-        graph=_FailingMergeListing(
-            wheresat_graph.GitWheresatGraph(shape.repo),
-            failing=(shape.boundary,),
-        ),
+    graph = _FailingMergeListing(
+        wheresat_graph.GitWheresatGraph(shape.repo), failing=(shape.boundary,)
     )
     collected = _collected_with(
-        failing,
-        (
-            AttestedCandidate(
-                commit=shape.boundary,
-                kind=EvidenceKind.STACK_RECORD_BIRTH,
-                source="stack record",
-            ),
-            InferredCandidate(
-                commit=shape.boundary,
-                kind=EvidenceKind.TREE_IDENTITY,
-                source="tree identity",
-            ),
-        ),
+        dataclasses.replace(shape, graph=graph),
+        (_attested(shape.boundary), _inferred(shape.boundary)),
         child_tip=shape.boundary,
     )
 
-    merge_faults = [
-        fault
-        for fault in collected.faults
-        if isinstance(fault, Fault) and "merge listing failed" in fault.reason
-    ]
-    assert len(merge_faults) == 1, f"one merge fault expected, got {collected.faults}"
-    assert merge_faults[0].tier is EvidenceTier.ATTESTED, (
+    fault = _one_fault(collected, "merge listing failed", "merge listing")
+    assert fault.tier is EvidenceTier.ATTESTED, (
         "the strongest kind naming the commit decides its merge fault tier"
     )

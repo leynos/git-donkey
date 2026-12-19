@@ -589,7 +589,10 @@ def run_wheresat(
 
     """
     opener = _THE_FORGE if forge is None else forge
-    exit_code = wheresat.run_git_wheresat(options, github=opener, graph=graph)
+    exit_code = wheresat.run_git_wheresat(
+        options,
+        dependencies=wheresat.WheresatDependencies(github=opener, graph=graph),
+    )
     captured = capsys.readouterr()
     return WheresatRun(
         exit_code=exit_code,

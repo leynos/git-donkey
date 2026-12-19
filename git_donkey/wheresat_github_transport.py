@@ -79,8 +79,7 @@ def _token() -> str:
 
     msg = (
         "no GitHub credential: set GITHUB_TOKEN or GH_TOKEN, or run git fafo "
-        f"to authorize one and cache it in {path}; git wheresat never prompts, "
-        "and --offline asks nothing of GitHub at all"
+        f"to authorize one and cache it in {path}; git wheresat never prompts"
     )
     raise WheresatCredentialError(msg)
 

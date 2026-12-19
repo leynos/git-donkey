@@ -14,8 +14,8 @@ from git_donkey import (
     stack_records,
     wheresat_collect,
     wheresat_parent_head,
+    wheresat_ports,
     wheresat_records,
-    wheresat_refs,
     wheresat_writes,
 )
 from tests.unit.wheresat_candidates import attested
@@ -24,14 +24,15 @@ from tests.unit.wheresat_helpers import (
     DEFAULT_WINDOW,
     OLD_BASE,
     PARENT_HEAD,
-    PR_IDENTITY,
     PR_REPOSITORY,
     parent_pull_request,
 )
 
 if typ.TYPE_CHECKING:
-    from git_donkey.stack_record_ports import StackRecordReader
-    from git_donkey.stack_writes import StackRecordWriter
+    from git_donkey.stack_record_ports import (
+        StackRecordReader,
+        StackRecordRefresher,
+    )
     from git_donkey.wheresat_ports import WheresatGraph
 
 _BRANCH = "topic"
@@ -44,30 +45,23 @@ class _RefWriter:
     def __init__(self, *, cached: str | None = None) -> None:
         """Start with the configured cached commit, if any."""
         self.cached = cached
-        self.queried: list[str] = []
-        self.fetches: list[tuple[str, str, wheresat_refs.EvidenceRef, str | None]] = []
+        self.queried: list[wheresat_records.ParentPullRequest] = []
+        self.fetches: list[tuple[str, wheresat_records.ParentPullRequest]] = []
         self.retained: list[tuple[str, str]] = []
-        self.record_writes: list[tuple[stack_records.StackRecord, str | None]] = []
 
-    def commit_at(self, ref: str) -> str | None:
-        """Return the configured cached commit."""
-        self.queried.append(ref)
+    def cached_pull_request_head(
+        self, parent: wheresat_records.ParentPullRequest
+    ) -> str | None:
+        """Record a cache query and return the configured cached commit."""
+        self.queried.append(parent)
         return self.cached
 
-    def fetch_evidence(
-        self,
-        remote: str,
-        source_ref: str,
-        destination: wheresat_refs.EvidenceRef,
-        *,
-        expected: str | None = None,
-    ) -> str:
-        """Record one fetch and return the commit the caller expects."""
-        self.fetches.append((remote, source_ref, destination, expected))
-        if expected is None:
-            msg = "the fetch must be held to the reported head"
-            raise AssertionError(msg)
-        return expected
+    def fetch_pull_request_head(
+        self, remote: str, parent: wheresat_records.ParentPullRequest
+    ) -> wheresat_ports.PullRequestHeadFetch:
+        """Record one fetch and answer with the head the payload reports."""
+        self.fetches.append((remote, parent))
+        return wheresat_ports.PullRequestHeadFetch(commit=parent.head_sha)
 
     def retain_boundary(self, branch: str, commit: str) -> str:
         """Record one retention and return the durable ref it names."""
@@ -76,12 +70,6 @@ class _RefWriter:
 
     def release(self, op_id: str) -> None:
         """Record no release; these cases write no per-run refs."""
-
-    def write_record(
-        self, record: stack_records.StackRecord, expected_old: str | None
-    ) -> None:
-        """Record a direct ref-writer record write, which must not happen."""
-        self.record_writes.append((record, expected_old))
 
 
 class _Records:
@@ -181,8 +169,8 @@ def test_a_record_refresh_is_written_through_the_record_writer_port() -> None:
     record_writer = _RecordWriter()
     writes = wheresat_writes.WheresatWrites(
         context,
-        typ.cast("wheresat_refs.WheresatRefWriter", ref_writer),
-        typ.cast("StackRecordWriter", record_writer),
+        typ.cast("wheresat_ports.WheresatRefWriter", ref_writer),
+        typ.cast("StackRecordRefresher", record_writer),
     )
 
     result = writes.record(_established(), requested=True, expected=OLD_BASE)
@@ -201,9 +189,6 @@ def test_a_record_refresh_is_written_through_the_record_writer_port() -> None:
         )
     ], "the refresh is one compare-and-swap through the record writer port"
     assert not ref_writer.retained, "recording a stack record retains no boundary"
-    assert not ref_writer.record_writes, (
-        "the record refresh did not bypass the record writer port"
-    )
 
 
 def test_boundary_retention_is_written_through_the_ref_writer_port() -> None:
@@ -211,8 +196,8 @@ def test_boundary_retention_is_written_through_the_ref_writer_port() -> None:
     ref_writer = _RefWriter()
     writes = wheresat_writes.WheresatWrites(
         _context(reachable=False),
-        typ.cast("wheresat_refs.WheresatRefWriter", ref_writer),
-        typ.cast("StackRecordWriter", _RecordWriter()),
+        typ.cast("wheresat_ports.WheresatRefWriter", ref_writer),
+        typ.cast("StackRecordRefresher", _RecordWriter()),
     )
 
     retained = writes.retain(_established())
@@ -233,8 +218,8 @@ def test_a_reachable_boundary_does_not_reach_the_ref_writer_port() -> None:
     ref_writer = _RefWriter()
     writes = wheresat_writes.WheresatWrites(
         _context(reachable=True),
-        typ.cast("wheresat_refs.WheresatRefWriter", ref_writer),
-        typ.cast("StackRecordWriter", _RecordWriter()),
+        typ.cast("wheresat_ports.WheresatRefWriter", ref_writer),
+        typ.cast("StackRecordRefresher", _RecordWriter()),
     )
 
     retained = writes.retain(_established())
@@ -248,11 +233,10 @@ def test_a_reachable_boundary_does_not_reach_the_ref_writer_port() -> None:
 def test_fetch_parent_head_fetches_only_through_the_writer_port() -> None:
     """The parent-head fetch asks the writer port to cache the reported head."""
     parent = parent_pull_request(head_fetched_from=None)
-    destination = wheresat_refs.parent_head_ref(PR_IDENTITY)
     writer = _RefWriter()
 
     fetched = wheresat_parent_head.fetch_parent_head(
-        typ.cast("wheresat_refs.WheresatRefWriter", writer),
+        typ.cast("wheresat_ports.WheresatRefWriter", writer),
         parent,
         remote="origin",
         no_fetch=False,
@@ -263,10 +247,10 @@ def test_fetch_parent_head_fetches_only_through_the_writer_port() -> None:
     assert fetched.parent.head_fetched_from == PR_REPOSITORY, (
         "and names the repository the head was fetched from"
     )
-    assert writer.queried == [destination], "the cache ref is checked first"
-    assert writer.fetches == [
-        ("origin", f"refs/pull/{PR_IDENTITY.number}/head", destination, PARENT_HEAD)
-    ], "and the pull request's own ref is fetched through the port"
+    assert writer.queried == [parent], "the cache is checked for the parent first"
+    assert writer.fetches == [("origin", parent)], (
+        "and the pull request's head is fetched through the port"
+    )
 
 
 def test_a_cached_parent_head_uses_the_writer_port_without_fetching() -> None:
@@ -275,7 +259,7 @@ def test_a_cached_parent_head_uses_the_writer_port_without_fetching() -> None:
     writer = _RefWriter(cached=PARENT_HEAD)
 
     fetched = wheresat_parent_head.fetch_parent_head(
-        typ.cast("wheresat_refs.WheresatRefWriter", writer),
+        typ.cast("wheresat_ports.WheresatRefWriter", writer),
         parent,
         remote="origin",
         no_fetch=False,

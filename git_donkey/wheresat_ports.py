@@ -24,6 +24,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from git_donkey import stack_records
+    from git_donkey.stack_record_ports import RefName
     from git_donkey.wheresat_records import (
         Ancestry,
         ParentPullRequest,
@@ -57,11 +58,30 @@ class AssociationPage:
     truncated: bool
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class PullRequestHeadFetch:
+    """What fetching a pull request's head from one remote produced.
+
+    Parameters
+    ----------
+    commit : str | None
+        The head commit fetched from the first source that supplied one, or
+        ``None`` when no source supplied a commit.
+    failures : tuple[str, ...]
+        Each refusal or mismatch encountered while trying the sources, in the
+        order they were tried.
+
+    """
+
+    commit: str | None = None
+    failures: tuple[str, ...] = ()
+
+
 class WheresatGraph(typ.Protocol):
     """Read-only Git surface required to collect boundary evidence."""
 
-    def resolve(self, rev: str) -> str:
-        """Return the full commit object ID for a revision."""
+    def resolve(self, rev: str | RefName) -> str:
+        """Return the full commit object ID for a revision or ref identifier."""
 
     def is_ancestor(self, ancestor: str, descendant: str) -> Ancestry:
         """Answer one ancestry question, or report that Git could not."""
@@ -69,22 +89,22 @@ class WheresatGraph(typ.Protocol):
     def merge_bases(self, left: str, right: str) -> tuple[str, ...]:
         """Return every best common ancestor of two commits."""
 
-    def fork_point(self, upstream_ref: str, head: str) -> str | None:
+    def fork_point(self, upstream_ref: RefName, head: str) -> str | None:
         """Return the reflog-derived fork point, or None when unavailable."""
 
-    def ref_name(self, rev: str) -> str | None:
-        """Return the full ref path a revision names, or None when it names none."""
+    def ref_name(self, rev: str) -> RefName | None:
+        """Return the ref identifier a revision names, or None when it names none."""
 
-    def symbolic_ref(self, name: str) -> str | None:
+    def symbolic_ref(self, name: RefName) -> RefName | None:
         """Return what a symbolic ref points at, or None when it is not one."""
 
-    def local_branch_ref(self, branch: str) -> str:
-        """Return the full local ref path for a branch name."""
+    def local_branch_ref(self, branch: str) -> RefName:
+        """Return the opaque local branch ref identifier for a branch name."""
 
-    def remote_head_ref(self, remote: str) -> str:
-        """Return the symbolic default-branch alias for a remote."""
+    def remote_head_ref(self, remote: str) -> RefName:
+        """Return the opaque symbolic default-branch alias for a remote."""
 
-    def remote_tracking_ref(self, branch: str) -> str | None:
+    def remote_tracking_ref(self, branch: str) -> RefName | None:
         """Return the remote-tracking ref a branch names, or None when none does."""
 
     def history(self, rev: str, *, limit: int | None = None) -> tuple[str, ...]:
@@ -151,3 +171,42 @@ class WheresatGitHub(typ.Protocol):
         limit: int,
     ) -> AssociationPage:
         """Return the pull requests associated with a bounded set of commits."""
+
+
+class WheresatRefWriter(typ.Protocol):
+    """The ref-writing surface ``git wheresat`` reaches through a port.
+
+    The methods speak in domain terms: a parent pull request, a branch, and a
+    commit. How those map to cache refs, source refspecs, and durable refs is
+    the adapter's business, so the use cases that call them never hold Git ref
+    spelling.
+    """
+
+    def cached_pull_request_head(self, parent: ParentPullRequest) -> str | None:
+        """Return the cached head commit for ``parent``, or None when uncached.
+
+        Raises
+        ------
+        WheresatRefError
+            If the parent's head cannot be cached because its cache ref cannot
+            be named.
+
+        """
+
+    def fetch_pull_request_head(
+        self, remote: str, parent: ParentPullRequest
+    ) -> PullRequestHeadFetch:
+        """Fetch ``parent``'s head from ``remote`` into the durable cache ref.
+
+        The adapter tries the pull request's own ref and then its head branch,
+        holding each result to the head the payload reports. It returns the
+        commit it found and the failures it collected, without raising for a
+        source that refused; the use case decides what no head or another head
+        means.
+        """
+
+    def retain_boundary(self, branch: str, commit: str) -> str:
+        """Keep a durable ref for an otherwise unreachable boundary (INV-8)."""
+
+    def release(self, op_id: str) -> None:
+        """Delete a run's per-run namespace, and only that namespace."""

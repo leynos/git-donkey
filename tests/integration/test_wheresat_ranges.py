@@ -43,6 +43,7 @@ import typing as typ
 import pytest
 from git import GitCommandError, Repo
 
+from git_donkey.stack_record_ports import RefName
 from git_donkey.wheresat_errors import WheresatGraphError
 from git_donkey.wheresat_graph import GitWheresatGraph
 from git_donkey.wheresat_records import Ancestry
@@ -552,7 +553,10 @@ def test_a_shallow_clone_refuses_the_questions_it_cannot_answer(
     port = GitWheresatGraph(clone)
     for label, question in (
         ("merge bases", lambda: port.merge_bases(root_commit, tip)),
-        ("fork point", lambda: port.fork_point("refs/remotes/origin/old", tip)),
+        (
+            "fork point",
+            lambda: port.fork_point(RefName("refs/remotes/origin/old"), tip),
+        ),
         ("range", lambda: port.commits_in_range(root_commit, tip)),
     ):
         with pytest.raises(WheresatGraphError) as refusal:

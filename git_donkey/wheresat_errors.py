@@ -53,6 +53,18 @@ class WheresatGraphError(RuntimeError):
     """
 
 
+class WheresatRefError(RuntimeError):
+    """A ref Git would not fetch, retain, or release.
+
+    Raised for every way a write of the ref adapter can fail, so the run
+    reports that it could not complete rather than continuing with evidence it
+    does not have (INV-5). Record writes are not wrapped: they raise
+    :class:`git_donkey.stack_record_ports.StackRecordError` from the store that
+    owns their semantics.
+
+    """
+
+
 class ShallowHistoryError(WheresatGraphError):
     """A history question a graft makes unanswerable.
 
@@ -94,6 +106,16 @@ class WheresatUsageError(RuntimeError):
     run never became a question about a boundary, so it exits with the usage
     status and says what it was missing.
 
+    """
+
+
+class WheresatConfigurationError(WheresatUsageError):
+    """The repository configuration could not be read.
+
+    A configuration parse or read failure is a fault the command reports rather
+    than a pure "no remote configured" answer: reading the checkout's remotes
+    cannot distinguish a repository with none from one whose configuration
+    could not be parsed.
     """
 
 
@@ -198,6 +220,45 @@ class RevisionUnnameableError(WheresatRequestError):
         self.what = what
         self.detail = detail
         super().__init__(f"{what} could not be named: {detail}")
+
+
+class ExpectedOldRequiredError(WheresatUsageError):
+    """A record refresh was asked for without naming the value it replaces."""
+
+    def __init__(self, branch: str, anchor: str) -> None:
+        """Record the branch and the anchor commit already present."""
+        self.branch = branch
+        self.anchor = anchor
+        super().__init__(
+            f"the branch {branch!r} already has a stack record anchored at "
+            f"{anchor}, so an expected old object ID is required to replace it"
+        )
+
+
+class ExpectedOldWithoutAnchorError(WheresatUsageError):
+    """A record refresh named an expected old value for an absent anchor."""
+
+    def __init__(self, branch: str) -> None:
+        """Record the branch whose anchor is absent."""
+        self.branch = branch
+        super().__init__(
+            f"an expected old object ID was given, but the branch {branch!r} "
+            "has no stack-base ref; there is nothing to replace"
+        )
+
+
+class ExpectedOldMismatchError(WheresatUsageError):
+    """A record refresh named an expected old value the anchor disagrees with."""
+
+    def __init__(self, branch: str, anchor: str, expected: str) -> None:
+        """Record the branch, the observed anchor, and the named expectation."""
+        self.branch = branch
+        self.anchor = anchor
+        self.expected = expected
+        super().__init__(
+            f"the expected old object ID does not match: the branch "
+            f"{branch!r} holds {anchor}, not {expected}"
+        )
 
 
 class WheresatCredentialError(WheresatUsageError):
