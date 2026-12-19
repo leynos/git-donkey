@@ -219,8 +219,14 @@ invariants in the pure policy layer.
 `git-scratch` organizes task data under a repository sidecar. The module map is
 the canonical source for responsibilities and contract ownership:
 
-- `git_donkey.scratch` defines the Cyclopts commands and composes their JSON
-  reports, errors and structured observations.
+- `git_donkey.scratch` defines the Cyclopts commands and binds a lazy checkout
+  locator per invocation. Placement and provenance share the same checkout.
+- `git_donkey.scratch_render` shapes JSON reports and maps exceptions to
+  diagnostics, including recovery authorization guidance.
+- `git_donkey.scratch_observability` records bounded outcomes and measures
+  inspection and withdrawal duration.
+- `git_donkey.scratch_token` binds a confirmation to one physical task
+  location and the digest of the inspected contents.
 - `git_donkey.scratch_manifest` maps TOML records to the typed `Manifest`
   schema, validates schema shape, and preserves unknown fields during edits.
 - `git_donkey.scratch_policy` owns category and typed `Retention` values,

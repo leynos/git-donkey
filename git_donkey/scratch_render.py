@@ -1,0 +1,63 @@
+"""Project typed scratch results into the command's JSON vocabulary.
+
+Translate identifiers, retention instants and error classes at the CLI
+boundary. Creation reports expose selected fields from the installed
+manifest, leaving arbitrary owner metadata out of the stream.
+"""
+
+import datetime as dt
+from pathlib import Path
+
+from git import GitError
+
+from git_donkey.scratch_manifest import Manifest
+from git_donkey.scratch_review import RecoveryAuthorizationError
+from git_donkey.scratch_store import Task
+
+
+def _report(item: Task, data: Manifest) -> dict[str, object]:
+    """Return paths and retention details without exposing arbitrary metadata."""
+    return {
+        "sidecar": str(item.root),
+        "category": item.category.value,
+        "path": str(item.resolve_path()),
+        "manifest": str(item.resolve_path() / "scratch.toml"),
+        "retention": data["retention"],
+        "expires_at": data.get("expires_at"),
+    }
+
+
+def _project(root: Path, fields: list[tuple[str, object]]) -> dict[str, object]:
+    """Render category-qualified identifiers as absolute paths in JSON."""
+    result = dict(fields)
+    expiry = result.get("expires_at")
+    if isinstance(expiry, dt.datetime):
+        result["expires_at"] = expiry.isoformat()
+    if "identifier" in result:
+        result["path"] = str(root / str(result.pop("identifier")))
+    if "removed" in result:
+        result["removed"] = str(root / str(result["removed"]))
+    return result
+
+
+def _error_kind(exc: Exception) -> str:
+    """Keep stderr categories bounded across Git and filesystem providers."""
+    match exc:
+        case OSError():
+            return "io"
+        case GitError():
+            return "git"
+        case OverflowError():
+            return "overflow"
+        case _:
+            return "refusal"
+
+
+def _diagnostic(exc: Exception) -> dict[str, str]:
+    """Explain a domain refusal using the command's option spelling."""
+    message = (
+        "Recovery removal requires --authorize-recovery"
+        if isinstance(exc, RecoveryAuthorizationError)
+        else str(exc)
+    )
+    return {"error": message, "error_kind": _error_kind(exc)}

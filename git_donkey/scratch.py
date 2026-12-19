@@ -13,7 +13,6 @@ import datetime as dt
 import functools
 import getpass
 import json
-import logging
 import os
 import sys
 import typing as typ
@@ -22,31 +21,16 @@ from pathlib import Path
 from cyclopts import App, Parameter
 from git import GitError, Repo
 
-from git_donkey import observability
-from git_donkey.scratch_inspect import Inspection, classify, inspect_tree
+from git_donkey.scratch_inspect import classify
 from git_donkey.scratch_inventory import scan
-from git_donkey.scratch_manifest import Manifest
+from git_donkey.scratch_observability import _event, _inspect, _withdraw
 from git_donkey.scratch_policy import Category, Metadata
-from git_donkey.scratch_remove import withdraw
-from git_donkey.scratch_review import RecoveryAuthorizationError, Review
-from git_donkey.scratch_store import Runtime, Task, confirmation, locked, validated_root
+from git_donkey.scratch_render import _diagnostic, _project, _report
+from git_donkey.scratch_review import Review
+from git_donkey.scratch_store import Runtime, Task, locked, validated_root
+from git_donkey.scratch_token import confirmation
 
-_LOGGER = logging.getLogger(__name__)
-
-
-def _event(category: Category, result: str) -> None:
-    """Report the decision without exposing identifiers or credentials."""
-    _LOGGER.info(
-        "Scratch review",
-        extra={
-            "operation": "scratch_review",
-            "category": category.value,
-            "result": result,
-        },
-    )
-
-
-_app = App(name="git scratch", help="Manage scratch tasks and review retention.")
+type _Locator = cabc.Callable[[], Path]
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -74,57 +58,9 @@ class _Options:
 _OPTIONS = _Options()
 
 
-def _withdraw_event(result: str) -> None:
-    """Report a bounded removal outcome without logging filenames."""
-    _LOGGER.info(
-        "Scratch withdrawal", extra={"operation": "scratch_withdraw", "result": result}
-    )
-
-
-def _withdraw(
-    path: Path, reviewed: Inspection, inspect: cabc.Callable[[Path], Inspection]
-) -> None:
-    """Time the filesystem command at the composition boundary."""
-    with observability.get_recorder().span("scratch_withdraw"):
-        withdraw(path, reviewed, inspect, _withdraw_event)
-
-
 def _process_context() -> tuple[Path, int]:
     """Select the local process table and current account for this command."""
     return Path("/proc"), os.getuid()
-
-
-def _inspect(
-    path: Path, *, procfs: Path, uid: int, reviewed_pids: tuple[int, ...]
-) -> Inspection:
-    """Record inspection duration independently of the read adapter."""
-    with observability.get_recorder().span("scratch_inspect"):
-        return inspect_tree(path, procfs=procfs, uid=uid, reviewed_pids=reviewed_pids)
-
-
-def _report(item: Task, data: Manifest) -> dict[str, object]:
-    """Return paths and retention details without exposing arbitrary metadata."""
-    return {
-        "sidecar": str(item.root),
-        "category": item.category.value,
-        "path": str(item.resolve_path()),
-        "manifest": str(item.resolve_path() / "scratch.toml"),
-        "retention": data["retention"],
-        "expires_at": data.get("expires_at"),
-    }
-
-
-def _project(root: Path, fields: list[tuple[str, object]]) -> dict[str, object]:
-    """Render category-qualified identifiers as absolute paths in JSON."""
-    result = dict(fields)
-    expiry = result.get("expires_at")
-    if isinstance(expiry, dt.datetime):
-        result["expires_at"] = expiry.isoformat()
-    if "identifier" in result:
-        result["path"] = str(root / str(result.pop("identifier")))
-    if "removed" in result:
-        result["removed"] = str(root / str(result["removed"]))
-    return result
 
 
 def _checkout() -> Path:
@@ -138,9 +74,9 @@ def _checkout() -> Path:
         return Path(repo.working_tree_dir).resolve()
 
 
-def _root(root: Path | None) -> Path:
+def _root(root: Path | None, locate: _Locator) -> Path:
     """Default to a sibling of the checkout and never traverse a linked root."""
-    path = root.absolute() if root else Path(f"{_checkout()}.scratch")
+    path = root.absolute() if root else Path(f"{locate()}.scratch")
     return validated_root(path)
 
 
@@ -156,19 +92,6 @@ def _runtime(reviewed_pids: tuple[int, ...] = ()) -> Runtime:
     )
 
 
-@_app.command(name="create")
-def _create(
-    category: Category,
-    task: str,
-    *,
-    root: Path | None = None,
-    options: typ.Annotated[_Options, Parameter(name="*")] = _OPTIONS,
-) -> None:
-    """Create a task with --purpose and report expiry (default 48 hours)."""
-    item = Task(_root(root), category, task, _runtime())
-    print(json.dumps(_report(item, item.create(options.edits(), _checkout()))))
-
-
 @dataclasses.dataclass(frozen=True, slots=True)
 class _Migration(_Options):
     """Include the sidecar override with creation metadata."""
@@ -178,20 +101,6 @@ class _Migration(_Options):
 
 
 _MIGRATION_DEFAULT = _Migration()
-
-
-@_app.command(name="migrate")
-def _migrate(
-    category: Category,
-    task: str,
-    source: Path,
-    *,
-    options: typ.Annotated[_Migration, Parameter(name="*")] = _MIGRATION_DEFAULT,
-) -> None:
-    """Move one inactive file or directory into a new task."""
-    item = Task(_root(options.root), category, task, _runtime(options.reviewed_pid))
-    manifest = item.create(options.edits(), _checkout(), source.absolute())
-    print(json.dumps(_report(item, manifest)))
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -204,41 +113,12 @@ class _Update(_Migration):
 _UPDATE_DEFAULT = _Update()
 
 
-@_app.command(name="update")
-def _update(
-    category: Category,
-    task: str,
-    *,
-    options: typ.Annotated[_Update, Parameter(name="*")] = _UPDATE_DEFAULT,
-) -> None:
-    """Edit a task or promote it with --to CATEGORY."""
-    item = Task(_root(options.root), category, task, _runtime(options.reviewed_pid))
-    manifest = item.update(options.edits(), options.to)
-    target = dataclasses.replace(item, category=options.to or category)
-    print(json.dumps(_report(target, manifest)))
-
-
-@_app.command(name="inventory")
 def _inventory(directory: Path) -> None:
     """Classify the immediate children of a directory before migration."""
     print(
         json.dumps({
             str(p): classify(p) for p in sorted(directory.absolute().iterdir())
         })
-    )
-
-
-@_app.command(name="audit")
-def _audit(*, root: Path | None = None) -> None:
-    """Inventory task retention and report all unclassified items."""
-    sidecar = _root(root)
-    inventory = scan(sidecar, _runtime())
-    print(
-        json.dumps(
-            dataclasses.asdict(
-                inventory, dict_factory=functools.partial(_project, sidecar)
-            )
-        )
     )
 
 
@@ -255,46 +135,132 @@ class _Review:
 _REVIEW_DEFAULT = _Review()
 
 
-@_app.command(name="clean")
-def _clean(
-    category: Category,
-    task: str,
-    *,
-    options: typ.Annotated[_Review, Parameter(name="*")] = _REVIEW_DEFAULT,
-) -> None:
-    """Preview removal, or attest inactivity and release using --confirm TOKEN."""
-    item = Task(_root(options.root), category, task, _runtime(options.reviewed_pid))
-    service = Review(
-        functools.partial(scan, runtime=item.runtime),
-        item.runtime.now,
-        item.runtime.inspect,
-        locked,
-        _withdraw,
-        _event,
-        confirmation,
-    )
-    if options.confirm is None:
-        result = service.preview(item)
-    else:
-        result = service.remove(
-            item, options.confirm, authorize_recovery=options.authorize_recovery
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Commands:
+    """Bind the checkout locator outside the Cyclopts argument surface."""
+
+    locate: _Locator
+
+    def _create(
+        self,
+        category: Category,
+        task: str,
+        *,
+        root: Path | None = None,
+        options: typ.Annotated[_Options, Parameter(name="*")] = _OPTIONS,
+    ) -> None:
+        """Create a task with --purpose and report expiry (default 48 hours)."""
+        item = Task(_root(root, self.locate), category, task, _runtime())
+        print(json.dumps(_report(item, item.create(options.edits(), self.locate()))))
+
+    def _migrate(
+        self,
+        category: Category,
+        task: str,
+        source: Path,
+        *,
+        options: typ.Annotated[_Migration, Parameter(name="*")] = _MIGRATION_DEFAULT,
+    ) -> None:
+        """Move one inactive file or directory into a new task."""
+        item = Task(
+            _root(options.root, self.locate),
+            category,
+            task,
+            _runtime(options.reviewed_pid),
         )
-    print(
-        json.dumps(
-            dataclasses.asdict(
-                result, dict_factory=functools.partial(_project, item.root)
+        manifest = item.create(options.edits(), self.locate(), source.absolute())
+        print(json.dumps(_report(item, manifest)))
+
+    def _update(
+        self,
+        category: Category,
+        task: str,
+        *,
+        options: typ.Annotated[_Update, Parameter(name="*")] = _UPDATE_DEFAULT,
+    ) -> None:
+        """Edit a task or promote it with --to CATEGORY."""
+        item = Task(
+            _root(options.root, self.locate),
+            category,
+            task,
+            _runtime(options.reviewed_pid),
+        )
+        manifest = item.update(options.edits(), options.to)
+        target = dataclasses.replace(item, category=options.to or category)
+        print(json.dumps(_report(target, manifest)))
+
+    def _audit(self, *, root: Path | None = None) -> None:
+        """Inventory task retention and report all unclassified items."""
+        sidecar = _root(root, self.locate)
+        inventory = scan(sidecar, _runtime())
+        print(
+            json.dumps(
+                dataclasses.asdict(
+                    inventory, dict_factory=functools.partial(_project, sidecar)
+                )
             )
         )
-    )
+
+    def _clean(
+        self,
+        category: Category,
+        task: str,
+        *,
+        options: typ.Annotated[_Review, Parameter(name="*")] = _REVIEW_DEFAULT,
+    ) -> None:
+        """Preview removal, or attest inactivity and release using --confirm TOKEN."""
+        item = Task(
+            _root(options.root, self.locate),
+            category,
+            task,
+            _runtime(options.reviewed_pid),
+        )
+        service = Review(
+            functools.partial(scan, runtime=item.runtime),
+            item.runtime.now,
+            item.runtime.inspect,
+            locked,
+            _withdraw,
+            _event,
+            confirmation,
+        )
+        if options.confirm is None:
+            result = service.preview(item)
+        else:
+            result = service.remove(
+                item, options.confirm, authorize_recovery=options.authorize_recovery
+            )
+        print(
+            json.dumps(
+                dataclasses.asdict(
+                    result, dict_factory=functools.partial(_project, item.root)
+                )
+            )
+        )
 
 
-def main(tokens: list[str] | None = None) -> None:
+def _commands(locate: _Locator) -> App:
+    """Share one lazy checkout lookup within this invocation only."""
+    app = App(name="git scratch", help="Manage scratch tasks and review retention.")
+    commands = _Commands(functools.cache(locate))
+    app.command(commands._create, name="create")
+    app.command(commands._migrate, name="migrate")
+    app.command(commands._update, name="update")
+    app.command(_inventory, name="inventory")
+    app.command(commands._audit, name="audit")
+    app.command(commands._clean, name="clean")
+    return app
+
+
+def main(tokens: list[str] | None = None, *, locate: _Locator | None = None) -> None:
     """Run the scratch command and emit one JSON report.
 
     Parameters
     ----------
     tokens : list of str, optional
         Arguments after the executable, defaulting to the process arguments.
+    locate : callable, optional
+        Supply the checkout path instead of consulting WORKTREE_PATH or Git.
 
     Raises
     ------
@@ -302,26 +268,8 @@ def main(tokens: list[str] | None = None) -> None:
         If parsing fails or the operation cannot complete safely.
     """
     try:
-        _app(tokens, result_action="return_value")
+        app = _commands(_checkout if locate is None else locate)
+        app(tokens, result_action="return_value")
     except (OSError, ValueError, GitError, OverflowError) as exc:
-        kind = _error_kind(exc)
-        message = (
-            "Recovery removal requires --authorize-recovery"
-            if isinstance(exc, RecoveryAuthorizationError)
-            else str(exc)
-        )
-        print(json.dumps({"error": message, "error_kind": kind}), file=sys.stderr)
+        print(json.dumps(_diagnostic(exc)), file=sys.stderr)
         raise SystemExit(1) from exc
-
-
-def _error_kind(exc: Exception) -> str:
-    """Keep stderr categories bounded across Git and filesystem providers."""
-    match exc:
-        case OSError():
-            return "io"
-        case GitError():
-            return "git"
-        case OverflowError():
-            return "overflow"
-        case _:
-            return "refusal"
