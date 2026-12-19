@@ -10709,3 +10709,81 @@ native-stack regression, the Domain Architecture repair, and the invalid-remote
 fix addressed in source. Hosted `lint-test`, `build-dist`, CodeScene, and Gecko
 passed on `a6ae81b`; the saved pre-merge rows remain stale until refreshed on
 the final head.
+
+### Formal-review remediation, round six (2026-12-19)
+
+Formal review `6421119752` at `7a9e597` returned `CHANGES_REQUESTED` with three
+inline findings and three failed pre-merge rows (Testing (Overall) and Unit
+Architecture errors, Domain Architecture warning). All three inline findings
+were reproduced and fixed, and the pre-merge concerns were addressed in source
+and tests.
+
+- **Merge-listing faults carry evidence tier.** A merge listing that Git cannot
+  answer is a fault whose weight follows the candidate that named its commit.
+  `wheresat_faults.strongest_tier()` computes the strongest tier among the
+  evidence kinds naming a commit; `wheresat_facts._merge_answers` records each
+  fault with that tier, so a fault from an inferred-only candidate cannot
+  overturn an attested boundary while one from an attested candidate still
+  forces an indeterminate answer. The cases live in
+  `tests/unit/test_wheresat_facts_merge_faults.py` and cover the inferred-only,
+  attested, and mixed-kind cases.
+- **Remote-tracking ref to a missing commit is a fault.** When resolving a
+  remote-tracking candidate fails, `wheresat_remote_tracking` now checks with
+  `rev-parse --verify --quiet --end-of-options` whether the ref exists. A ref
+  that exists but names a missing commit raises `WheresatGraphError`; only an
+  absent ref remains a negative answer. The integration regression
+  `test_a_ref_naming_a_missing_commit_is_a_fault_not_an_absence` covers it.
+- **Fixture-owned repositories in request tests.**
+  `tests/unit/test_wheresat_request.py` now builds each repository through a
+  `_Repos` factory owned by a yielding `repos` fixture, whose teardown closes
+  every opened repository even after a failed assertion.
+- **Write unit through injected ports.** `wheresat.WheresatWrites` is now a
+  thin facade over injected `WheresatRefWriter` and `StackRecordWriter` ports.
+  Record refresh, boundary retention, parent-head fetching, and write tracing
+  live in `wheresat_record_refresh`, `wheresat_boundary_retention`,
+  `wheresat_parent_head`, and `wheresat_write_trace`; the orchestrator builds
+  concrete writers only on write paths and passes them in.
+  `tests/unit/test_wheresat_writes.py` drives those paths through recording
+  doubles. `wheresat_parent_head.fetch_parent_head` takes the writer port and
+  remote name instead of a bare repository.
+- **Orchestrator split and visible side effects.** Credential and opener
+  selection and repository discovery moved to `wheresat_environment`; rendered
+  assessment and failure writing moved to `wheresat_output`, with presentation
+  settings grouped in `OutputStyle`. `run_git_wheresat` remains the edge that
+  composes the run and returns the exit code, and its docstrings name the
+  write-capable paths.
+- **GitHub adapter split and explicit cache.** HTTP transport, credentials,
+  timeout and network budget moved to `wheresat_github_transport`; the
+  commit-to-pull-request search moved to `wheresat_github_search`.
+  `ApiWheresatGitHub` keeps an explicit, replaceable `PayloadCache` field. The
+  domain clamps the association search limit and passes it through the port;
+  the adapter applies that bound and the network budget, and the search
+  receives already-bounded commits and a deadline, removing the adapter's
+  duplicate search ceiling.
+- **Pure ports and domain vocabulary.** `git_donkey/wheresat_ports.py` is a
+  pure module holding the `WheresatGraph`, `WheresatCheckout`, and
+  `WheresatGitHub` protocols and `AssociationPage`; adapters implement them and
+  domain modules import only the ports. It is listed in `_PURE_MODULES`. Domain
+  failure kinds are now `graph_read_failed` and `forge_read_failed`, mapped to
+  the observability labels at the command edge; `failure_line()` moved to the
+  Git adapter module `wheresat_git_failures`. The `stack_records` docstring no
+  longer carries Git ref-path or `git branch -m` prose.
+- **Testing strengthening.** `tests/unit/test_stack_record_faults.py` asserts
+  every `refusal_kind` mapping including `None` and both `git_failure` paths.
+  `tests/unit/test_cli_helpers.py` covers `_print_error` with and without the
+  donkey emoji. The warnings snapshot test now also makes structural assertions
+  about the warning section. `wheresat_facts` merge-fault tests moved to their
+  own module so the facts module stays within the line limit.
+- **Lint compliance.** The df12 Pylint rules were cleared without
+  suppressions: `PayloadCache.get` handles absence explicitly, the adapter's
+  association method composes the bound and search, test doubles record calls
+  rather than return a bare attribute, assertions carry failure messages, and
+  the warning test uses structural line assertions beside the snapshot.
+- **Validation.** The full sequential commit gates pass on CPython 3.13.13
+  (`UV_PYTHON=3.13`): `make build`, `make check-fmt` (312 Python files and 32
+  Markdown files unchanged), `make spelling` (`typos.toml` current),
+  `make markdownlint` (32 files, 0 issues), `make nixie` (all diagrams),
+  `make test-workflow-contracts`, `make lint` (interrogate 100.0%, pyscn clean,
+  Pylint 10.00/10 on both configs, ambrleaks clean, skylos gate passed),
+  `make typecheck` (`ty` 0.0.79, all checks passed), `make test` (2041 passed,
+  48 snapshots), and `make crosshair` (9 conditions confirmed over all paths).

@@ -25,8 +25,8 @@ from git_donkey import (
     stack_record_git,
     stack_record_ports,
     stack_records,
-    wheresat_graph,
     wheresat_heads,
+    wheresat_ports,
 )
 from git_donkey.wheresat_errors import WheresatGraphError
 from git_donkey.wheresat_records import Ancestry
@@ -194,7 +194,7 @@ def _head(
     """Return what the ladder makes of a child whose record names ``parent``."""
     return wheresat_heads.parent_head(
         # The double answers only the three reads this ladder's local rungs put.
-        typ.cast("wheresat_graph.WheresatGraph", graph),
+        typ.cast("wheresat_ports.WheresatGraph", graph),
         typ.cast("stack_record_ports.StackRecordReader", records),
         _record(parent, base),
     )

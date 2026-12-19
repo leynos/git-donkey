@@ -242,6 +242,36 @@ def test_the_remote_refs_are_asked_in_git_s_configuration_order(
     ), "the remotes are asked in the order the repository configures them"
 
 
+def test_a_ref_naming_a_missing_commit_is_a_fault_not_an_absence(
+    tmp_path: Path,
+) -> None:
+    """A ref file that names an object Git does not have is a fault.
+
+    Git's quiet commit resolution answers status 1 both when no ref exists and
+    when the ref names a commit the repository lacks. Only the first is an
+    absence; reading the second as "no such ref" would report a missing parent
+    as a negative answer instead of the unreadable evidence it is (INV-5).
+    """
+    local_path, _remote_path = _setup_repo(tmp_path)
+    repo = Repo(local_path)
+    branch = "dangling"
+    ref = f"refs/remotes/origin/{branch}"
+    missing = "4" * 40
+    ref_path = Path(repo.git_dir) / ref
+    ref_path.parent.mkdir(parents=True, exist_ok=True)
+    ref_path.write_text(f"{missing}\n", encoding="utf-8")
+
+    with pytest.raises(WheresatGraphError) as refusal:
+        GitWheresatGraph(repo).remote_tracking_ref(branch)
+
+    assert ref in str(refusal.value), (
+        f"the refusal names the ref whose commit is missing, got: {refusal.value}"
+    )
+    assert "cannot read" in str(refusal.value), (
+        f"the refusal says the ref cannot be read as a commit: {refusal.value}"
+    )
+
+
 def test_a_ref_git_cannot_read_is_a_fault_and_not_an_absence(
     tracking: _Tracking,
 ) -> None:

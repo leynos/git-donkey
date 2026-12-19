@@ -84,7 +84,7 @@ def unranked(reasons: cabc.Iterable[str]) -> tuple[Fault, ...]:
         One untiered fault per prose reason.
 
     """
-    return tuple(Fault(reason, "git_command_error") for reason in reasons)
+    return tuple(Fault(reason, "graph_read_failed") for reason in reasons)
 
 
 def record_fault(reason: str) -> Fault:
@@ -105,6 +105,28 @@ def record_fault(reason: str) -> Fault:
         "stack_record_malformed",
         tier=TIERS[EvidenceKind.STACK_RECORD_BIRTH],
     )
+
+
+def strongest_tier(kinds: cabc.Iterable[EvidenceKind]) -> EvidenceTier:
+    """Return the strongest tier among the evidence ``kinds`` name.
+
+    When one commit carries candidates of more than one kind, the fault that
+    could have named it is weighed by the strongest evidence the commit could
+    have supplied: a source that might have attested that commit is not made
+    weaker because an inferred source happened to name it too.
+
+    Parameters
+    ----------
+    kinds : collections.abc.Iterable[EvidenceKind]
+        The evidence kinds that named one commit.
+
+    Returns
+    -------
+    EvidenceTier
+        The tier of the strongest of them.
+
+    """
+    return min((TIERS[kind] for kind in kinds), key=_RANK.__getitem__)
 
 
 def weakest_tier(kinds: cabc.Iterable[EvidenceKind]) -> EvidenceTier:

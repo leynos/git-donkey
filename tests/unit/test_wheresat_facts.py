@@ -45,6 +45,7 @@ from git_donkey import (
     wheresat_records,
 )
 from git_donkey.wheresat_errors import WheresatGraphError
+from git_donkey.wheresat_faults import Fault
 from git_donkey.wheresat_heads import ParentHead
 from git_donkey.wheresat_records import (
     AttestedCandidate,
@@ -55,12 +56,17 @@ from git_donkey.wheresat_records import (
     range_key,
 )
 from tests import git_repo_helpers
-from tests.unit.wheresat_helpers import DEFAULT_WINDOW, parent_pull_request
+from tests.unit.wheresat_helpers import (
+    DEFAULT_WINDOW,
+    parent_pull_request,
+)
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from git import Repo
+
+    from git_donkey import wheresat_ports
 
 _CHILD: typ.Final = "child"
 """Branch the run is asked about, which is where the test's commits are made."""
@@ -79,6 +85,12 @@ _THREE_COMMITS: typ.Final = 3
 
 _PREFIX_LISTING_CALL: typ.Final = 2
 """Call number of the prefix scan's unfiltered range listing."""
+
+
+def _fault_text(fault: Fault | str) -> str:
+    """Return the reason a facts fault reports."""
+    return fault.reason if isinstance(fault, Fault) else fault
+
 
 _PARENT_FILE: typ.Final = "parent.txt"
 """File the parent commits and the squash merge lands."""
@@ -309,7 +321,7 @@ def _collected(
             ),
             target_ref=None,
             parent=parent,
-            graph=typ.cast("wheresat_graph.WheresatGraph", port),
+            graph=typ.cast("wheresat_ports.WheresatGraph", port),
             records=stack_store.GitStackRecordReader(shape.repo),
             parent_head=head,
         ),
@@ -343,7 +355,7 @@ def _facts(
 class _FailingPrefixListing:
     """Graph double whose second unfiltered range listing fails."""
 
-    def __init__(self, inner: wheresat_graph.WheresatGraph) -> None:
+    def __init__(self, inner: wheresat_ports.WheresatGraph) -> None:
         """Wrap ``inner`` and count its unfiltered range listings."""
         self._inner = inner
         self._unfiltered = 0
@@ -489,9 +501,9 @@ def test_a_prefix_listing_fault_is_reported_while_the_range_stays_unscanned(
 
     collected = _collected(failing, candidate=shape.boundary, child_tip=tip)
 
-    assert any("prefix listing failed" in fault for fault in collected.faults), (
-        f"the failed prefix listing must be reported, got: {collected.faults}"
-    )
+    assert any(
+        "prefix listing failed" in _fault_text(fault) for fault in collected.faults
+    ), f"the failed prefix listing must be reported, got: {collected.faults}"
     assert range_key(shape.boundary, tip) not in collected.facts.prefix_patches, (
         "a range whose prefix listing failed is not recorded as scanned"
     )

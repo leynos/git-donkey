@@ -28,7 +28,7 @@ from tests.unit.wheresat_parents_history import History
 from tests.unit.wheresat_parents_record import Records
 
 if typ.TYPE_CHECKING:
-    from git_donkey import stack_records, wheresat_graph
+    from git_donkey import stack_records, wheresat_ports
     from tests.unit.wheresat_parents_forge import Opener
 
 
@@ -119,7 +119,7 @@ class Run:
 
         """
         return parents.LadderReads(
-            graph=typ.cast("wheresat_graph.WheresatGraph", self.history),
+            graph=typ.cast("wheresat_ports.WheresatGraph", self.history),
             records=typ.cast("stack_record_ports.StackRecordReader", self.records),
             opener=self.opener,
         )

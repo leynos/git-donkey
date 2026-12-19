@@ -38,7 +38,13 @@ import typing as typ
 import pytest
 from git import Repo
 
-from git_donkey import observability, stack_records, wheresat_refs, wheresat_writes
+from git_donkey import (
+    observability,
+    stack_records,
+    wheresat_parent_head,
+    wheresat_refs,
+    wheresat_remotes,
+)
 from tests import git_repo_helpers
 from tests.unit.wheresat_helpers import (
     PR_IDENTITY,
@@ -121,9 +127,13 @@ def _cache_ref(repo: Repo) -> str | None:
 
 def _fetch(
     repo: Repo, parent: ParentPullRequest, *, no_fetch: bool = False
-) -> wheresat_writes.ParentHeadFetch:
+) -> wheresat_parent_head.ParentHeadFetch:
     """Fetch the head of ``parent`` from ``repo``, or report why there is none."""
-    return wheresat_writes.fetch_parent_head(repo, parent, no_fetch=no_fetch)
+    writer = wheresat_refs.GitWheresatRefWriter(repo)
+    remote = wheresat_remotes.named_remote(repo, parent.head_repository)
+    return wheresat_parent_head.fetch_parent_head(
+        writer, parent, remote=remote, no_fetch=no_fetch
+    )
 
 
 def test_a_second_run_answers_from_the_cache_with_nothing_left_to_fetch_from(

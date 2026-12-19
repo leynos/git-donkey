@@ -23,7 +23,8 @@ from pathlib import Path
 from git import InvalidGitRepositoryError, NoSuchPathError, Repo
 
 from git_donkey._constants import GIT_ANSWERED_YES, OFFLINE_GIT_ENV
-from git_donkey.wheresat_errors import WheresatGraphError, failure_line
+from git_donkey.wheresat_errors import WheresatGraphError
+from git_donkey.wheresat_git_failures import failure_line
 from git_donkey.wheresat_records import GitOperation, WorktreeState
 
 if typ.TYPE_CHECKING:

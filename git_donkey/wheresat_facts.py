@@ -28,13 +28,18 @@ import typing as typ
 from git_donkey.wheresat_collect import (
     CollectedEvidence,
     CollectionContext,
-    Fault,
     ask,
+)
+from git_donkey.wheresat_faults import (
+    Fault,
+    strongest_tier,
 )
 from git_donkey.wheresat_patches import _patch_answers
 from git_donkey.wheresat_records import (
     Ancestry,
     CommitRange,
+    EvidenceKind,
+    EvidenceTier,
     GraphFacts,
     is_record_kind,
     range_key,
@@ -49,7 +54,7 @@ class CollectedFacts:
     """The graph answers the gates read, and the questions that failed."""
 
     facts: GraphFacts
-    faults: tuple[str, ...] = ()
+    faults: tuple[Fault | str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -80,7 +85,7 @@ class _MergeAnswers:
     """The merge commits in each replay range, and the ranges not read."""
 
     answers: cabc.Mapping[str, tuple[str, ...]]
-    faults: tuple[str, ...] = ()
+    faults: tuple[Fault | str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -182,15 +187,15 @@ def _merge_answers(
     """
     child_tip = context.request.child_tip
     answers: dict[str, tuple[str, ...]] = {}
-    faults: list[str] = []
-    for commit in _commits(evidence):
+    faults: list[Fault | str] = []
+    for commit, tier in _tiered_commits(evidence):
         key = range_key(commit, child_tip)
         answer, fault = ask(
             f"cannot list the merges {key}",
             functools.partial(context.graph.merge_commits_in_range, commit, child_tip),
         )
         if fault is not None:
-            faults.append(fault.reason)
+            faults.append(Fault(fault.reason, fault.error_kind, tier=tier))
         else:
             answers[key] = tuple(answer or ())
     return _MergeAnswers(answers=answers, faults=tuple(faults))
@@ -554,7 +559,28 @@ def _ancestry_pairs(
 
 def _commits(evidence: CollectedEvidence) -> tuple[str, ...]:
     """Return the distinct commits the candidates name, in evidence order."""
-    return tuple(dict.fromkeys(one.commit for one in evidence.candidates))
+    return tuple(commit for commit, _ in _tiered_commits(evidence))
+
+
+def _tiered_commits(
+    evidence: CollectedEvidence,
+) -> tuple[tuple[str, EvidenceTier], ...]:
+    """Return each distinct candidate commit and the strongest tier naming it.
+
+    A commit named by several candidate kinds carries the strongest tier among
+    them, because a merge-listing fault on that commit could have carried the
+    strongest evidence any of its candidates supplied.
+
+    Returns
+    -------
+    tuple[tuple[str, EvidenceTier], ...]
+        Each distinct candidate commit and its strongest evidence tier, in
+        evidence order.
+    """
+    kinds: dict[str, list[EvidenceKind]] = {}
+    for one in evidence.candidates:
+        kinds.setdefault(one.commit, []).append(one.kind)
+    return tuple((commit, strongest_tier(found)) for commit, found in kinds.items())
 
 
 def _subtraction(context: CollectionContext, evidence: CollectedEvidence) -> str | None:

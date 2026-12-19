@@ -19,11 +19,8 @@ from __future__ import annotations
 import typing as typ
 
 from git_donkey._constants import GIT_ANSWERED_YES, OFFLINE_GIT_ENV
-from git_donkey.wheresat_errors import (
-    ShallowHistoryError,
-    WheresatGraphError,
-    failure_line,
-)
+from git_donkey.wheresat_errors import ShallowHistoryError, WheresatGraphError
+from git_donkey.wheresat_git_failures import failure_line
 from git_donkey.wheresat_shallowness import is_shallow, shallow_refusal
 
 if typ.TYPE_CHECKING:

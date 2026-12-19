@@ -21,7 +21,7 @@ from git_donkey.wheresat_ladder import (
 )
 
 if typ.TYPE_CHECKING:
-    from git_donkey.wheresat_github import WheresatGitHub
+    from git_donkey.wheresat_ports import WheresatGitHub
     from git_donkey.wheresat_records import ParentPullRequest
 
 
@@ -63,7 +63,7 @@ def claimed_parent(
     except WheresatGitHubError as exc:
         return faulted(
             f"the body of {identity_text(child.identity)} could not be read: {exc}",
-            "github_api_error",
+            "forge_read_failed",
         )
     claim = wheresat_shared_record.parse_shared_record(body)
     match claim:

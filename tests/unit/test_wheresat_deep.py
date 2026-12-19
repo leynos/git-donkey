@@ -35,7 +35,7 @@ from git_donkey.wheresat_records import EvidenceKind
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from git_donkey.wheresat_graph import WheresatGraph
+    from git_donkey.wheresat_ports import WheresatGraph
 
 # The target the run is replaying onto, the newest three commits of its
 # history, and the two child commits the cases compare against them. Every

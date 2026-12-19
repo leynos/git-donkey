@@ -475,7 +475,8 @@ branch's parent and replay boundary. Its modules are split by direction:
   earlier tombstone is retained under a generation-qualified ref before the
   primary ref is replaced or retired. `git donkey` creates records at birth,
   `git plonk --hard` preserves and clears them, and `git wheresat --record`
-  refreshes an existing record through `wheresat_refs.GitWheresatRefWriter`.
+  refreshes an existing record through an injected `StackRecordWriter`, while
+  the orchestrator builds the concrete writers only on write paths.
 - `git_donkey.stack_record_lock` owns the advisory lock the writers hold,
   placed in the repository's common directory so every linked worktree contends
   for the same lock. Every module that mutates a record acquires it through

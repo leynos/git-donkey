@@ -27,7 +27,8 @@ import typing as typ
 from git.compat import defenc
 
 from git_donkey._constants import GIT_ANSWERED_YES, OFFLINE_GIT_ENV
-from git_donkey.wheresat_errors import WheresatGraphError, failure_line
+from git_donkey.wheresat_errors import WheresatGraphError
+from git_donkey.wheresat_git_failures import failure_line
 from git_donkey.wheresat_records import PathChange
 
 if typ.TYPE_CHECKING:

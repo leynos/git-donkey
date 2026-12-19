@@ -19,16 +19,6 @@ if typ.TYPE_CHECKING:
     from git import Repo
 
 
-class WheresatCheckout(typ.Protocol):
-    """Read-only surface for the checkout's branch and configured remotes."""
-
-    def checked_out_branch(self) -> str | None:
-        """Return the branch ``HEAD`` names, or ``None`` when detached."""
-
-    def configured_remotes(self) -> tuple[str, ...]:
-        """Return configured remote names in configuration order."""
-
-
 @dataclasses.dataclass(frozen=True, slots=True)
 class GitWheresatCheckout:
     """Git-backed reads of the checkout's ``HEAD`` and configured remotes.

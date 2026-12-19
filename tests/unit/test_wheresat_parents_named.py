@@ -169,7 +169,7 @@ def test_a_forge_that_will_not_answer_is_a_fault() -> None:
     )
 
     assert identified.parent is None, "a fault is never read as a parent"
-    assert identified.error_kind == "github_api_error", (
+    assert identified.error_kind == "forge_read_failed", (
         "a transport failure is the GitHub class of fault"
     )
     assert identified.outcome == "unavailable", (

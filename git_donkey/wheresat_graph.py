@@ -53,11 +53,8 @@ from git_donkey._constants import (
     REF_NAME_FORMAT,
     WHERESAT_OPERATION_NAMESPACE,
 )
-from git_donkey.wheresat_errors import (
-    ShallowHistoryError,
-    WheresatGraphError,
-    failure_line,
-)
+from git_donkey.wheresat_errors import ShallowHistoryError, WheresatGraphError
+from git_donkey.wheresat_git_failures import failure_line
 from git_donkey.wheresat_merges import merge_commits_in_range
 from git_donkey.wheresat_records import Ancestry, PathChange, WorktreeState
 from git_donkey.wheresat_remote_tracking import remote_tracking_ref
@@ -73,83 +70,6 @@ _PER_RUN_NAMESPACE: typ.Final = f"{WHERESAT_OPERATION_NAMESPACE}/"
 No console run creates one: the fetch this command performs writes the durable
 cache ref, so nothing a run does puts a commit under this namespace.
 """
-
-
-class WheresatGraph(typ.Protocol):
-    """Read-only Git surface required to collect boundary evidence."""
-
-    def resolve(self, rev: str) -> str:
-        """Return the full commit object ID for a revision."""
-
-    def is_ancestor(self, ancestor: str, descendant: str) -> Ancestry:
-        """Answer one ancestry question, or report that Git could not."""
-
-    def merge_bases(self, left: str, right: str) -> tuple[str, ...]:
-        """Return every best common ancestor of two commits."""
-
-    def fork_point(self, upstream_ref: str, head: str) -> str | None:
-        """Return the reflog-derived fork point, or None when unavailable."""
-
-    def ref_name(self, rev: str) -> str | None:
-        """Return the full ref path a revision names, or None when it names none."""
-
-    def symbolic_ref(self, name: str) -> str | None:
-        """Return what a symbolic ref points at, or None when it is not one."""
-
-    def local_branch_ref(self, branch: str) -> str:
-        """Return the full local ref path for a branch name."""
-
-    def remote_head_ref(self, remote: str) -> str:
-        """Return the symbolic default-branch alias for a remote."""
-
-    def remote_tracking_ref(self, branch: str) -> str | None:
-        """Return the remote-tracking ref a branch names, or None when none does."""
-
-    def history(self, rev: str, *, limit: int | None = None) -> tuple[str, ...]:
-        """Return commits reachable from rev, oldest first, newest ``limit`` of them."""
-
-    def commits_in_range(
-        self, exclude: str, include: str, *, not_reachable_from: str | None = None
-    ) -> tuple[str, ...]:
-        """Return commits reachable from include and not from exclude."""
-
-    def merge_commits_in_range(self, base: str, tip: str) -> tuple[str, ...]:
-        """Return the merge commits reachable from tip and not base."""
-
-    def tree_of(self, rev: str) -> str:
-        """Return the tree object ID of a commit."""
-
-    def commit_parents(self, commit: str) -> tuple[str, ...]:
-        """Return a commit's header parents without traversing history.
-
-        Parameters
-        ----------
-        commit : str
-            Commit to read.
-
-        Returns
-        -------
-        tuple[str, ...]
-            Parent object IDs in header order; empty for a root.
-
-        Raises
-        ------
-        WheresatGraphError
-            If the metadata cannot be read; unreadable is not a root.
-
-        """
-
-    def cumulative_patch_identifier(self, base: str, tip: str) -> str | None:
-        """Return one stable patch identifier for the whole ``base..tip`` diff."""
-
-    def changed_paths(self, base: str, tip: str) -> cabc.Mapping[str, PathChange]:
-        """Return each changed path's state before and after ``base..tip``."""
-
-    def is_reachable_from_durable_ref(self, commit: str) -> bool:
-        """Return whether any ref outside the evidence namespace reaches it."""
-
-    def worktree_state(self, branch: str) -> WorktreeState:
-        """Return what the worktree holding ``branch`` is in the middle of."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

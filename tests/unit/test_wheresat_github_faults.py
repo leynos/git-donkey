@@ -51,12 +51,9 @@ from git_donkey.wheresat_errors import (
     WheresatGitHubError,
     WheresatUsageError,
 )
-from git_donkey.wheresat_github import (
-    _ASSOCIATION_PAGE_SIZE,
-    NETWORK_BUDGET_SECONDS,
-    ApiWheresatGitHub,
-    open_github,
-)
+from git_donkey.wheresat_github import ApiWheresatGitHub, PayloadCache, open_github
+from git_donkey.wheresat_github_search import _ASSOCIATION_PAGE_SIZE
+from git_donkey.wheresat_github_transport import NETWORK_BUDGET_SECONDS
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -275,7 +272,7 @@ def _ask_for_the_neighbour(client: ApiWheresatGitHub) -> object:
 
 def _ask_for_associations(client: ApiWheresatGitHub) -> object:
     """Ask which pull requests a commit belongs to."""
-    return client.associated_pull_requests(_IDENTITY.repository, (_COMMIT,))
+    return client.associated_pull_requests(_IDENTITY.repository, (_COMMIT,), limit=20)
 
 
 _QUESTIONS: typ.Final[tuple[cabc.Callable[[ApiWheresatGitHub], object], ...]] = (
@@ -383,7 +380,7 @@ def test_an_association_page_reports_what_it_examined() -> None:
     answer = _StubResponse(200, body=[{"number": 82}, {"number": 83}])
     client = _client(_StubSession(answer))
 
-    page = client.associated_pull_requests("leynos/git-donkey", (_COMMIT,))
+    page = client.associated_pull_requests("leynos/git-donkey", (_COMMIT,), limit=20)
 
     assert page.commits_examined == 1, "the one commit should have been examined"
     assert page.truncated is False, "nothing was left over to examine"
@@ -407,7 +404,7 @@ def test_a_full_association_page_is_reported_as_truncated() -> None:
     )
     client = _client(_StubSession(answer))
 
-    page = client.associated_pull_requests("leynos/git-donkey", (_COMMIT,))
+    page = client.associated_pull_requests("leynos/git-donkey", (_COMMIT,), limit=20)
 
     assert len(page.associations[_COMMIT]) == page_size, (
         "every association the page carried is reported"
@@ -425,7 +422,7 @@ def test_a_search_that_runs_out_of_time_says_so() -> None:
     ticks = iter((0.0, NETWORK_BUDGET_SECONDS + 1.0))
     client = _client(_StubSession(answer), clock=lambda: next(ticks))
 
-    page = client.associated_pull_requests("leynos/git-donkey", (_COMMIT,))
+    page = client.associated_pull_requests("leynos/git-donkey", (_COMMIT,), limit=20)
 
     assert page.commits_examined == 0, "no commit should have been asked about"
     assert page.truncated is True, "the search should say it stopped short"
@@ -588,3 +585,26 @@ def test_the_cached_credential_is_read_when_the_environment_has_none(
     assert _authenticated_with(client) == "cached-token", (
         "the cached token should be the one the session authenticates with"
     )
+
+
+def test_an_injected_payload_cache_is_visible_and_replaceable() -> None:
+    """The payload cache is an explicit object the caller can inspect and swap."""
+    identity = stack_records.PullRequestIdentity(
+        repository="leynos/git-donkey", number=81
+    )
+    answer = _StubResponse(200, body={"number": 81})
+    session = _StubSession(answer)
+    cache = PayloadCache()
+    client = ApiWheresatGitHub(typ.cast("requests.Session", session), cache=cache)
+
+    assert client.cache is cache, "the supplied cache is the one the client holds"
+    assert cache.get(identity) is None, "a fresh cache holds no payload"
+
+    payload = client._payload(identity)
+
+    assert cache.get(identity) == payload, "the read payload is stored in the cache"
+    assert len(session.calls) == 1, "the payload was requested once"
+
+    replacement = PayloadCache()
+    replaced = dataclasses.replace(client, cache=replacement)
+    assert replaced.cache is replacement, "the caller can replace the cache object"

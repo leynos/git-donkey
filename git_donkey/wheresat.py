@@ -23,7 +23,7 @@ run that warns about nothing is read as a run with nothing to warn about.
 The parent is identified and its head fetched before anything is assessed: the
 parent the user named, or the one the child's pull requests lead to
 (:mod:`git_donkey.wheresat_parents`), and then that pull request's head, brought
-down into the command's own cache ref (:mod:`git_donkey.wheresat_writes`). A
+down into the command's own cache ref (:mod:`git_donkey.wheresat_parent_head`). A
 question the ladder could not put, and a head it could not fetch, are carried as
 faults and the run answers that it could not tell: the gates about a parent are
 the gates that could have refused the boundary, so an unanswered one may not be
@@ -33,12 +33,13 @@ Until a boundary is known to be one that no durable ref reaches, everything
 here that touches the repository is a read. The three writes a run may make —
 the parent's head the fetch caches, the ref a reported boundary needs when
 nothing else reaches it, so that ``git gc`` cannot take the answer with the run
-(INV-8), and the record ``--record`` refreshes (INV-7) — belong to
-:mod:`git_donkey.wheresat_writes`, which is the one module of the command that
-can change a repository. The fetch is the one of the three a run makes without
-being asked, and it is confined to the cache ref under the namespace INV-1
-permits this command's refs to occupy; the other two happen only when the run
-asks for them or when a boundary would otherwise be collectable.
+(INV-8), and the record ``--record`` refreshes (INV-7) — go through
+:mod:`git_donkey.wheresat_writes` and the injected writers in
+:mod:`git_donkey.wheresat_refs`, whose concrete adapter is built only on a write
+path. The fetch is the one of the three a run makes without being asked, and it
+is confined to the cache ref under the namespace INV-1 permits this command's
+refs to occupy; the other two happen only when the run asks for them or when a
+boundary would otherwise be collectable.
 
 That order matters to INV-8 as well as to INV-1: the record write happens
 before the boundary's reachability is checked, so a run whose own record now
@@ -71,21 +72,20 @@ from it.
 from __future__ import annotations
 
 import dataclasses
-import sys
 import typing as typ
-from pathlib import Path
-
-from git import InvalidGitRepositoryError, NoSuchPathError, Repo
 
 from git_donkey import (
-    helpers,
     observability,
     stack_store,
+    stack_writes,
+    wheresat_boundary_retention,
     wheresat_checkout,
     wheresat_collect,
+    wheresat_environment,
     wheresat_facts,
-    wheresat_github,
     wheresat_heads,
+    wheresat_output,
+    wheresat_parent_head,
     wheresat_parents,
     wheresat_policy,
     wheresat_records,
@@ -95,7 +95,6 @@ from git_donkey import (
     wheresat_request,
     wheresat_writes,
 )
-from git_donkey._constants import GIT_WHERESAT_PREFIX
 from git_donkey.wheresat_errors import (
     DefaultBranchError,
     DetachedHeadError,
@@ -109,10 +108,14 @@ from git_donkey.wheresat_errors import (
     WheresatRequestError,
     WheresatUsageError,
 )
-from git_donkey.wheresat_graph import GitWheresatGraph, WheresatGraph
+from git_donkey.wheresat_graph import GitWheresatGraph
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from git import Repo
+
+    from git_donkey.wheresat_ports import WheresatGitHub, WheresatGraph
 
 __all__ = ["DEFAULT_OPTIONS", "WheresatOptions", "run_git_wheresat"]
 """What this module's callers reach for: the run, and what it was asked."""
@@ -223,10 +226,10 @@ _COLLECTION: typ.Final[observability.Operation] = "evidence_collection"
 """Operation every collection rung's answer is recorded under."""
 
 _ERROR_KINDS: typ.Final[cabc.Mapping[FailureClass, observability.ErrorKind]] = {
-    "git_command_error": "git_command_error",
+    "graph_read_failed": "git_command_error",
     "shallow_history": "shallow_history",
     "stack_record_malformed": "stack_record_malformed",
-    "github_api_error": "github_api_error",
+    "forge_read_failed": "github_api_error",
     "credential_unavailable": "credential_unavailable",
     "search_incomplete": "search_incomplete",
 }
@@ -277,9 +280,17 @@ def run_git_wheresat(
     *,
     repo: Repo | None = None,
     graph: WheresatGraph | None = None,
-    github: wheresat_github.WheresatGitHub | None = None,
+    github: WheresatGitHub | None = None,
 ) -> int:
-    """Locate the replay boundary and report it.
+    """Run the write-capable command and return its exit status.
+
+    This entry point may fetch the identified parent's head into its durable
+    cache ref, retain an unreachable boundary under a durable ref, and refresh
+    the branch's stack record when asked. The ``--no-fetch`` flag suppresses
+    the fetch and ``--record`` controls the record refresh; the retention ref
+    is written only when no durable ref already reaches the boundary. Concrete
+    writers are built only on the paths that need them and passed into the
+    write unit.
 
     Parameters
     ----------
@@ -291,13 +302,13 @@ def run_git_wheresat(
     graph : WheresatGraph | None, optional
         Read-only history questions. A Git-backed graph over ``repo`` is used
         when it is omitted.
-    github : git_donkey.wheresat_github.WheresatGitHub | None, optional
+    github : WheresatGitHub | None, optional
         Forge the run consults. ``None`` means nothing was injected, and the
         run opens the real one through
         :func:`git_donkey.wheresat_github.open_github`, so a caller that
         supplies nothing gets the command's own behaviour rather than a
-        quietly weaker one. A run that was told ``--offline`` opens nothing
-        whatever this names.
+        quietly weaker one. A run that was told ``--offline`` asks nothing of
+        the forge whatever this names.
 
     Returns
     -------
@@ -307,57 +318,71 @@ def run_git_wheresat(
         the procedure asked could not be answered.
 
     """
-    # Resolution, assessment, and the record write are one sequence because
-    # each can refuse the run before there is a report to print, and every one
-    # of those refusals is reported as the same usage failure.
     try:
-        session = _session(options, repo=repo, graph=graph, github=github)
+        resolved = _resolve(options, repo=repo, graph=graph, github=github)
+        writer: wheresat_refs.WheresatRefWriter | None = None
+        fetched = wheresat_parent_head.ParentHeadFetch()
+        if resolved.identified.parent is not None:
+            writer = wheresat_refs.GitWheresatRefWriter(resolved.repo)
+            remote = wheresat_remotes.named_remote(
+                resolved.repo, resolved.identified.parent.head_repository
+            )
+            fetched = wheresat_parent_head.fetch_parent_head(
+                writer,
+                resolved.identified.parent,
+                remote=remote,
+                no_fetch=options.no_fetch,
+            )
+        session = _session(options, resolved, fetched)
         _observe_parent(session.parent)
         assessment, caveats = _assess(session)
-        writes = wheresat_writes.WheresatWrites(session.repo, session.context)
-        recorded = writes.record(
+        assessment, recorded = _apply_writes(
+            session,
             assessment,
-            requested=options.record,
-            expected=_expectation(session),
+            writer=writer,
         )
     except WheresatRequestError as exc:
         return _failed(options, _usage_message(exc))
     except WheresatUsageError as exc:
         return _failed(options, str(exc))
-    assessment = writes.retain(assessment)
     _observe(assessment)
     warnings = _warnings(session) + caveats + recorded
-    _write(options, assessment, session.context.request, warnings)
+    wheresat_output.write_assessment(
+        assessment,
+        session.context.request,
+        style=wheresat_output.OutputStyle(
+            json_output=options.json,
+            explain=options.explain,
+        ),
+        warnings=warnings,
+    )
     return wheresat_report.EXIT_CODES[type(assessment)]
 
 
-def _session(
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Resolved:
+    """What resolution produced before the parent head was fetched."""
+
+    options: WheresatOptions
+    repo: Repo
+    graph: WheresatGraph
+    request: wheresat_records.BoundaryRequest
+    target_ref: str | None
+    records: stack_store.GitStackRecordReader
+    identified: wheresat_parents.ParentIdentification
+
+
+def _resolve(
     options: WheresatOptions,
     *,
     repo: Repo | None,
     graph: WheresatGraph | None,
-    github: wheresat_github.WheresatGitHub | None,
-) -> _Session:
-    """Resolve the question, ask GitHub it, and hand back what one run reads.
-
-    The question itself is resolved by
-    :func:`~git_donkey.wheresat_request.resolve`, which is where a name that
-    does not resolve is reported. What is left here is the ladder: the forge is
-    asked, and what it could not answer is not a failure of the run — the ladder
-    reports a question it could not put, and the head a fetch could not bring
-    down is reported the same way, so both leave the run with a fault and an
-    assessment to make rather than with a refusal to report.
-
-    Returns
-    -------
-    _Session
-        The repository, the graph, the parent the run identified, and the
-        context the collection phase reads.
-
-    """
+    github: WheresatGitHub | None,
+) -> _Resolved:
+    """Resolve the question and identify the parent without writing."""
     validate_op_id(options)
     validate_record_options(options)
-    repository = repo if repo is not None else _open_repo()
+    repository = repo if repo is not None else wheresat_environment.open_repository()
     questions = (
         graph
         if graph is not None
@@ -378,143 +403,95 @@ def _session(
         reads=wheresat_parents.LadderReads(
             graph=questions,
             records=records,
-            opener=_opener(github, offline=options.offline),
+            opener=wheresat_environment.forge_opener(github, offline=options.offline),
         ),
     )
-    fetched = _fetch_head(identified, repository, no_fetch=options.no_fetch)
-    return _Session(
+    return _Resolved(
         options=options,
         repo=repository,
         graph=questions,
-        context=wheresat_collect.CollectionContext(
-            request=request,
-            target_ref=target_ref,
-            parent=fetched.parent,
-            parent_head=_head(fetched),
-            graph=questions,
-            records=records,
-            shared_record=identified.shared_record,
-        ),
-        parent=identified,
-        parent_faults=identified.faults + _faults_of(fetched),
+        request=request,
+        target_ref=target_ref,
+        records=records,
+        identified=identified,
     )
 
 
-def _opener(
-    github: wheresat_github.WheresatGitHub | None,
+def _session(
+    options: WheresatOptions,
+    resolved: _Resolved,
+    fetched: wheresat_parent_head.ParentHeadFetch,
+) -> _Session:
+    """Build what one run reads from resolved inputs and the fetched head."""
+    return _Session(
+        options=options,
+        repo=resolved.repo,
+        graph=resolved.graph,
+        context=wheresat_collect.CollectionContext(
+            request=resolved.request,
+            target_ref=resolved.target_ref,
+            parent=fetched.parent,
+            parent_head=_head(fetched),
+            graph=resolved.graph,
+            records=resolved.records,
+            shared_record=resolved.identified.shared_record,
+        ),
+        parent=resolved.identified,
+        parent_faults=resolved.identified.faults + _faults_of(fetched),
+    )
+
+
+def _apply_writes(
+    session: _Session,
+    assessment: wheresat_records.Assessment,
     *,
-    offline: bool,
-) -> cabc.Callable[[], wheresat_github.WheresatGitHub] | None:
-    """Return what opens the forge, or nothing when this run may not ask one.
-
-    An offline run is offered no opener at all rather than one it declines to
-    call, which is what makes ``--offline`` a property of the run instead of a
-    promise the ladder's first rung happens to keep: the ladder reports that it
-    asked no forge anything, and no later edit can turn the flag into a
-    request.
-
-    Parameters
-    ----------
-    github : git_donkey.wheresat_github.WheresatGitHub | None
-        Port the caller supplied, if it supplied one.
-    offline : bool
-        Whether the run was told to touch nothing outside the repository.
-
-    Returns
-    -------
-    collections.abc.Callable[[], WheresatGitHub] | None
-        What the ladder calls when it is going to ask the forge something, or
-        ``None`` when this run asks nothing.
-
-    """
-    if offline:
-        return None
-    if github is not None:
-        return lambda: github
-    return wheresat_github.open_github
-
-
-def _fetch_head(
-    identified: wheresat_parents.ParentIdentification,
-    repo: Repo,
-    *,
-    no_fetch: bool,
-) -> wheresat_writes.ParentHeadFetch:
-    """Return the parent's head, fetched when the ladder identified a parent.
-
-    A run that identified no parent fetches nothing and faults about nothing:
-    there is no head to bring down, and the gates about a parent are not
-    applicable anyway. The fetch is the write that turns an identified pull
-    request into evidence a local gate can read.
-
-    Parameters
-    ----------
-    identified : wheresat_parents.ParentIdentification
-        What the ladder made of the run's parent question.
-    repo : git.Repo
-        Repository the head is fetched into.
-    no_fetch : bool
-        Whether the run was told not to fetch.
-
-    Returns
-    -------
-    wheresat_writes.ParentHeadFetch
-        The parent with its head in hand, or the reason the run has none.
-
-    """
-    if identified.parent is None:
-        return wheresat_writes.ParentHeadFetch()
-    return wheresat_writes.fetch_parent_head(repo, identified.parent, no_fetch=no_fetch)
+    writer: wheresat_refs.WheresatRefWriter | None,
+) -> tuple[wheresat_records.Assessment, tuple[str, ...]]:
+    """Apply the run's record and boundary-retention writes."""
+    active_writer = writer
+    if session.options.record:
+        active_writer = active_writer or wheresat_refs.GitWheresatRefWriter(
+            session.repo
+        )
+        writes = wheresat_writes.WheresatWrites(
+            session.context,
+            active_writer,
+            stack_writes.GitStackRecordWriter(session.repo),
+        )
+        recorded = writes.record(
+            assessment,
+            requested=True,
+            expected=_expectation(session),
+        )
+        return writes.retain(assessment), recorded
+    retention = wheresat_boundary_retention.inspect_retention(
+        session.context, assessment
+    )
+    if not retention.writer_needed:
+        return retention.assessment, ()
+    active_writer = active_writer or wheresat_refs.GitWheresatRefWriter(session.repo)
+    writes = wheresat_writes.WheresatWrites(
+        session.context,
+        active_writer,
+        stack_writes.GitStackRecordWriter(session.repo),
+    )
+    return writes.retain(retention.assessment), ()
 
 
 def _head(
-    fetched: wheresat_writes.ParentHeadFetch,
+    fetched: wheresat_parent_head.ParentHeadFetch,
 ) -> wheresat_heads.ParentHead | None:
-    """Return the parent head the gates read, or nothing when neither is in hand.
-
-    The head is offered as a bare object ID with no ref beside it, because that
-    is what it is: a commit the run fetched into its own cache ref rather than
-    a local branch whose reflog could be asked where the child forked from. The
-    fork-point rung reads the absent ref exactly that way, and so asks nothing
-    about a ref the run never had.
-
-    Returns
-    -------
-    wheresat_heads.ParentHead | None
-        The head the parent's gates ask about, or ``None`` when the run has
-        none.
-
-    """
+    """Return the parent head the gates read, or nothing when neither is in hand."""
     if fetched.parent is None:
         return None
     return wheresat_heads.ParentHead(fetched.parent.head_sha, ref=None)
 
 
-def _faults_of(fetched: wheresat_writes.ParentHeadFetch) -> tuple[str, ...]:
+def _faults_of(
+    fetched: wheresat_parent_head.ParentHeadFetch,
+) -> tuple[str, ...]:
     """Return the fault a fetch reported, when it reported one."""
     return (fetched.fault,) if fetched.fault is not None else ()
-
-
-def _open_repo() -> Repo:
-    """Return the repository rooted at the current directory.
-
-    Returns
-    -------
-    git.Repo
-        Repository the run reads, found by searching upwards from the current
-        directory.
-
-    Raises
-    ------
-    WheresatUsageError
-        If the current directory is not inside a Git repository.
-
-    """
-    try:
-        return Repo(Path.cwd(), search_parent_directories=True)
-    except (InvalidGitRepositoryError, NoSuchPathError) as exc:
-        msg = "not inside a Git repository"
-        raise WheresatUsageError(msg) from exc
 
 
 def _resolution_request(
@@ -697,22 +674,6 @@ def _warnings(session: _Session) -> tuple[str, ...]:
     return wheresat_report.worktree_warnings(branch, state)
 
 
-def _write(
-    options: WheresatOptions,
-    assessment: wheresat_records.Assessment,
-    request: wheresat_records.BoundaryRequest,
-    warnings: cabc.Sequence[str],
-) -> None:
-    """Write the assessment to standard output in the form the run asked for."""
-    if options.json:
-        rendered = wheresat_report.render_json(assessment, request, warnings=warnings)
-    else:
-        rendered = wheresat_report.render_text(
-            assessment, request, explain=options.explain, warnings=warnings
-        )
-    sys.stdout.write(rendered)
-
-
 def _failed(options: WheresatOptions, message: str) -> int:
     """Report a run that could not start, and return its exit status.
 
@@ -739,10 +700,5 @@ def _failed(options: WheresatOptions, message: str) -> int:
             error_kind="usage_refusal",
         )
     )
-    if options.json:
-        sys.stdout.write(
-            wheresat_report.render_error_json(wheresat_report.EXIT_USAGE, message)
-        )
-    else:
-        helpers._eprint(f"{GIT_WHERESAT_PREFIX}: {message}")
+    wheresat_output.write_failure(json_output=options.json, message=message)
     return wheresat_report.EXIT_USAGE

@@ -162,7 +162,7 @@ def test_a_record_that_cannot_be_read_carries_a_fault_and_still_walks() -> None:
         "the failed identification read must remain a reported fault"
     )
     assert "anchor disagrees" in identified.faults[0], "the failure reason is retained"
-    assert identified.error_kind == "git_command_error", (
+    assert identified.error_kind == "graph_read_failed", (
         "the read failure kind is retained"
     )
     assert identified.parent is not None, (

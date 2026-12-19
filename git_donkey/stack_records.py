@@ -12,14 +12,13 @@ into :class:`RecordFields` before :func:`reconcile` is asked to decide.
 
 A record is split across two artefacts with different lifetimes. The four
 configuration keys in the branch's own section hold the *values*, and the
-anchor ref ``refs/stack-bases/<branch>`` holds the same boundary commit so
-``git gc`` cannot collect the object a surviving child depends on. Which
-artefact is authoritative is forced by measurement rather than chosen for
-symmetry: ``git branch -m`` carries the configuration section to the new name
-and leaves the anchor behind, while ``git branch -D`` destroys the section
-entirely. So configuration is authoritative for values, the anchor only for
-reachability, and the one case where they disagree is reported rather than
-resolved.
+anchor ref holds the same boundary commit so ``git gc`` cannot collect the
+object a surviving child depends on. Which artefact is authoritative is forced
+by measurement rather than chosen for symmetry: renaming a branch carries the
+configuration section to the new name and leaves the anchor behind, while
+deleting a branch destroys the section entirely. So configuration is
+authoritative for values, the anchor only for reachability, and the one case
+where they disagree is reported rather than resolved.
 
 See ``docs/stack-records.md`` for the contract these functions implement, and
 ``docs/adrs/adr-0005-shared-stack-records.md`` for why it is one shared record rather
@@ -443,7 +442,7 @@ def reconcile(
     ``RecordMalformed``, never a choice between the two. Configuration present
     with a missing anchor is a valid record whose boundary is at risk, which
     the caller reports. An anchor with no configuration is ``RecordMalformed``,
-    because ``git branch -m`` carries configuration and leaves the anchor
+    because renaming a branch carries configuration and leaves the anchor
     behind.
 
     Parameters

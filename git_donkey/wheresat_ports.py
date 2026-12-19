@@ -1,0 +1,153 @@
+"""The pure ports a ``git wheresat`` run reads and asks through.
+
+A port is the vocabulary a domain module is written in, so it lives in a pure
+module that reaches no Git, filesystem, socket, or observability layer. The
+concrete adapters stay in their own modules: :mod:`git_donkey.wheresat_graph`
+implements :class:`WheresatGraph`, :mod:`git_donkey.wheresat_checkout`
+implements :class:`WheresatCheckout`, and :mod:`git_donkey.wheresat_github`
+implements :class:`WheresatGitHub`. A decision module imports this module and
+cannot reach an adapter through the type it was handed.
+
+The value types a port exchanges stay with the modules that own them — the
+history answers in :mod:`git_donkey.wheresat_records` and the pull request
+identity in :mod:`git_donkey.stack_records` — so this module holds only the
+surfaces and the association page, which is the one value whose shape is the
+forge question itself.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from git_donkey import stack_records
+    from git_donkey.wheresat_records import (
+        Ancestry,
+        ParentPullRequest,
+        PathChange,
+        WorktreeState,
+    )
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class AssociationPage:
+    """Pull requests associated with a bounded set of commits.
+
+    ``associations`` holds one entry per commit that was examined, including an
+    empty tuple for a commit GitHub associates with nothing: the two are
+    different answers, and a mapping that simply omitted the second would let a
+    truncated search and a barren one look alike.
+
+    Parameters
+    ----------
+    associations : collections.abc.Mapping[str, tuple[PullRequestIdentity, ...]]
+        Pull requests GitHub associates with each examined commit.
+    commits_examined : int
+        How many commits were actually asked about.
+    truncated : bool
+        Whether commits were left unexamined, by the limit or by the budget.
+
+    """
+
+    associations: cabc.Mapping[str, tuple[stack_records.PullRequestIdentity, ...]]
+    commits_examined: int
+    truncated: bool
+
+
+class WheresatGraph(typ.Protocol):
+    """Read-only Git surface required to collect boundary evidence."""
+
+    def resolve(self, rev: str) -> str:
+        """Return the full commit object ID for a revision."""
+
+    def is_ancestor(self, ancestor: str, descendant: str) -> Ancestry:
+        """Answer one ancestry question, or report that Git could not."""
+
+    def merge_bases(self, left: str, right: str) -> tuple[str, ...]:
+        """Return every best common ancestor of two commits."""
+
+    def fork_point(self, upstream_ref: str, head: str) -> str | None:
+        """Return the reflog-derived fork point, or None when unavailable."""
+
+    def ref_name(self, rev: str) -> str | None:
+        """Return the full ref path a revision names, or None when it names none."""
+
+    def symbolic_ref(self, name: str) -> str | None:
+        """Return what a symbolic ref points at, or None when it is not one."""
+
+    def local_branch_ref(self, branch: str) -> str:
+        """Return the full local ref path for a branch name."""
+
+    def remote_head_ref(self, remote: str) -> str:
+        """Return the symbolic default-branch alias for a remote."""
+
+    def remote_tracking_ref(self, branch: str) -> str | None:
+        """Return the remote-tracking ref a branch names, or None when none does."""
+
+    def history(self, rev: str, *, limit: int | None = None) -> tuple[str, ...]:
+        """Return commits reachable from rev, oldest first, newest ``limit`` of them."""
+
+    def commits_in_range(
+        self, exclude: str, include: str, *, not_reachable_from: str | None = None
+    ) -> tuple[str, ...]:
+        """Return commits reachable from include and not from exclude."""
+
+    def merge_commits_in_range(self, base: str, tip: str) -> tuple[str, ...]:
+        """Return the merge commits reachable from tip and not base."""
+
+    def tree_of(self, rev: str) -> str:
+        """Return the tree object ID of a commit."""
+
+    def commit_parents(self, commit: str) -> tuple[str, ...]:
+        """Return a commit's header parents without traversing history."""
+
+    def cumulative_patch_identifier(self, base: str, tip: str) -> str | None:
+        """Return one stable patch identifier for the whole ``base..tip`` diff."""
+
+    def changed_paths(self, base: str, tip: str) -> cabc.Mapping[str, PathChange]:
+        """Return each changed path's state before and after ``base..tip``."""
+
+    def is_reachable_from_durable_ref(self, commit: str) -> bool:
+        """Return whether any ref outside the evidence namespace reaches it."""
+
+    def worktree_state(self, branch: str) -> WorktreeState:
+        """Return what the worktree holding ``branch`` is in the middle of."""
+
+
+class WheresatCheckout(typ.Protocol):
+    """Read-only surface for the checkout's branch and configured remotes."""
+
+    def checked_out_branch(self) -> str | None:
+        """Return the branch ``HEAD`` names, or ``None`` when detached."""
+
+    def configured_remotes(self) -> tuple[str, ...]:
+        """Return configured remote names in configuration order."""
+
+
+class WheresatGitHub(typ.Protocol):
+    """GitHub surface required to identify and describe the parent."""
+
+    def pull_request(
+        self, identity: stack_records.PullRequestIdentity
+    ) -> ParentPullRequest:
+        """Return merge state, head, base, integration commit, and stack flag."""
+
+    def pull_request_body(self, identity: stack_records.PullRequestIdentity) -> str:
+        """Return a pull request body, for shared-record extraction."""
+
+    def stack_parent(
+        self, identity: stack_records.PullRequestIdentity
+    ) -> stack_records.PullRequestIdentity | None:
+        """Return the pull request below this one in a native GitHub stack."""
+
+    def associated_pull_requests(
+        self,
+        repository: str,
+        commits: cabc.Sequence[str],
+        *,
+        limit: int,
+    ) -> AssociationPage:
+        """Return the pull requests associated with a bounded set of commits."""

@@ -37,8 +37,7 @@ from git_donkey.wheresat_errors import (
 )
 
 if typ.TYPE_CHECKING:
-    from git_donkey.wheresat_checkout import WheresatCheckout
-    from git_donkey.wheresat_graph import WheresatGraph
+    from git_donkey.wheresat_ports import WheresatCheckout, WheresatGraph
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

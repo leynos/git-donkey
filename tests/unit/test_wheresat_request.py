@@ -49,11 +49,12 @@ from git_donkey.wheresat_errors import (
 from tests import git_repo_helpers
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
     from git import Repo
 
-    from git_donkey import wheresat_graph
+    from git_donkey import wheresat_ports
 
 _COMMIT: typ.Final = "e" * 40
 """A commit nobody has to hold: both cases here answer before Git is read."""
@@ -115,20 +116,56 @@ class _Graph:
         return stack_record_git.remote_head_ref(remote)
 
 
-def _repo(
-    tmp_path: Path,
-    *,
-    branch: str = "main",
-    remotes: tuple[str, ...] = (),
-    detached: bool = False,
-) -> Repo:
-    """Return a seeded repository for resolution tests."""
-    repo = git_repo_helpers.seed_repo(tmp_path / "local", branch=branch)
-    for name in remotes:
-        repo.create_remote(name, f"https://github.com/acme/{name}")
-    if detached:
-        repo.git.checkout("--detach")
-    return repo
+class _Repos:
+    """A factory that opens test repositories and closes them at teardown.
+
+    Repositories outlive the call that created them so the resolver and its
+    checkout adapter can finish their reads, and every one is closed when the
+    fixture is torn down even if setup or an assertion fails.
+    """
+
+    def __init__(self, root: Path) -> None:
+        """Record the directory repositories are created under."""
+        self._root = root
+        self._open: list[Repo] = []
+
+    def __call__(
+        self,
+        *,
+        branch: str = "main",
+        remotes: tuple[str, ...] = (),
+        detached: bool = False,
+    ) -> Repo:
+        """Open and return a seeded repository owned by this factory."""
+        repo = git_repo_helpers.seed_repo(self._root / "local", branch=branch)
+        self._open.append(repo)
+        for name in remotes:
+            repo.create_remote(name, f"https://github.com/acme/{name}")
+        if detached:
+            repo.git.checkout("--detach")
+        return repo
+
+    def close(self) -> None:
+        """Close every repository this factory opened."""
+        for repo in reversed(self._open):
+            repo.close()
+        self._open.clear()
+
+
+@pytest.fixture
+def repos(tmp_path: Path) -> cabc.Iterator[_Repos]:
+    """Yield a repository factory that closes its repositories at teardown.
+
+    Yields
+    ------
+    _Repos
+        A factory owning every repository opened during the test.
+    """
+    factory = _Repos(tmp_path)
+    try:
+        yield factory
+    finally:
+        factory.close()
 
 
 def _checkout(repo: Repo) -> GitWheresatCheckout:
@@ -140,24 +177,20 @@ def _target(
     request: wheresat_request.ResolutionRequest,
     graph: _Graph,
     *,
+    repos: _Repos,
     repo: Repo | None = None,
-    tmp_path: Path | None = None,
 ) -> tuple[str, str | None]:
     """Return what resolving ``request`` gives over a real repository."""
-    if repo is None:
-        if tmp_path is None:
-            msg = "either repo or tmp_path is required"
-            raise AssertionError(msg)
-        repo = _repo(tmp_path)
+    resolved = repo if repo is not None else repos()
     return wheresat_request._target(
         request,
-        typ.cast("wheresat_graph.WheresatGraph", graph),
-        _checkout(repo),
+        typ.cast("wheresat_ports.WheresatGraph", graph),
+        _checkout(resolved),
     )
 
 
 def test_a_target_git_cannot_be_asked_about_is_a_request_failure(
-    tmp_path: Path,
+    repos: _Repos,
 ) -> None:
     """A question that cannot be put is a failure to start, not a result."""
     graph = _Graph(refusal=_REFUSAL)
@@ -166,7 +199,7 @@ def test_a_target_git_cannot_be_asked_about_is_a_request_failure(
         _target(
             wheresat_request.ResolutionRequest(target="main"),
             graph,
-            tmp_path=tmp_path,
+            repos=repos,
         )
 
     assert "the target main" in str(refusal.value), (
@@ -177,11 +210,14 @@ def test_a_target_git_cannot_be_asked_about_is_a_request_failure(
     )
 
 
-def test_a_target_that_names_no_ref_is_still_a_target(tmp_path: Path) -> None:
+def test_a_target_that_names_no_ref_is_still_a_target(repos: _Repos) -> None:
     """An object ID resolves to a commit with no reflog, and that is an answer."""
-    repo = _repo(tmp_path)
+    repo = repos()
     target, ref = _target(
-        wheresat_request.ResolutionRequest(target="main"), _Graph(), repo=repo
+        wheresat_request.ResolutionRequest(target="main"),
+        _Graph(),
+        repos=repos,
+        repo=repo,
     )
 
     assert target == _COMMIT, "the target is the commit its name resolved to"
@@ -209,7 +245,7 @@ def test_a_symbolic_ref_git_cannot_read_is_a_request_failure() -> None:
 
     with pytest.raises(DefaultBranchError) as refusal:
         wheresat_request._default_branch_ref(
-            "origin", typ.cast("wheresat_graph.WheresatGraph", _FaultingGraph())
+            "origin", typ.cast("wheresat_ports.WheresatGraph", _FaultingGraph())
         )
 
     assert isinstance(refusal.value.__cause__, WheresatGraphError), (
@@ -220,12 +256,14 @@ def test_a_symbolic_ref_git_cannot_read_is_a_request_failure() -> None:
     )
 
 
-def test_a_target_without_onto_uses_the_principal_remote(tmp_path: Path) -> None:
+def test_a_target_without_onto_uses_the_principal_remote(repos: _Repos) -> None:
     """A request with no target names the default branch the first remote tracks."""
     graph = _Graph(symbolic="refs/remotes/origin/main")
-    repo = _repo(tmp_path, remotes=("origin", "fork"))
+    repo = repos(remotes=("origin", "fork"))
 
-    target, ref = _target(wheresat_request.ResolutionRequest(), graph, repo=repo)
+    target, ref = _target(
+        wheresat_request.ResolutionRequest(), graph, repos=repos, repo=repo
+    )
 
     assert target == _COMMIT, "the remote's default branch is resolved to a commit"
     assert ref == "refs/remotes/origin/main", (
@@ -234,14 +272,14 @@ def test_a_target_without_onto_uses_the_principal_remote(tmp_path: Path) -> None
 
 
 def test_a_target_without_onto_or_remote_is_a_request_failure(
-    tmp_path: Path,
+    repos: _Repos,
 ) -> None:
     """A checkout with no configured remote cannot name a default branch."""
     with pytest.raises(NoRemoteError) as refusal:
         _target(
             wheresat_request.ResolutionRequest(),
             _Graph(),
-            tmp_path=tmp_path,
+            repos=repos,
         )
 
     assert "no remote to name a default branch" in str(refusal.value), (
@@ -249,7 +287,7 @@ def test_a_target_without_onto_or_remote_is_a_request_failure(
     )
 
 
-def test_a_branch_no_ref_may_carry_is_a_request_failure(tmp_path: Path) -> None:
+def test_a_branch_no_ref_may_carry_is_a_request_failure(repos: _Repos) -> None:
     """A branch the record's refs cannot hold is refused before anything is read.
 
     The branch reaches two places a bare name may not: the ref path its record
@@ -258,8 +296,8 @@ def test_a_branch_no_ref_may_carry_is_a_request_failure(tmp_path: Path) -> None:
     uncaught ``ValueError`` raised after the run had begun reading evidence. A
     hierarchical name is still a branch and is still accepted.
     """
-    checkout = _checkout(_repo(tmp_path))
-    graph = typ.cast("wheresat_graph.WheresatGraph", _Graph())
+    checkout = _checkout(repos())
+    graph = typ.cast("wheresat_ports.WheresatGraph", _Graph())
 
     with pytest.raises(InvalidBranchNameError) as refusal:
         wheresat_request._branch(
@@ -279,11 +317,11 @@ def test_a_branch_no_ref_may_carry_is_a_request_failure(tmp_path: Path) -> None:
 
 
 def test_a_detached_head_with_no_branch_option_is_a_request_failure(
-    tmp_path: Path,
+    repos: _Repos,
 ) -> None:
     """A detached checkout names no branch, so resolution refuses."""
-    checkout = _checkout(_repo(tmp_path, detached=True))
-    graph = typ.cast("wheresat_graph.WheresatGraph", _Graph())
+    checkout = _checkout(repos(detached=True))
+    graph = typ.cast("wheresat_ports.WheresatGraph", _Graph())
 
     with pytest.raises(DetachedHeadError) as refusal:
         wheresat_request._branch(wheresat_request.ResolutionRequest(), graph, checkout)
@@ -299,7 +337,7 @@ def test_a_detached_head_with_no_branch_option_is_a_request_failure(
     )
 
 
-def test_a_remote_no_ref_may_carry_is_a_request_failure(tmp_path: Path) -> None:
+def test_a_remote_no_ref_may_carry_is_a_request_failure(repos: _Repos) -> None:
     """A remote name that cannot be a ref path component is a request failure.
 
     Without a target the replay target comes from the remote's symbolic
@@ -307,12 +345,13 @@ def test_a_remote_no_ref_may_carry_is_a_request_failure(tmp_path: Path) -> None:
     value must surface as a domain request error rather than an uncaught
     ``ValueError`` escaping the command's handler.
     """
-    repo = _repo(tmp_path, remotes=("origin",))
+    repo = repos(remotes=("origin",))
 
     with pytest.raises(InvalidRemoteNameError) as refusal:
         _target(
             wheresat_request.ResolutionRequest(remote="bad?name"),
             _Graph(),
+            repos=repos,
             repo=repo,
         )
 

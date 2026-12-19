@@ -13,10 +13,10 @@ the command line into object IDs, the credential a run needs before it can ask
 anything, and the writes a run was asked to make — and the workflow that
 reports it must not have to name any of them.
 
-Nothing here reads anything. :func:`failure_line` turns one failed command into
-the single line a message can carry: a read that fails is reported as
-indeterminate rather than read as a negative answer (INV-5), so what Git said
-is the whole of what an operator has to act on.
+Nothing here reads anything. The wording of a failed Git command lives in the
+Git adapter module :mod:`git_donkey.wheresat_git_failures`, so this vocabulary
+stays in domain terms; each class is mapped to the recorder's label at the
+adapter boundary.
 
 """
 
@@ -25,10 +25,10 @@ from __future__ import annotations
 import typing as typ
 
 type FailureClass = typ.Literal[
-    "git_command_error",
+    "graph_read_failed",
     "shallow_history",
     "stack_record_malformed",
-    "github_api_error",
+    "forge_read_failed",
     "credential_unavailable",
     "search_incomplete",
 ]
@@ -219,29 +219,3 @@ class WheresatCredentialError(WheresatUsageError):
     environment's.
 
     """
-
-
-def failure_line(stderr: str, status: object) -> str:
-    """Return the most specific line Git reported for a failed command.
-
-    Parameters
-    ----------
-    stderr : str
-        What the command wrote to standard error.
-    status : object
-        Exit status the command reported. It is typed loosely because
-        GitPython types its exit status as a union wide enough to hold the
-        message a command-not-found failure carries, and only its rendering
-        matters here.
-
-    Returns
-    -------
-    str
-        The first line Git reported, or the exit status when it reported
-        nothing.
-
-    """
-    lines = (stderr or "").strip().splitlines()
-    if lines:
-        return lines[0]
-    return f"git exited with status {status}"

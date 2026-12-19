@@ -15,7 +15,8 @@ import typing as typ
 
 from git_donkey import stack_record_git
 from git_donkey._constants import GIT_ANSWERED_NO, GIT_ANSWERED_YES, OFFLINE_GIT_ENV
-from git_donkey.wheresat_errors import WheresatGraphError, failure_line
+from git_donkey.wheresat_errors import WheresatGraphError
+from git_donkey.wheresat_git_failures import failure_line
 
 if typ.TYPE_CHECKING:
     from git import Repo
@@ -72,7 +73,50 @@ def remote_tracking_ref(
             reported = failure_line(stderr, status)
             msg = f"cannot tell whether {candidate!r} is a ref: {reported}"
             raise WheresatGraphError(msg)
+        if _ref_exists(repo, candidate, env=env):
+            msg = (
+                f"cannot read {candidate!r} as a commit: the ref names a commit "
+                "this repository does not have"
+            )
+            raise WheresatGraphError(msg)
     return None
+
+
+def _ref_exists(repo: Repo, candidate: str, *, env: dict[str, str] | None) -> bool:
+    """Return whether the ref itself exists, even if its commit is missing.
+
+    ``rev-parse`` with ``^{commit}`` answers status 1 for both an absent ref and
+    a ref pointing at an object the repository lacks. Asking again without the
+    peel distinguishes them: a ref that exists prints its object ID and exits
+    zero even when that object is missing.
+
+    Returns
+    -------
+    bool
+        Whether the ref itself exists.
+
+    Raises
+    ------
+    WheresatGraphError
+        If Git cannot put the question about the candidate ref.
+
+    """
+    status, _, stderr = repo.git.rev_parse(
+        "--verify",
+        "--quiet",
+        "--end-of-options",
+        candidate,
+        with_extended_output=True,
+        with_exceptions=False,
+        env=env,
+    )
+    if status == GIT_ANSWERED_YES:
+        return True
+    if status == GIT_ANSWERED_NO:
+        return False
+    reported = failure_line(stderr, status)
+    msg = f"cannot tell whether {candidate!r} is a ref: {reported}"
+    raise WheresatGraphError(msg)
 
 
 def _candidates(repo: Repo, branch: str) -> tuple[str, ...]:

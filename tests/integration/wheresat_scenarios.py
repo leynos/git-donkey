@@ -39,7 +39,7 @@ import typing as typ
 
 from git import GitCommandError, Repo
 
-from git_donkey import stack_records, wheresat_github
+from git_donkey import stack_records, wheresat_ports
 from git_donkey.wheresat_records import ParentPullRequest
 from tests import git_repo_helpers
 from tests.integration.wheresat_fingerprint import Fingerprint, fingerprint
@@ -111,7 +111,7 @@ def _expect(condition: object, message: str) -> None:
         raise AssertionError(message)
 
 
-class ScriptedForge(wheresat_github.WheresatGitHub):
+class ScriptedForge(wheresat_ports.WheresatGitHub):
     """A forge that knows one pull request and associates nothing with anything.
 
     The parent's head has to be fetched for the run to weigh the gates about it,
@@ -154,8 +154,12 @@ class ScriptedForge(wheresat_github.WheresatGitHub):
 
     @typ.override
     def associated_pull_requests(
-        self, repository: str, commits: cabc.Sequence[str]
-    ) -> wheresat_github.AssociationPage:
+        self,
+        repository: str,
+        commits: cabc.Sequence[str],
+        *,
+        limit: int,
+    ) -> wheresat_ports.AssociationPage:
         """Return the page of a search that examined every commit and found none."""
         return examined_and_found_none(commits)
 

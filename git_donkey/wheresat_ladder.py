@@ -33,8 +33,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from git_donkey.wheresat_errors import FailureClass
-    from git_donkey.wheresat_github import WheresatGitHub
-    from git_donkey.wheresat_graph import WheresatGraph
+    from git_donkey.wheresat_ports import WheresatGitHub, WheresatGraph
     from git_donkey.wheresat_records import ParentPullRequest
 
 type ParentOutcome = typ.Literal["found", "empty", "skipped", "unavailable"]
@@ -205,5 +204,5 @@ def read_pull_request(
     except WheresatGitHubError as exc:
         return faulted(
             f"the pull request {identity_text(identity)} could not be read: {exc}",
-            "github_api_error",
+            "forge_read_failed",
         )

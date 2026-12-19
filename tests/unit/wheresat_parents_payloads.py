@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import typing as typ
 
-from git_donkey import wheresat_github
+from git_donkey import wheresat_ports
 from tests.unit.wheresat_helpers import PARENT_HEAD, PR_REPOSITORY, parent_pull_request
 from tests.unit.wheresat_parents_corpus import (
     ASSOCIATION_REPOSITORY,
@@ -102,7 +102,7 @@ def association_page(
     associations: cabc.Mapping[str, tuple[stack_records.PullRequestIdentity, ...]],
     *,
     truncated: bool = False,
-) -> wheresat_github.AssociationPage:
+) -> wheresat_ports.AssociationPage:
     """Return the association page a search would answer with.
 
     Parameters
@@ -116,11 +116,11 @@ def association_page(
 
     Returns
     -------
-    wheresat_github.AssociationPage
+    wheresat_ports.AssociationPage
         The page, whose examined count is the number of commits keyed.
 
     """
-    return wheresat_github.AssociationPage(
+    return wheresat_ports.AssociationPage(
         associations=associations,
         commits_examined=len(associations),
         truncated=truncated,

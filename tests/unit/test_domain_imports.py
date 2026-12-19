@@ -82,6 +82,7 @@ _PURE_MODULES: typ.Final = (
     "wheresat_patches",
     "wheresat_facts",
     "wheresat_request",
+    "wheresat_ports",
 )
 
 

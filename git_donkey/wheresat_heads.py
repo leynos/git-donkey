@@ -53,7 +53,7 @@ from git_donkey.wheresat_errors import WheresatGraphError
 from git_donkey.wheresat_records import Ancestry
 
 if typ.TYPE_CHECKING:
-    from git_donkey.wheresat_graph import WheresatGraph
+    from git_donkey.wheresat_ports import WheresatGraph
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

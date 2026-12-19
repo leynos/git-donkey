@@ -29,7 +29,6 @@ from __future__ import annotations
 import pytest
 
 from git_donkey import (
-    wheresat_github,
     wheresat_parents,
 )
 from git_donkey.wheresat_errors import (
@@ -427,19 +426,24 @@ def test_the_window_is_capped_by_the_adapter_ceiling() -> None:
     )
 
 
-def test_the_domain_ceiling_matches_the_adapter_endpoint_limit() -> None:
-    """The two ceilings are one number, and this is what keeps them equal.
+def test_the_search_bound_is_the_domain_ceiling_passed_to_the_port() -> None:
+    """The adapter applies the domain's bound rather than a second ceiling.
 
-    The domain clamps its own ``SEARCH_CEILING`` and the adapter clamps its own
-    endpoint limit; keeping the domain out of the adapter's constant is the
-    point. Two separately-declared numbers can drift, so the drift is what this
-    pins: a run must never ask the forge for more commits than it will examine.
+    The domain clamps its own ``SEARCH_CEILING`` and tells the forge port how
+    many commits it may examine. The limit on the port call is therefore the
+    clamped window, and the port records it.
     """
-    assert (
-        wheresat_parents.SEARCH_CEILING == wheresat_github.ASSOCIATION_SEARCH_LIMIT
-    ), (
-        "the domain's search ceiling and the adapter's endpoint limit are one "
-        "number, and must move together"
+    history = graph_over(CHILD_TIP)
+    forge = Forge(page=association_page({CHILD_TIP: ()}))
+
+    ask(
+        boundary_request(),
+        search_bounds(limit=wheresat_parents.SEARCH_CEILING * 10),
+        run=Run(history=history, opener=Opener(forge=forge)),
+    )
+
+    assert forge.search_limits == [wheresat_parents.SEARCH_CEILING], (
+        "the port is asked about no more commits than the domain will examine"
     )
 
 

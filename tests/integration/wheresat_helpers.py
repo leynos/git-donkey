@@ -35,7 +35,12 @@ import typing as typ
 from git import Repo
 from syrupy.matchers import path_type
 
-from git_donkey import stack_record_git, stack_records, wheresat, wheresat_github
+from git_donkey import (
+    stack_record_git,
+    stack_records,
+    wheresat,
+    wheresat_ports,
+)
 from git_donkey.wheresat_errors import WheresatGitHubError
 from tests import git_repo_helpers
 from tests.integration.conftest import _setup_repo
@@ -52,7 +57,7 @@ if typ.TYPE_CHECKING:
     import pytest
     from syrupy.assertion import SnapshotAssertion
 
-    from git_donkey.wheresat_graph import WheresatGraph
+    from git_donkey.wheresat_ports import WheresatGraph
     from git_donkey.wheresat_records import ParentPullRequest
 
 CHILD: typ.Final = "child"
@@ -463,7 +468,7 @@ _UNANSWERED: typ.Final = "this suite's forge answers nothing about a pull reques
 
 def examined_and_found_none(
     commits: cabc.Sequence[str],
-) -> wheresat_github.AssociationPage:
+) -> wheresat_ports.AssociationPage:
     """Return the page of a search that examined every commit and found none.
 
     Every double in these suites answers the association search this way, and
@@ -480,18 +485,18 @@ def examined_and_found_none(
 
     Returns
     -------
-    wheresat_github.AssociationPage
+    wheresat_ports.AssociationPage
         A complete, untruncated page with an empty association for each commit.
 
     """
-    return wheresat_github.AssociationPage(
+    return wheresat_ports.AssociationPage(
         associations=dict.fromkeys(commits, ()),
         commits_examined=len(commits),
         truncated=False,
     )
 
 
-class _AssociationsOnlyForge(wheresat_github.WheresatGitHub):
+class _AssociationsOnlyForge(wheresat_ports.WheresatGitHub):
     """The forge the local suites hand the run in place of GitHub.
 
     The command opens the real port for a run that was handed none and is not
@@ -528,8 +533,12 @@ class _AssociationsOnlyForge(wheresat_github.WheresatGitHub):
 
     @typ.override
     def associated_pull_requests(
-        self, repository: str, commits: cabc.Sequence[str]
-    ) -> wheresat_github.AssociationPage:
+        self,
+        repository: str,
+        commits: cabc.Sequence[str],
+        *,
+        limit: int,
+    ) -> wheresat_ports.AssociationPage:
         """Return the page of a search that examined every commit and found none."""
         return examined_and_found_none(commits)
 
@@ -543,7 +552,7 @@ def run_wheresat(
     capsys: pytest.CaptureFixture[str],
     *,
     graph: WheresatGraph | None = None,
-    forge: wheresat_github.WheresatGitHub | None = None,
+    forge: wheresat_ports.WheresatGitHub | None = None,
 ) -> WheresatRun:
     """Run the command and record everything it reported.
 
@@ -561,12 +570,12 @@ def run_wheresat(
         What the command line asked for.
     capsys : pytest.CaptureFixture[str]
         Capture fixture the run's output is read from.
-    graph : wheresat_graph.WheresatGraph | None, optional
+    graph : wheresat_ports.WheresatGraph | None, optional
         Read-only history questions. A Git-backed graph over the current
         directory's repository is used when it is omitted, which is what every
         suite but one wants; a suite that has to see *which* questions a run
         put hands a graph that records them.
-    forge : wheresat_github.WheresatGitHub | None, optional
+    forge : wheresat_ports.WheresatGitHub | None, optional
         The GitHub port to hand the run, for a suite that has to see what a run
         does with an answer GitHub gave. Omitted, the run is handed
         :data:`_THE_FORGE`. It is never handed ``None`` in this position: the
@@ -622,7 +631,7 @@ def run_wheresat_at(
     options: wheresat.WheresatOptions,
     capsys: pytest.CaptureFixture[str],
     *,
-    forge: wheresat_github.WheresatGitHub | None = None,
+    forge: wheresat_ports.WheresatGitHub | None = None,
 ) -> WheresatRun:
     """Run the command from ``directory``, which is read as the repository.
 
@@ -635,7 +644,7 @@ def run_wheresat_at(
         What the command line asked for.
     capsys : pytest.CaptureFixture[str]
         Capture fixture the run's output is read from.
-    forge : wheresat_github.WheresatGitHub | None, optional
+    forge : wheresat_ports.WheresatGitHub | None, optional
         The GitHub port to hand the run, passed through to
         :func:`run_wheresat`.
 

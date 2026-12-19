@@ -48,7 +48,7 @@ from git_donkey.wheresat_records import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from git_donkey.wheresat_graph import WheresatGraph
+    from git_donkey.wheresat_ports import WheresatGraph
 
 
 _SOURCE_WORDS: typ.Final[cabc.Mapping[EvidenceKind, str]] = {

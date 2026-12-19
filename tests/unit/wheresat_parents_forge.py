@@ -16,7 +16,7 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-from git_donkey import wheresat_github
+from git_donkey import wheresat_ports
 from tests.unit.wheresat_parents_corpus import ASSOCIATION_REPOSITORY
 
 if typ.TYPE_CHECKING:
@@ -85,7 +85,7 @@ def _supplied[Supplied](
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class Forge(wheresat_github.WheresatGitHub):
+class Forge(wheresat_ports.WheresatGitHub):
     """A forge whose every answer a test supplies, asked in a recorded order.
 
     A question the test did not provide for is a defect in the test rather than
@@ -105,7 +105,7 @@ class Forge(wheresat_github.WheresatGitHub):
         of a stack with ``None``.
     bodies : cabc.Mapping[stack_records.PullRequestIdentity, str]
         What ``pull_request_body`` answers, keyed the same way.
-    page : wheresat_github.AssociationPage
+    page : wheresat_ports.AssociationPage
         What the association search answers.
     read : list[stack_records.PullRequestIdentity]
         Every pull request read, in the order it was asked about.
@@ -128,8 +128,8 @@ class Forge(wheresat_github.WheresatGitHub):
     bodies: cabc.Mapping[stack_records.PullRequestIdentity, str] = dataclasses.field(
         default_factory=dict
     )
-    page: wheresat_github.AssociationPage = dataclasses.field(
-        default_factory=lambda: wheresat_github.AssociationPage(
+    page: wheresat_ports.AssociationPage = dataclasses.field(
+        default_factory=lambda: wheresat_ports.AssociationPage(
             associations={}, commits_examined=0, truncated=False
         )
     )
@@ -142,6 +142,7 @@ class Forge(wheresat_github.WheresatGitHub):
     searches: list[tuple[str, tuple[str, ...]]] = dataclasses.field(
         default_factory=list
     )
+    search_limits: list[int] = dataclasses.field(default_factory=list)
 
     @typ.override
     def pull_request(
@@ -227,8 +228,12 @@ class Forge(wheresat_github.WheresatGitHub):
 
     @typ.override
     def associated_pull_requests(
-        self, repository: str, commits: cabc.Sequence[str]
-    ) -> wheresat_github.AssociationPage:
+        self,
+        repository: str,
+        commits: cabc.Sequence[str],
+        *,
+        limit: int,
+    ) -> wheresat_ports.AssociationPage:
         """Return the association page this test supplied.
 
         The question is recorded whole before it is answered, because what the
@@ -243,10 +248,12 @@ class Forge(wheresat_github.WheresatGitHub):
             one the run names.
         commits : collections.abc.Sequence[str]
             Commits the search asked about, newest first.
+        limit : int
+            Most commits the caller permits the search to examine.
 
         Returns
         -------
-        wheresat_github.AssociationPage
+        wheresat_ports.AssociationPage
             The page this test supplied.
 
         Raises
@@ -259,6 +266,7 @@ class Forge(wheresat_github.WheresatGitHub):
             msg = "the search should be put to the repository the run names"
             raise AssertionError(msg)
         self.searches.append((repository, tuple(commits)))
+        self.search_limits.append(limit)
         return self.page
 
 
@@ -268,7 +276,7 @@ class Opener:
 
     Attributes
     ----------
-    forge : wheresat_github.WheresatGitHub | None
+    forge : wheresat_ports.WheresatGitHub | None
         Port to hand back, or ``None`` for a caller that has none either.
     refusal : Exception | None
         Failure the open raises instead of returning a port.
@@ -277,16 +285,16 @@ class Opener:
 
     """
 
-    forge: wheresat_github.WheresatGitHub | None = None
+    forge: wheresat_ports.WheresatGitHub | None = None
     refusal: Exception | None = None
     opened: list[int] = dataclasses.field(default_factory=list)
 
-    def __call__(self) -> wheresat_github.WheresatGitHub:
+    def __call__(self) -> wheresat_ports.WheresatGitHub:
         """Return the port, or raise the refusal this opener was built with.
 
         Returns
         -------
-        wheresat_github.WheresatGitHub
+        wheresat_ports.WheresatGitHub
             The port the test put in this opener.
 
         Raises

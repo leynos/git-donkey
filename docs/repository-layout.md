@@ -280,33 +280,43 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   `stack_records`, for the pull request identity the shared record carries; the
   Git adapter layers Git's ref-path rule on top of `validate_op_id()` and owns
   `backup_ref()`.
+- `git_donkey.wheresat_ports` is the pure port vocabulary: the `WheresatGraph`,
+  `WheresatCheckout`, and `WheresatGitHub` protocols and the `AssociationPage`
+  value the forge returns. Decision modules import these protocols rather than
+  the adapters that implement them, so a domain module cannot reach GitPython
+  or an HTTP session through the type it is handed. The concrete adapters stay
+  in `wheresat_graph`, `wheresat_checkout`, and `wheresat_github`.
 - `git_donkey.wheresat_errors` is the failure vocabulary, and holds nothing
   that reads anything: `WheresatGraphError` and its `ShallowHistoryError`
   subclass, `WheresatGitHubError`, `WheresatUsageError` and its
   `WheresatCredentialError` subclass, the `WheresatRequestError` subclasses the
   domain resolver raises (`DetachedHeadError`, `InvalidBranchNameError`,
   `NoRemoteError`, `DefaultBranchError`, `ParentSyntaxError`,
-  `RevisionUnresolvedError`, and `RevisionUnnameableError`), the bounded
-  `FailureClass` labels the domain modules report (which the orchestrator maps
-  to the recorder's error kinds), and `failure_line()`, which turns one failed
-  command into the single line a message can carry. The graph failures live
-  below both halves of the read-only port rather than in the reader that
-  history questions happen to be asked through, so the refusal a shallow clone
-  produces is one class whichever half asked the question.
-- `git_donkey.wheresat_graph` is the read-only Git port. It owns the
-  `WheresatGraph` protocol and the `GitWheresatGraph` adapter over GitPython.
-  Nothing here can write: it resolves revisions, asks ancestry questions, lists
-  ranges, compares trees and patches, and reads what the worktree holding the
-  child branch is in the middle of. It also exposes the adapter-owned ref
-  helpers `local_branch_ref()` and `remote_head_ref()`, so request resolution
-  names no ref prefix. The two diff reads it delegates — the cumulative patch
-  identifier and the per-path before-and-after states — are in
-  `wheresat_diffs`. The remote-tracking candidate search lives in
-  `wheresat_remote_tracking`, which is the only place that enumerates remote
-  ref spellings. A worktree stopped mid-rebase is left behind by its branch
-  rather than holding it, so the port reads both the worktree listing and the
-  operation's own state directory before naming the worktree a branch belongs
-  to.
+  `RevisionUnresolvedError`, and `RevisionUnnameableError`), and the bounded
+  `FailureClass` labels the domain modules report (`graph_read_failed`,
+  `forge_read_failed`, and the rest; the orchestrator maps them to the
+  recorder's error kinds). The graph failures live below both halves of the
+  read-only port rather than in the reader that history questions happen to be
+  asked through, so the refusal a shallow clone produces is one class whichever
+  half asked the question.
+- `git_donkey.wheresat_git_failures` holds `failure_line()`, which turns one
+  failed Git command into the single line a message can carry. It is a Git
+  adapter leaf shared by the graph, diff, merge, ref, remote-tracking, and
+  shallowness modules, so the pure error vocabulary names no Git command
+  wording.
+- `git_donkey.wheresat_graph` is the read-only Git adapter. It implements the
+  `WheresatGraph` protocol from `wheresat_ports` over GitPython. Nothing here
+  can write: it resolves revisions, asks ancestry questions, lists ranges,
+  compares trees and patches, and reads what the worktree holding the child
+  branch is in the middle of. It also exposes the adapter-owned ref helpers
+  `local_branch_ref()` and `remote_head_ref()`, so request resolution names no
+  ref prefix. The two diff reads it delegates — the cumulative patch identifier
+  and the per-path before-and-after states — are in `wheresat_diffs`. The
+  remote-tracking candidate search lives in `wheresat_remote_tracking`, which
+  is the only place that enumerates remote ref spellings. A worktree stopped
+  mid-rebase is left behind by its branch rather than holding it, so the port
+  reads both the worktree listing and the operation's own state directory
+  before naming the worktree a branch belongs to.
 - `git_donkey.wheresat_worktrees` is the other half of that port: it reads
   whether the worktree holding a branch is in a state a replay could be run in.
   It shares nothing with the history reader but the failure vocabulary, and is
@@ -316,12 +326,13 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   from it. The worktree Git lists is read through its own `.git` entry and its
   own `status`, so the answer is about the worktree holding the branch rather
   than about the repository the run was started in.
-- `git_donkey.wheresat_checkout` is the other read-only port resolution uses:
-  it reads which branch `HEAD` has checked out, when `--branch` names none, and
-  which remotes the checkout configures, in configuration order, when `--onto`
-  names none. `WheresatCheckout` and `GitWheresatCheckout` keep those checkout
-  facts apart from the history graph in `wheresat_graph`, so the pure request
-  module depends on ports rather than on GitPython.
+- `git_donkey.wheresat_checkout` is the read-only checkout adapter. It
+  implements the `WheresatCheckout` protocol from `wheresat_ports`: it reads
+  which branch `HEAD` has checked out, when `--branch` names none, and which
+  remotes the checkout configures, in configuration order, when `--onto` names
+  none. Keeping the checkout facts in this adapter rather than in the history
+  graph is what lets the pure request module depend on ports rather than on
+  GitPython.
 - `git_donkey.wheresat_refs` is the only object that writes, and a run
   constructs it only when it has to write. It owns the three evidence
   namespaces — `refs/wheresat/op/<op-id>/` for a transported boundary's
@@ -338,15 +349,38 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   per-run namespace and nothing else; the namespace is never swept wholesale,
   because refs live in the common ref store and every worktree of a checkout
   shares `refs/wheresat/`.
-- `git_donkey.wheresat_writes` is the command's complete writing surface: the
-  three things a run can change — the parent head it fetched into the durable
-  cache ref, the ref that keeps a reported boundary from being collected, and
-  the shared stack record `--record` refreshes — are methods here rather than
-  branches of the workflow, so "what can this run change?" has one file for an
-  answer. Constructing this module's value object holds a repository and
-  nothing that writes to it, and the object that does the writing is built
-  inside the method that needs it, so a run that asks for none of the three
-  never has one to reach for.
+- `git_donkey.wheresat_writes` is the command's complete writing surface:
+  `WheresatWrites(context, writer, records)` composes the record refresh and
+  boundary retention over an injected `WheresatRefWriter` and
+  `StackRecordWriter` instead of constructing Git objects itself. The
+  orchestrator builds the concrete writers only on the paths that write — a
+  parent-head fetch, a `--record` refresh, or an unreachable boundary's
+  retention — and passes them in; a read-only run never builds one, which unit
+  tests can also observe through writer doubles.
+- `git_donkey.wheresat_parent_head` owns the fetch of the identified parent's
+  head into its durable cache ref. It accepts a `WheresatRefWriter` port and a
+  resolved remote name rather than a bare repository, so the fetch unit is
+  exercised through the port. A cached head is answered before `--no-fetch` or
+  any remote is consulted, and a fetched commit is held to the payload's
+  `head_sha` rather than trusted.
+- `git_donkey.wheresat_record_refresh` refreshes the branch's stack record when
+  `--record` is asked, writing only an attested boundary and reporting a
+  missing record, unreadable record, or mismatched `--expected-old` as usage
+  errors. The write goes through the injected record writer port and emits the
+  shared `stack_record_write` observation.
+- `git_donkey.wheresat_boundary_retention` separates checking whether a reported
+  boundary needs a durable retaining ref from writing that ref. The
+  reachability check uses only the read-only graph; a writer is requested only
+  when the boundary is unreachable and is injected from the orchestrator rather
+  than constructed here.
+- `git_donkey.wheresat_write_trace` holds the single bounded observation helper
+  the write modules share for record and ref writes.
+- `git_donkey.wheresat_environment` is the command-line environment edge: it
+  opens the repository at the current directory and selects the forge opener
+  for a run, returning no opener when `--offline` forbids consulting the forge.
+- `git_donkey.wheresat_output` writes a rendered assessment or usage failure
+  to the command's streams, keeping the report's pure rendering separate from
+  stdout/stderr selection.
 - `git_donkey.wheresat_remotes` reads the checkout's configuration to answer
   two questions: which GitHub repository its remotes name, and which remote
   holds a given repository. It also owns `repository_from_remote_url()`, the
@@ -370,21 +404,32 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   purpose: a field that is absent is nothing, and a body that is not the shape
   its endpoint promises is a question that went unanswered, and one tolerant
   helper would read those two as the same thing.
-- `git_donkey.wheresat_github` is the `WheresatGitHub` port and its `github3.py`
-  adapter, and it asks the forge exactly four questions: what a pull request
-  merged as, what its body says, whether GitHub records it in a stack, and
-  which pull requests a bounded set of commits belongs to. Every question goes
-  through one primitive, so an answer that is not `200` becomes a
-  `WheresatGitHubError` there and nowhere else and a status the module has
-  never seen cannot reach a caller as data. That is INV-5 at this boundary: a
-  `404` from a credential that cannot see a private repository is a question
-  GitHub could not answer, not a parent that is not there. `github3.py` 4.0.1
-  does not model the `stack` field, so it is read through
-  `pull_request.as_dict()`, which returns the raw payload, and the
-  `GET /repos/{owner}/{repo}/stacks` call is made through the library's own
-  `requests.Session` so that `vcrpy` still intercepts it. The association
-  search is bounded by commits and by wall clock, and reports truncation rather
-  than returning the part it saw as the whole answer.
+- `git_donkey.wheresat_github` is the `github3.py` adapter implementing the
+  `WheresatGitHub` port from `wheresat_ports`, and it asks the forge exactly
+  four questions: what a pull request merged as, what its body says, whether
+  GitHub records it in a stack, and which pull requests a bounded set of
+  commits belongs to. Its explicit `PayloadCache` field holds the pull request
+  payloads read during a run, so the cache is a replaceable value rather than
+  hidden adapter state. `github3.py` 4.0.1 does not model the `stack` field, so
+  it is read through `pull_request.as_dict()`, which returns the raw payload,
+  and the `GET /repos/{owner}/{repo}/stacks` call is made through the library's
+  own `requests.Session` so that `vcrpy` still intercepts it. The association
+  search is passed the domain-computed commit bound: the domain clamps the
+  requested limit and the adapter keeps only the transport page size, request
+  timeout, and network budget. A search that stops short reports truncation
+  rather than returning the part it saw as the whole answer.
+- `git_donkey.wheresat_github_transport` owns the GitHub HTTP transport:
+  credential loading, session construction, request timeouts, the network
+  budget constant, API path encoding, and the single response primitive that
+  turns a non-`200` answer into `WheresatGitHubError`. That is INV-5 at this
+  boundary: a `404` from a credential that cannot see a private repository is a
+  question GitHub could not answer, not a parent that is not there.
+- `git_donkey.wheresat_github_search` owns the commit-to-pull-request
+  association search over an `AssociationSource` port, searching an
+  already-bounded commit sequence within the deadline it is given and reporting
+  truncation. Keeping the search separate from payload caching makes the
+  domain's bound explicit at the call site and the transport's own page limit
+  and network budget adapter details.
 - `git_donkey.wheresat_shared_record` owns the prose form a pull request body
   may carry in place of a local record: a `Stack parent:` line and a
   `Replay boundary (exclusive):` line, which travel to a clone the record never
@@ -416,7 +461,11 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   failed, which is the reading ADR-006 forbids. The body's claim is read here
   and handed on with the identification, because two phases read that record —
   this ladder, for a parent it may name, and the collection phase, for the
-  boundary — and neither may read a different claim than the other.
+  boundary — and neither may read a different claim than the other. The
+  association rung computes the domain search bound by clamping the requested
+  limit to `SEARCH_CEILING` and passes it through the port's
+  `associated_pull_requests(..., limit=...)`; the adapter keeps only the
+  transport page size, timeout, and network budget.
 - `git_donkey.wheresat_parent_claims` carries the body-claim rung of that
   ladder: it puts the parsed shared-record claim to the forge and reports an
   unreadable or ambiguous claim as a fault instead of walking on. It is pure
@@ -459,7 +508,9 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   read, before any gate runs. The gates are then a pure function of a
   `GraphFacts` value, which is what lets a property test hand the policy an
   arbitrary graph. Nothing is asked speculatively: a run that recovered no
-  parent head pays for no question about one.
+  parent head pays for no question about one. A merge-listing fault is tagged
+  with the strongest evidence tier among the commits it breaks, so a failure
+  that touches only inferred evidence cannot demote an attested boundary.
 - `git_donkey.wheresat_patches` collects the patch and path answers gate 7
   compares: the cumulative identifier of each candidate range, the one the
   integration commit introduces, the identifier and per-path before-and-after
@@ -473,7 +524,8 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   It takes `range_key` from `wheresat_records`.
 - `git_donkey.wheresat_faults` (called by `wheresat`, `wheresat_collect` and
   the parent-walk modules) is the typed fault values a collection rung reports
-  instead of a negative answer.
+  instead of a negative answer, with `strongest_tier()` choosing the tier a
+  fault spanning several commits must carry.
 - `git_donkey.wheresat_github_refusals` (called by `wheresat_github`,
   `wheresat_parents_forge` and the request resolution) classifies GitHub
   refusal responses into the bounded error kinds observability records.
@@ -563,7 +615,11 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   an operation id and an unpaired expectation, the mapping from domain request
   errors to flag wording, the exit status, and the bounded observations.
   `run_git_wheresat()` resolves what the run was asked to something immutable,
-  calls the modules above in the procedure's order, and returns the exit code;
+  fetches the identified parent head through `wheresat_parent_head`, evaluates
+  the evidence, applies record and retention writes through `WheresatWrites`
+  and its injected concrete writers, writes the result through
+  `wheresat_output`, and returns the exit code. Concrete writers are built only
+  on write paths, so the default read-only run constructs none.
   `git_donkey.cli` exposes it as the `git-wheresat` console script, from which
   Git discovers `git wheresat`.
 

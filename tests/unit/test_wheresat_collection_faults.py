@@ -68,7 +68,7 @@ def test_a_weaker_source_fault_leaves_an_established_boundary_alone() -> None:
 
     for tier in (EvidenceTier.INFERRED, EvidenceTier.DERIVED):
         fault = Fault(
-            f"the {tier.value} source could not be read", "git_command_error", tier=tier
+            f"the {tier.value} source could not be read", "graph_read_failed", tier=tier
         )
         forced = apply_collection_faults(established, (fault,))
 

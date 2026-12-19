@@ -73,8 +73,8 @@ from git_donkey.wheresat_records import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from git_donkey.wheresat_graph import WheresatGraph
     from git_donkey.wheresat_heads import ParentHead
+    from git_donkey.wheresat_ports import WheresatGraph
 
 
 MAX_CANDIDATES: typ.Final = 32
@@ -760,7 +760,7 @@ def ask[Answer](
     except ShallowHistoryError as exc:
         return None, Fault(f"{question}: {exc}", "shallow_history")
     except (WheresatGraphError, stack_record_ports.StackRecordError) as exc:
-        return None, Fault(f"{question}: {exc}", "git_command_error")
+        return None, Fault(f"{question}: {exc}", "graph_read_failed")
 
 
 def _result(

@@ -15,7 +15,8 @@ import typing as typ
 from git import GitCommandError
 
 from git_donkey._constants import OFFLINE_GIT_ENV
-from git_donkey.wheresat_errors import WheresatGraphError, failure_line
+from git_donkey.wheresat_errors import WheresatGraphError
+from git_donkey.wheresat_git_failures import failure_line
 
 if typ.TYPE_CHECKING:
     from git import Repo

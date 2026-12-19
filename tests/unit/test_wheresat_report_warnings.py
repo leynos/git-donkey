@@ -37,21 +37,26 @@ if typ.TYPE_CHECKING:
     from syrupy.assertion import SnapshotAssertion
 
 
-def _warned_report() -> str:
-    """Return an established report carrying every warning a worktree can raise."""
+def test_the_warnings_a_replay_cannot_run_under_match_snapshot(
+    snapshot: SnapshotAssertion,
+) -> None:
+    """The prose that stops a reader running an unsafe replay must not drift."""
     assessment, request = _established()
     warnings = report.worktree_warnings(
         request.branch,
         WorktreeState(operation=GitOperation.REBASE, dirty=True),
     )
-    return report.render_text(assessment, request, warnings=warnings)
+    rendered = report.render_text(assessment, request, warnings=warnings)
+    lines = report._text_warnings(warnings)
 
-
-def test_the_warnings_a_replay_cannot_run_under_match_snapshot(
-    snapshot: SnapshotAssertion,
-) -> None:
-    """The prose that stops a reader running an unsafe replay must not drift."""
-    assert _warned_report() == snapshot, (
+    assert lines[1] == "Warnings", "the warned report has a warnings section"
+    assert lines[2].startswith("  - a rebase is already in progress"), (
+        "the stopped operation is named in the report"
+    )
+    assert lines[3].startswith(
+        "  - the worktree holding child has uncommitted changes"
+    ), "the dirty worktree is named in the report"
+    assert rendered == snapshot, (
         "expected the warned report to match the recorded snapshot"
     )
 

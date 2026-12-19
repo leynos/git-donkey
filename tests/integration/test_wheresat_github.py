@@ -59,10 +59,8 @@ import pytest
 
 from git_donkey import stack_records
 from git_donkey.wheresat_errors import WheresatGitHubError
-from git_donkey.wheresat_github import (
-    REQUEST_TIMEOUT_SECONDS,
-    ApiWheresatGitHub,
-)
+from git_donkey.wheresat_github import ApiWheresatGitHub
+from git_donkey.wheresat_github_transport import REQUEST_TIMEOUT_SECONDS
 from tests.integration.conftest import _RECORDER_HEADERS
 
 if typ.TYPE_CHECKING:
@@ -362,7 +360,7 @@ def test_the_association_search_names_the_pull_request(
     over is the shape a search has when it saw the whole history, which is what
     the rung above reads before it treats an empty answer as an answer.
     """
-    page = github.associated_pull_requests(REPOSITORY, [SQUASH_COMMIT])
+    page = github.associated_pull_requests(REPOSITORY, [SQUASH_COMMIT], limit=20)
 
     _asked(wheresat_parent_metadata_cassette, f"/commits/{SQUASH_COMMIT}/pulls")
     assert page.associations == {SQUASH_COMMIT: (MERGED,)}, (

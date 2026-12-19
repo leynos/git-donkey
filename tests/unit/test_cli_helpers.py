@@ -170,3 +170,25 @@ def test_donkey_require_fetch_refspec_reports_unreadable_configuration(
     assert "has no fetch refspec" not in stderr, (
         "an unreadable value must not be reported as a missing refspec"
     )
+
+
+def test_print_error_omits_the_emoji_for_another_commands_prefix(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A command other than git-donkey gets a plain prefixed message."""
+    helpers._print_error("git-wheresat", "the boundary is refused")
+
+    assert capsys.readouterr().err == "git-wheresat: the boundary is refused\n", (
+        "a non-donkey prefix must not acquire the donkey emoji"
+    )
+
+
+def test_print_error_uses_the_donkey_emoji_for_its_own_prefix(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """git-donkey's own failures carry its default emoji."""
+    helpers._print_error("git-donkey", "the branch is missing")
+
+    assert capsys.readouterr().err == "git-donkey: 💀 the branch is missing\n", (
+        "git-donkey's prefix must select its default emoji"
+    )

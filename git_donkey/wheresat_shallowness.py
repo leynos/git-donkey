@@ -25,7 +25,8 @@ import typing as typ
 from git import GitCommandError, Repo
 
 from git_donkey._constants import OFFLINE_GIT_ENV
-from git_donkey.wheresat_errors import WheresatGraphError, failure_line
+from git_donkey.wheresat_errors import WheresatGraphError
+from git_donkey.wheresat_git_failures import failure_line
 
 _SHALLOW_REFUSAL: typ.Final = (
     "the repository's history is shallow, so Git's traversal stops at the "

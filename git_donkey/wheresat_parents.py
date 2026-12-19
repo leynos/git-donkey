@@ -78,16 +78,19 @@ from git_donkey.wheresat_parent_claims import claimed_parent
 SEARCH_CEILING: typ.Final = 20
 """How many of the child's commits one search may examine.
 
-A ceiling, not a default: the search limit may ask for fewer and not for more. The
-adapter carries its own endpoint limit and a test keeps the two equal, so the
-domain clamps its own number and a transport change is not a rule here.
+A ceiling, not a default: the search limit may ask for fewer and not for more.
+The domain clamps its own number and passes the bound to the adapter, so the
+transport applies the caller's limit rather than carrying independent policy.
 """
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from git_donkey.wheresat_github import AssociationPage, WheresatGitHub
-    from git_donkey.wheresat_graph import WheresatGraph
+    from git_donkey.wheresat_ports import (
+        AssociationPage,
+        WheresatGitHub,
+        WheresatGraph,
+    )
     from git_donkey.wheresat_records import BoundaryRequest, ParentPullRequest
 
 _TOO_LONG: typ.Final = (
@@ -233,10 +236,11 @@ def _searched(
     port = _forge(opener)
     if isinstance(port, ParentIdentification):
         return _with_record_fault(port, record_fault)
-    window = _window(request, bounds.limit, graph=reads.graph)
+    bound = _search_bound(bounds.limit)
+    window = _window(request, bound, graph=reads.graph)
     if isinstance(window, ParentIdentification):
         return _with_record_fault(window, record_fault)
-    page = _page(port, repository, window)
+    page = _page(port, repository, window, limit=bound)
     if isinstance(page, ParentIdentification):
         return _with_record_fault(page, record_fault)
     return _with_record_fault(
@@ -281,7 +285,7 @@ def _with_record_fault(
     return dataclasses.replace(
         identified,
         faults=(fault, *identified.faults),
-        error_kind=identified.error_kind or "git_command_error",
+        error_kind=identified.error_kind or "graph_read_failed",
     )
 
 
@@ -356,12 +360,17 @@ def _forge(
             f"the forge could not be opened: {exc}", "credential_unavailable"
         )
     except WheresatGitHubError as exc:
-        return faulted(f"the forge could not be opened: {exc}", "github_api_error")
+        return faulted(f"the forge could not be opened: {exc}", "forge_read_failed")
+
+
+def _search_bound(limit: int) -> int:
+    """Return the domain's clamped commit bound for one association search."""
+    return min(max(limit, 1), SEARCH_CEILING)
 
 
 def _window(
     request: BoundaryRequest,
-    limit: int,
+    window: int,
     *,
     graph: WheresatGraph,
 ) -> tuple[str, ...] | ParentIdentification:
@@ -378,8 +387,8 @@ def _window(
     ----------
     request : BoundaryRequest
         What the run set out to answer, for the tip the history is read from.
-    limit : int
-        Commits the search may examine, from the search limit.
+    window : int
+        Commits the search may examine, already clamped to the domain ceiling.
     graph : WheresatGraph
         Read-only history questions.
 
@@ -389,7 +398,6 @@ def _window(
         The commits to ask about, newest first, or the refusal to report.
 
     """
-    window = min(max(limit, 1), SEARCH_CEILING)
     try:
         history = graph.history(request.child_tip, limit=window + 1)
     except ShallowHistoryError as exc:
@@ -398,7 +406,7 @@ def _window(
         )
     except WheresatGraphError as exc:
         return faulted(
-            f"the child's history could not be read: {exc}", "git_command_error"
+            f"the child's history could not be read: {exc}", "graph_read_failed"
         )
     if len(history) > window:
         return faulted(_TOO_LONG.format(window=window), "search_incomplete")
@@ -409,6 +417,8 @@ def _page(
     port: WheresatGitHub,
     repository: str,
     commits: tuple[str, ...],
+    *,
+    limit: int,
 ) -> AssociationPage | ParentIdentification:
     """Return the pull requests associated with the child's commits.
 
@@ -420,6 +430,8 @@ def _page(
         ``OWNER/REPOSITORY`` slug the commits belong to.
     commits : tuple[str, ...]
         Commits to ask about, newest first.
+    limit : int
+        Most commits the caller permits the search to examine.
 
     Returns
     -------
@@ -430,12 +442,12 @@ def _page(
 
     """
     try:
-        page = port.associated_pull_requests(repository, commits)
+        page = port.associated_pull_requests(repository, commits, limit=limit)
     except WheresatGitHubError as exc:
         return faulted(
             f"the pull requests associated with the child's commits could not "
             f"be read: {exc}",
-            "github_api_error",
+            "forge_read_failed",
         )
     if page.truncated:
         return faulted(
@@ -665,7 +677,7 @@ def _below_the_child(
         return faulted(
             f"the stack GitHub records for {identity_text(child.identity)} "
             f"could not be read: {exc}",
-            "github_api_error",
+            "forge_read_failed",
         )
     if identity is None:
         return None
