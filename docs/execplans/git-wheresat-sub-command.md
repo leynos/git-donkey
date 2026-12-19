@@ -10688,3 +10688,24 @@ The original-issue reassessment also corrected the oversized-window text in
 `docs/squash-restack-boundary-recovery.md`: it now describes the prefix clause's
 `INDETERMINATE` answer and the gate's worst-answer clause precedence, rather
 than claiming the gate always reports the unavailable-prefix diagnostic.
+
+### Formal-review remediation, round five (2026-12-19)
+
+CodeRabbit's reconciliation at `a6ae81b` confirmed the three saved pre-merge
+rows resolved in source and found one remaining documentation error: the
+migration guide claimed a console `git wheresat` run creates and releases a
+per-run evidence namespace under `refs/wheresat/op/<op-id>/`. In fact no
+console run creates that namespace today: a fetched parent head is cached in
+the durable ref `refs/wheresat/parent-head/<owner>/<repository>/<number>`, and
+a boundary no other ref reaches is retained at
+`refs/wheresat/boundary/<branch>`. The same stale claim appeared in the users'
+guide and in the repository layout's description of `release()`. All three
+documents now state the actual evidence refs and preserve the per-run ref API
+as the surface for a transported boundary.
+
+The three original-issue and pre-merge assessment replies at `a6ae81b` also
+confirmed the issue #216 requirements, the Gate 7 safety verdict, the
+native-stack regression, the Domain Architecture repair, and the invalid-remote
+fix addressed in source. Hosted `lint-test`, `build-dist`, CodeScene, and Gecko
+passed on `a6ae81b`; the saved pre-merge rows remain stale until refreshed on
+the final head.

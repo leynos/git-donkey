@@ -324,16 +324,20 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   module depends on ports rather than on GitPython.
 - `git_donkey.wheresat_refs` is the only object that writes, and a run
   constructs it only when it has to write. It owns the three evidence
-  namespaces — `refs/wheresat/op/<op-id>/` for one run's own fetches,
-  `refs/wheresat/parent-head/<owner>/<repo>/<n>`, and
-  `refs/wheresat/boundary/<branch>` for a boundary no other ref reaches — plus
-  the `WheresatRefWriter` protocol and the `GitWheresatRefWriter` adapter. The
-  ref builder validates operation ids through `validate_operation_id()`, which
-  combines `wheresat_records.validate_op_id()`'s pure alphabet with Git's
-  ref-path rule; the command-line check calls the same function. `release()`
-  deletes the per-run namespace and nothing else, and the run calls it from a
-  `finally` block; the namespace is never swept wholesale, because refs live in
-  the common ref store and every worktree of a checkout shares `refs/wheresat/`.
+  namespaces — `refs/wheresat/op/<op-id>/` for a transported boundary's
+  evidence, `refs/wheresat/parent-head/<owner>/<repo>/<n>` caching a fetched
+  parent head, and `refs/wheresat/boundary/<branch>` for a boundary no other
+  ref reaches — plus the `WheresatRefWriter` protocol and the
+  `GitWheresatRefWriter` adapter. A console run writes the parent-head cache
+  and boundary namespaces; no console run creates a per-run namespace today,
+  and the namespace remains the surface a run that transported a boundary into
+  it would use. The ref builder validates operation ids through
+  `validate_operation_id()`, which combines
+  `wheresat_records.validate_op_id()`'s pure alphabet with Git's ref-path rule;
+  the command-line check calls the same function. `release()` deletes the
+  per-run namespace and nothing else; the namespace is never swept wholesale,
+  because refs live in the common ref store and every worktree of a checkout
+  shares `refs/wheresat/`.
 - `git_donkey.wheresat_writes` is the command's complete writing surface: the
   three things a run can change — the parent head it fetched into the durable
   cache ref, the ref that keeps a reported boundary from being collected, and

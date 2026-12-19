@@ -750,9 +750,11 @@ git wheresat --branch issue-123-fix
 
 Without `--record` the command never moves a branch, never changes a worktree
 or the index, and writes no stack record. It does add persistent evidence refs
-under `refs/wheresat/`: a per-run namespace it releases when it finishes, and a
-boundary ref retained at `refs/wheresat/boundary/<branch>` for a boundary that
-nothing else reaches, so a later `git gc` cannot collect it.
+under `refs/wheresat/`: a fetched parent head is cached at
+`refs/wheresat/parent-head/<owner>/<repository>/<number>` so later runs need
+not fetch it again, and a boundary ref is retained at
+`refs/wheresat/boundary/<branch>` for a boundary that nothing else reaches, so
+a later `git gc` cannot collect it.
 
 It exits with one of four statuses:
 

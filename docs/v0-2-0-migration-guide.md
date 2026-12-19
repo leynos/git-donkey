@@ -361,10 +361,12 @@ versioned envelope on every status, `2` and `3` included, so a script never has
 to parse prose to find out what happened.
 
 Without `--record` a run changes no branch, worktree, index, or stack record.
-The refs it writes are its own, under `refs/wheresat/`: a per-run namespace it
-releases when it finishes, and a boundary ref retained at
-`refs/wheresat/boundary/<branch>` so a later `git gc` cannot collect an answer
-the report has already given. `--record` refreshes the branch's
+The refs it writes are its own, under `refs/wheresat/`: a fetched parent head
+is cached at `refs/wheresat/parent-head/<owner>/<repository>/<number>` and can
+remain there for later runs, and a boundary ref is retained at
+`refs/wheresat/boundary/<branch>` when nothing else reaches the boundary, so a
+later `git gc` cannot collect an answer the report has already given.
+`--record` refreshes the branch's
 [stack record](#stack-records-for-new-branches) instead of only reading it, and
 never invents one for a branch nobody recorded.
 
