@@ -41,6 +41,7 @@ from git_donkey.wheresat_errors import (
     DefaultBranchError,
     DetachedHeadError,
     InvalidBranchNameError,
+    InvalidRemoteNameError,
     NoRemoteError,
     RevisionUnnameableError,
     WheresatGraphError,
@@ -110,8 +111,8 @@ class _Graph:
 
     @staticmethod
     def remote_head_ref(remote: str) -> str:
-        """Return the remote's symbolic HEAD alias."""
-        return f"refs/remotes/{remote}/HEAD"
+        """Return the remote's symbolic HEAD alias when it is valid."""
+        return stack_record_git.remote_head_ref(remote)
 
 
 def _repo(
@@ -295,4 +296,29 @@ def test_a_detached_head_with_no_branch_option_is_a_request_failure(
     )
     assert branch == "topic", (
         "an explicit branch is still resolved from a detached checkout"
+    )
+
+
+def test_a_remote_no_ref_may_carry_is_a_request_failure(tmp_path: Path) -> None:
+    """A remote name that cannot be a ref path component is a request failure.
+
+    Without a target the replay target comes from the remote's symbolic
+    ``HEAD``, and building that alias validates the remote name. An unsafe
+    value must surface as a domain request error rather than an uncaught
+    ``ValueError`` escaping the command's handler.
+    """
+    repo = _repo(tmp_path, remotes=("origin",))
+
+    with pytest.raises(InvalidRemoteNameError) as refusal:
+        _target(
+            wheresat_request.ResolutionRequest(remote="bad?name"),
+            _Graph(),
+            repo=repo,
+        )
+
+    assert refusal.value.remote == "bad?name", (
+        "the refusal keeps the remote name that could not be used"
+    )
+    assert "invalid ref path component" in str(refusal.value), (
+        "the refusal carries Git's own reason for refusing the remote name"
     )

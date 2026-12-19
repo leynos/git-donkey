@@ -10664,5 +10664,22 @@ the remaining findings were addressed on top of that head.
   `spelling`, `markdownlint`, `nixie`, `test-workflow-contracts`, `lint`
   (interrogate 100.0%, pylint 10.00/10 on both configs, pyscn clean, skylos
   passed), `typecheck` (`ty` 0.0.79), `test` (2018 passed, 48 snapshots), and
-  `crosshair` (9 conditions confirmed over all paths). The fresh review follows
-  on the new head.
+  `crosshair` (9 conditions confirmed over all paths).
+
+### Formal-review remediation, round four (2026-12-19)
+
+CodeRabbit's reconciliation of formal review `6419313386` at `8e367d4`
+confirmed the documentation, native-stack, and Domain Architecture findings
+addressed in source, and found one remaining correctness defect: without
+`--onto`, an invalid `--remote` value reached `graph.remote_head_ref(remote)` in
+`wheresat_request._default_branch_ref`, whose `ValueError` escaped the command
+handler, so the run could produce a traceback instead of the usage status and
+JSON error envelope. The resolver now catches that `ValueError` and raises the
+domain `InvalidRemoteNameError`; the command adapter maps it to
+`--remote cannot name a remote: ...`. Regression tests cover the domain error
+and the text and JSON usage-failure paths. All ten local commit gates passed
+sequentially on CPython 3.13.13 (`UV_PYTHON=3.13`): `make build`, `check-fmt`,
+`spelling`, `markdownlint`, `nixie`, `test-workflow-contracts`, `lint`
+(interrogate 100.0%, pylint 10.00/10 on both configs, pyscn clean, skylos
+passed), `typecheck`, `test` (2020 passed, 48 snapshots), and `crosshair` (all
+nine confirmation points confirmed over all paths).

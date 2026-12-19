@@ -28,6 +28,7 @@ from git_donkey.wheresat_errors import (
     DefaultBranchError,
     DetachedHeadError,
     InvalidBranchNameError,
+    InvalidRemoteNameError,
     NoRemoteError,
     ParentSyntaxError,
     RevisionUnnameableError,
@@ -300,6 +301,8 @@ def _default_branch_ref(remote: str, graph: WheresatGraph) -> str:
 
     Raises
     ------
+    InvalidRemoteNameError
+        If the remote name cannot be carried in a remote-tracking ref.
     DefaultBranchError
         If the remote-tracking ``HEAD`` is not a symbolic ref, which is the
         case for a remote that was never fetched from, or if Git cannot be
@@ -310,7 +313,10 @@ def _default_branch_ref(remote: str, graph: WheresatGraph) -> str:
         failure and a graph fault would abort the command without its report.
 
     """
-    alias = graph.remote_head_ref(remote)
+    try:
+        alias = graph.remote_head_ref(remote)
+    except ValueError as exc:
+        raise InvalidRemoteNameError(remote, str(exc)) from exc
     try:
         ref = graph.symbolic_ref(alias)
     except WheresatGraphError as exc:

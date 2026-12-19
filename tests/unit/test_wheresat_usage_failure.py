@@ -95,3 +95,37 @@ def test_a_refusal_kind_is_declared_bounded() -> None:
     assert "usage_refusal" in typ.get_args(observability.ErrorKind.__value__), (
         "the kind a refused run records is part of the declared ErrorKind set"
     )
+
+
+def test_an_invalid_remote_is_a_usage_failure_in_text_and_json(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An unsafe remote name is reported as a usage failure in both modes."""
+    bad_remote = "bad?name"
+    with git_repo_helpers.seed_repo(tmp_path / "repo") as repo:
+        json_code = _recorded(
+            repo, wheresat.WheresatOptions(remote=bad_remote, json=True, offline=True)
+        )
+        json_output = capsys.readouterr()
+        text_code = _recorded(
+            repo, wheresat.WheresatOptions(remote=bad_remote, json=False, offline=True)
+        )
+        text_output = capsys.readouterr()
+
+    assert json_code == wheresat_report.EXIT_USAGE, (
+        "an invalid remote is a usage failure, not an uncaught traceback"
+    )
+    assert not json_output.err, "the JSON mode writes only its envelope"
+    payload = json.loads(json_output.out)
+    assert payload["exitCode"] == wheresat_report.EXIT_USAGE, (
+        "the error envelope carries the usage status"
+    )
+    assert "--remote" in payload["error"], "the envelope names the option it refused"
+    assert bad_remote in payload["error"], "the envelope names the value it refused"
+    assert text_code == wheresat_report.EXIT_USAGE, (
+        "the text mode reports the same usage failure"
+    )
+    assert not text_output.out, "the text mode writes no envelope"
+    assert "--remote" in text_output.err, "the diagnostic names the option it refused"
+    assert bad_remote in text_output.err, "the diagnostic names the value it refused"

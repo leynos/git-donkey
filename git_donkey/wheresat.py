@@ -101,6 +101,7 @@ from git_donkey.wheresat_errors import (
     DetachedHeadError,
     FailureClass,
     InvalidBranchNameError,
+    InvalidRemoteNameError,
     NoRemoteError,
     ParentSyntaxError,
     RevisionUnresolvedError,
@@ -538,6 +539,8 @@ def _usage_message(error: WheresatRequestError) -> str:
             return f"{error}; name one with --branch"
         case InvalidBranchNameError():
             return f"--branch cannot name a branch: {error.reason}"
+        case InvalidRemoteNameError():
+            return f"--remote cannot name a remote: {error.reason}"
         case NoRemoteError() | DefaultBranchError():
             return f"{error}; pass --onto to name the replay target"
         case ParentSyntaxError():

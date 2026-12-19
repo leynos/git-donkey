@@ -128,6 +128,18 @@ class InvalidBranchNameError(WheresatRequestError):
         super().__init__(f"the branch {branch!r} cannot name a branch: {reason}")
 
 
+class InvalidRemoteNameError(WheresatRequestError):
+    """A requested remote name cannot be carried in a remote-tracking ref."""
+
+    def __init__(self, remote: str, reason: str) -> None:
+        """Record the refused remote and the reason Git refused it."""
+        self.remote = remote
+        self.reason = reason
+        super().__init__(
+            f"the remote {remote!r} cannot name a remote-tracking ref: {reason}"
+        )
+
+
 class NoRemoteError(WheresatRequestError):
     """No configured remote can name the default branch."""
 
