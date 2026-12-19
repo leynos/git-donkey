@@ -73,19 +73,17 @@ def test_open_descriptor_blocks_retirement(tmp_path: Path) -> None:
         assert scan.inspect_tree(tmp_path).blockers, "The log is in use"
 
 
-def test_bind_mount_is_not_scanned(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_bind_mount_is_not_scanned(tmp_path: Path) -> None:
     """A same-device bind mount is unsafe even when is_mount misses it."""
     task = tmp_path / "task"
     mount = task / "bind mount"
     mount.mkdir(parents=True)
     (mount / "foreign").write_bytes(b"not owned")
-    table = tmp_path / "mountinfo"
+    table = tmp_path / "self/mountinfo"
+    table.parent.mkdir()
     escaped = str(mount).replace(" ", r"\040")
     table.write_text(f"21 20 8:2 /src {escaped} rw - ext4 /dev/sda2 rw\n")
-    monkeypatch.setattr(scan, "_MOUNTINFO", table)
-    result = scan.inspect_tree(task)
+    result = scan.inspect_tree(task, procfs=tmp_path)
     assert not result.size, "No payload under mounts should be read"
     assert result.blockers, "Keep mounted paths"
 
@@ -121,10 +119,12 @@ def test_quarantine_keeps_review_identity(tmp_path: Path) -> None:
 @settings(deadline=None)
 @given(st.binary(), st.binary())
 def test_payload_changes_expire_receipt(first: bytes, other: bytes) -> None:
-    """Keep inode, size and timestamps stable for a same-length substitution."""
+    """Change the payload while preserving inode and modification time."""
     assume(first != other)
     with tempfile.TemporaryDirectory() as name:
         procfs = Path(name)
+        (procfs / "self").mkdir()
+        (procfs / "self/mountinfo").touch()
         item = procfs / "payload"
         item.write_bytes(first)
         initial = scan.inspect_tree(item, procfs=procfs)
@@ -135,3 +135,9 @@ def test_payload_changes_expire_receipt(first: bytes, other: bytes) -> None:
                 os.utime(item, ns=(timestamp, timestamp))
                 new = scan.inspect_tree(item, procfs=procfs)
                 assert initial.digest != new.digest, "Payload substitution"
+
+
+def test_missing_mount_table(tmp_path: Path) -> None:
+    """An unavailable mount table cannot establish safe traversal."""
+    with pytest.raises(FileNotFoundError):
+        scan.inspect_tree(tmp_path, procfs=tmp_path)

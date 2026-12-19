@@ -9,6 +9,7 @@ on standard output and reports operational errors on standard error.
 
 import dataclasses
 import datetime as dt
+import functools
 import getpass
 import json
 import os
@@ -20,10 +21,11 @@ from cyclopts import App, Parameter
 from git import GitError, Repo
 
 from git_donkey.scratch_inspect import classify, inspect_tree
-from git_donkey.scratch_policy import Category
+from git_donkey.scratch_inventory import scan
+from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_remove import withdraw
-from git_donkey.scratch_review import Inventory, Review
-from git_donkey.scratch_store import Metadata, Runtime, Task, locked, validated_root
+from git_donkey.scratch_review import Review
+from git_donkey.scratch_store import Runtime, Task, locked, validated_root
 
 _app = App(name="git scratch", help="Manage scratch tasks and review retention.")
 _OPTIONS = Metadata()
@@ -122,7 +124,7 @@ def _inventory(directory: Path) -> None:
 @_app.command(name="audit")
 def _audit(*, root: Path | None = None) -> None:
     """Inventory task retention and report all unclassified items."""
-    inventory = Inventory.scan(_root(root), _runtime())
+    inventory = scan(_root(root), _runtime())
     print(json.dumps(dataclasses.asdict(inventory)))
 
 
@@ -147,14 +149,20 @@ def _clean(
 ) -> None:
     """Preview removal, or attest inactivity and release using --confirm TOKEN."""
     item = Task(_root(options.root), category, task, _runtime())
-    service = Review(Inventory.scan, locked, withdraw)
+    service = Review(
+        functools.partial(scan, runtime=item.runtime),
+        item.runtime.now,
+        item.runtime.inspect,
+        locked,
+        withdraw,
+    )
     if options.confirm is None:
         result = service.preview(item)
     else:
         result = service.remove(
             item, options.confirm, authorize_recovery=options.authorize_recovery
         )
-    print(json.dumps(result))
+    print(json.dumps(dataclasses.asdict(result)))
 
 
 def main(tokens: list[str] | None = None) -> None:
@@ -173,5 +181,19 @@ def main(tokens: list[str] | None = None) -> None:
     try:
         _app(tokens, result_action="return_value")
     except (OSError, ValueError, GitError, OverflowError) as exc:
-        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        kind = _error_kind(exc)
+        print(json.dumps({"error": str(exc), "error_kind": kind}), file=sys.stderr)
         raise SystemExit(1) from exc
+
+
+def _error_kind(exc: Exception) -> str:
+    """Keep stderr categories bounded across Git and filesystem providers."""
+    match exc:
+        case OSError():
+            return "io"
+        case GitError():
+            return "git"
+        case OverflowError():
+            return "overflow"
+        case _:
+            return "refusal"
