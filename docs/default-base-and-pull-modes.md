@@ -16,7 +16,7 @@ flowchart TD
     Default --> RemoteBase["remote-tracking ref"]
     Source -->|ANCHOR| Anchor["resolve anchor HEAD locally"]
     Source -->|EXPLICIT| Explicit["normalize explicit base locally"]
-    RemoteBase --> StartPoint["_resolve_start -> (trunk, base)"]
+    RemoteBase --> StartPoint["resolved trunk and base"]
     Anchor --> StartPoint
     Explicit --> StartPoint
     StartPoint --> Update["optional confirmed base update"]
@@ -32,11 +32,12 @@ _Figure 1: git-donkey base selection and worktree creation flow._
 Base selection is split into a pure source choice and an adapter resolution.
 `_choose_base(origin_branch, remote)` returns `_BaseSource.EXPLICIT`,
 `_BaseSource.REMOTE` or `_BaseSource.ANCHOR` from the request and remote
-availability. It reads no refs and performs no fetch. `_resolve_start()` then
-resolves that source and returns `(trunk, base)`. The workflow maps the source
-to the observability `base_kind` after resolution. A bare repository without a
-remote has no known trunk, so its trunk value is empty and stack birth
-recording is disabled.
+availability. It reads no refs and performs no fetch. The `_prepare_start()`
+command calls `_fetch_remote_default_ref()` for the remote source or
+`_resolve_local_start()` for local reads. Both return `(trunk, base)`. The
+workflow maps the source to the observability `base_kind` after resolution. A
+bare repository without a remote has no known trunk, so its trunk value is
+empty and stack birth recording is disabled.
 
 With a remote configured, an omitted `git donkey` base means the fetched
 default branch on the principal remote. The principal remote remains the first

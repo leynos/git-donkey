@@ -38,11 +38,12 @@ Resolve the layout from any directory inside the repository::
 
 from __future__ import annotations
 
+import configparser
 import dataclasses
 import enum
 from pathlib import Path
 
-from git import GitCommandError, Repo
+from git import GitCommandError, GitError, Repo
 
 from git_donkey import bare_layout
 
@@ -96,7 +97,7 @@ def default_worktrees_root(
     kind: LayoutKind,
     remote_name: str = "",
     *,
-    bare_root: Path = bare_layout.BARE_ROOT,
+    bare_root: Path,
 ) -> Path:
     """Return the worktrees root used when none is configured.
 
@@ -109,8 +110,8 @@ def default_worktrees_root(
         The main worktree, or the bare repository directory.
     kind : LayoutKind
         Whether ``anchor_dir`` is a main worktree or a bare repository.
-    bare_root : Path, optional
-        State directory supplied by the adapter, unexpanded by default.
+    bare_root : Path
+        State directory supplied by the adapter.
     remote_name : str, optional
         Repository component of the first fetch URL, when available.
 
@@ -126,10 +127,15 @@ def default_worktrees_root(
 
     Examples
     --------
-    >>> default_worktrees_root(Path("/src/repo"), LayoutKind.MAIN_WORKTREE)
+    >>> state = Path("/home/user/state")
+    >>> default_worktrees_root(
+    ...     Path("/src/repo"), LayoutKind.MAIN_WORKTREE, bare_root=state
+    ... )
     PosixPath('/src/repo.worktrees')
-    >>> default_worktrees_root(Path("/lody/project/bare.git"), LayoutKind.BARE)
-    PosixPath('~/.local/state/git-donkey/worktrees/project.worktrees')
+    >>> default_worktrees_root(
+    ...     Path("/lody/project/bare.git"), LayoutKind.BARE, bare_root=state
+    ... )
+    PosixPath('/home/user/state/project.worktrees')
 
     """
     if kind is LayoutKind.BARE:
@@ -145,7 +151,8 @@ def select_layout(
     anchor_dir: Path,
     kind: LayoutKind,
     configured_root: str | None,
-    default_root: Path | None = None,
+    *,
+    default_root: Path,
 ) -> RepositoryLayout:
     """Return the layout the precedence and naming rules imply.
 
@@ -166,8 +173,8 @@ def select_layout(
         The ``donkey.worktreesRoot`` value, or ``None`` when it is unset. A
         relative value is joined to ``anchor_dir``; the Git adapter has already
         expanded a leading ``~``.
-    default_root : Path | None, optional
-        Default derived from the bare collection by the Git adapter.
+    default_root : Path
+        Layout-specific default supplied by the adapter.
 
     Returns
     -------
@@ -178,16 +185,18 @@ def select_layout(
     Raises
     ------
     LayoutError
-        If the configured root is empty or the repository name is invalid.
+        If the configured root is empty.
 
     Examples
     --------
     >>> select_layout(
-    ...     Path("/src/repo"), LayoutKind.MAIN_WORKTREE, None
+    ...     Path("/src/repo"), LayoutKind.MAIN_WORKTREE, None,
+    ...     default_root=Path("/src/repo.worktrees")
     ... ).worktrees_root
     PosixPath('/src/repo.worktrees')
     >>> select_layout(
-    ...     Path("/src/repo"), LayoutKind.MAIN_WORKTREE, "/srv/trees"
+    ...     Path("/src/repo"), LayoutKind.MAIN_WORKTREE, "/srv/trees",
+    ...     default_root=Path("/src/repo.worktrees")
     ... ).worktrees_root
     PosixPath('/srv/trees')
 
@@ -199,9 +208,7 @@ def select_layout(
         )
         raise LayoutError(msg)
     worktrees_root = (
-        (default_root or default_worktrees_root(anchor_dir, kind))
-        if configured_root is None
-        else anchor_dir / configured_root
+        default_root if configured_root is None else anchor_dir / configured_root
     )
     return RepositoryLayout(
         anchor_dir=anchor_dir,
@@ -268,18 +275,23 @@ def resolve_layout(
     ------
     LayoutError
         If the listing names no anchor, ``donkey.worktreesRoot`` cannot be
-        read, or it is set but empty.
+        read, it is set but empty, or the bare fetch URL cannot be read.
 
     """
     anchor_dir, kind = _anchor_from_stanzas(stanzas)
     configured = _configured_worktrees_root(repo)
-    default_root = None
+    name = ""
+    state = bare_layout.BARE_ROOT
     if kind is LayoutKind.BARE and configured is None:
-        name = bare_layout._remote_name(bare_layout._first_fetch_url(repo))
-        default_root = default_worktrees_root(
-            anchor_dir, kind, name, bare_root=bare_layout.BARE_ROOT.expanduser()
-        )
-    selected = select_layout(anchor_dir, kind, configured, default_root)
+        try:
+            url = bare_layout._first_fetch_url(repo)
+        except (configparser.Error, OSError, GitError, UnicodeError) as exc:
+            msg = "could not read the principal fetch URL"
+            raise LayoutError(msg) from exc
+        name = bare_layout._remote_name(url)
+        state = state.expanduser()
+    default_root = default_worktrees_root(anchor_dir, kind, name, bare_root=state)
+    selected = select_layout(anchor_dir, kind, configured, default_root=default_root)
     return dataclasses.replace(
         selected,
         worktrees_root=selected.worktrees_root.resolve(),

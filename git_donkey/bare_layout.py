@@ -1,4 +1,12 @@
-"""Read the Git and user-state inputs for a bare worktree collection."""
+"""Supply Git and user-state inputs for bare worktree placement.
+
+Read the principal remote's fetch URL and extract its repository component,
+excluding credentials and the final ``.git`` suffix. The Git adapter in
+:func:`git_donkey.layout.resolve_layout` expands ``BARE_ROOT`` under
+``~/.local/state/git-donkey/worktrees`` and supplies both values to
+``default_worktrees_root``. That policy uses the bare directory's parent
+name when the URL yields no usable component.
+"""
 
 from __future__ import annotations
 

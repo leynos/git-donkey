@@ -441,3 +441,20 @@ def test_pull_requires_remote_before_selection(
     assert failure.value.code == _USAGE_ERROR_EXIT_CODE, (
         "Reject the pull at the command boundary"
     )
+
+
+def test_unresolvable_anchor(repository: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed detached HEAD read returns control to the command boundary."""
+    repository.git.checkout("--detach")
+    monkeypatch.setattr(donkey.helpers, "_resolve_commit", lambda *_args: None)
+    with pytest.raises(donkey.AnchorHeadError, match="specify a base"):
+        donkey._anchor_base(repository)
+
+
+def test_local_start_uses_anchor(context: donkey._DonkeyContext) -> None:
+    """The command can prepare a local start without touching a remote."""
+    local = dataclasses.replace(context, remote=None)
+    branch, base, source = donkey._prepare_start(local, "other", None)
+    assert not branch, "A local-only anchor has no remote trunk"
+    assert base == local.repo_home.head.reference.path, "Select the anchor ref"
+    assert source is donkey._BaseSource.ANCHOR, "Report the selected source"

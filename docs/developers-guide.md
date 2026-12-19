@@ -244,11 +244,10 @@ and the fields of `_PullOptions` onto the workflow call, then raises
    discovery, fetching and the fetch-refspec check.
 3. `_choose_base(origin_branch, remote)` selects a `_BaseSource` value without
    reading refs or fetching. Pull modes are rejected before this selection when
-   the bare repository has no remote. `_resolve_start()` then resolves the
-   source to `(trunk, base)`: a remote source fetches the advertised default;
-   an explicit source resolves the supplied base; an anchor source uses the
-   bare repository's local `HEAD` ref or commit. Neither local-only path
-   fetches.
+   the bare repository has no remote. For a remote source, `_prepare_start()`
+   calls `_fetch_remote_default_ref()` to discover and fetch the advertised
+   default. Otherwise `_resolve_local_start()` reads the supplied base or the
+   bare anchor's local `HEAD` ref or commit without fetching.
 4. `_maybe_update_base_branch()` derives the local branch name, then prompts
    for and performs an opted-in update.
 5. The target path is derived under the worktrees root, and

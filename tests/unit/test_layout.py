@@ -75,35 +75,35 @@ def _raising_layout_error(
         (
             LayoutKind.BARE,
             "/src/repo.git",
-            "~/.local/state/git-donkey/worktrees/src.worktrees",
+            "/state/src.worktrees",
         ),
         (
             LayoutKind.BARE,
             "/lody/project/bare.git",
-            "~/.local/state/git-donkey/worktrees/project.worktrees",
+            "/state/project.worktrees",
         ),
         (
             LayoutKind.BARE,
             "/src/project/.bare",
-            "~/.local/state/git-donkey/worktrees/project.worktrees",
+            "/state/project.worktrees",
         ),
         (
             LayoutKind.BARE,
             "/src/project",
-            "~/.local/state/git-donkey/worktrees/src.worktrees",
+            "/state/src.worktrees",
         ),
         (
             LayoutKind.BARE,
             "/src/.git",
-            "~/.local/state/git-donkey/worktrees/src.worktrees",
+            "/state/src.worktrees",
         ),
     ],
 )
 def test_default_worktrees_root(kind: LayoutKind, anchor: str, expected: str) -> None:
     """Bare collections without remotes use the parent directory name."""
-    assert layout.default_worktrees_root(Path(anchor), kind) == Path(expected), (
-        "expected the layout-specific default root"
-    )
+    assert layout.default_worktrees_root(
+        Path(anchor), kind, bare_root=Path("/state")
+    ) == Path(expected), "expected the layout-specific default root"
 
 
 @pytest.mark.parametrize(
@@ -113,7 +113,7 @@ def test_default_worktrees_root(kind: LayoutKind, anchor: str, expected: str) ->
         (
             "/src/repo.git",
             LayoutKind.BARE,
-            "~/.local/state/git-donkey/worktrees/src.worktrees",
+            "/state/src.worktrees",
         ),
     ],
 )
@@ -123,7 +123,10 @@ def test_select_layout_uses_the_default_root_when_unset(
     expected: str,
 ) -> None:
     """An unset override selects the default worktree root without Git I/O."""
-    selected = layout.select_layout(Path(anchor), kind, None)
+    default = layout.default_worktrees_root(
+        Path(anchor), kind, bare_root=Path("/state")
+    )
+    selected = layout.select_layout(Path(anchor), kind, None, default_root=default)
 
     assert selected == layout.RepositoryLayout(
         anchor_dir=Path(anchor),
@@ -146,7 +149,10 @@ def test_select_layout_honours_the_configured_root(
 ) -> None:
     """A configured root wins and a relative value is joined, not collapsed."""
     selected = layout.select_layout(
-        Path("/src/repo"), LayoutKind.MAIN_WORKTREE, configured
+        Path("/src/repo"),
+        LayoutKind.MAIN_WORKTREE,
+        configured,
+        default_root=Path("/default"),
     )
 
     assert selected.worktrees_root == Path(expected), (
@@ -158,7 +164,12 @@ def test_select_layout_honours_the_configured_root(
 def test_select_layout_refuses_an_empty_configured_root() -> None:
     """An empty override is a policy error, not a process exit."""
     with pytest.raises(layout.LayoutError) as excinfo:
-        layout.select_layout(Path("/src/repo"), LayoutKind.MAIN_WORKTREE, "")
+        layout.select_layout(
+            Path("/src/repo"),
+            LayoutKind.MAIN_WORKTREE,
+            "",
+            default_root=Path("/default"),
+        )
 
     assert "donkey.worktreesRoot is set but empty" in str(excinfo.value), (
         "expected the policy error to name the empty configuration key"
@@ -388,9 +399,12 @@ def test_boundary_exits_on_a_layout_error(
 def test_bare_remote_name(url: str) -> None:
     """Only the final repository component names the collection."""
     root = layout.default_worktrees_root(
-        Path("/src/container/bare.git"), LayoutKind.BARE, bare_layout._remote_name(url)
+        Path("/src/container/bare.git"),
+        LayoutKind.BARE,
+        bare_layout._remote_name(url),
+        bare_root=Path("/state"),
     )
-    assert root == Path("~/.local/state/git-donkey/worktrees/project.worktrees"), (
+    assert root == Path("/state/project.worktrees"), (
         "Use the repository name from the fetch URL"
     )
 
@@ -410,7 +424,10 @@ def test_bare_remote_name(url: str) -> None:
 def test_unavailable_remote_name(url: str) -> None:
     """An unusable URL cannot contribute a host or parent traversal."""
     root = layout.default_worktrees_root(
-        Path("/src/container/.git"), LayoutKind.BARE, bare_layout._remote_name(url)
+        Path("/src/container/.git"),
+        LayoutKind.BARE,
+        bare_layout._remote_name(url),
+        bare_root=Path("/state"),
     )
     assert root.name == "container.worktrees", "Use the bare directory's parent"
 
@@ -455,4 +472,23 @@ def test_bare_component(url: str) -> None:
 def test_invalid_component(name: str) -> None:
     """Policy confines even an invalid adapter result to the state root."""
     with pytest.raises(layout.LayoutError, match="single path component"):
-        layout.default_worktrees_root(Path("/src/bare.git"), LayoutKind.BARE, name)
+        layout.default_worktrees_root(
+            Path("/src/bare.git"), LayoutKind.BARE, name, bare_root=Path("/state")
+        )
+
+
+def test_fetch_url_failure(
+    collection: _CollectionFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A later config read can fail after root discovery has succeeded."""
+    repo, _session = collection()
+
+    def fail(_repo: Repo) -> str:
+        """Simulate a configuration read error without exposing its contents."""
+        msg = "private configuration"
+        raise OSError(msg)
+
+    monkeypatch.setattr(bare_layout, "_first_fetch_url", fail)
+    with pytest.raises(layout.LayoutError, match="fetch URL") as failure:
+        _resolve(repo)
+    assert "private configuration" not in str(failure.value), "Do not disclose URL data"

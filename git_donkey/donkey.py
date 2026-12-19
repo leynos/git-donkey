@@ -425,26 +425,39 @@ def _choose_base(origin_branch: str | None, remote: str | None) -> _BaseSource:
     return _BaseSource.ANCHOR if remote is None else _BaseSource.REMOTE
 
 
+class AnchorHeadError(ValueError):
+    """The local-only bare anchor no longer resolves to a commit."""
+
+
 def _anchor_base(repo: Repo) -> str:
-    """Resolve the bare anchor independently of a linked caller's HEAD."""
+    """Resolve the bare anchor independently of a linked caller's HEAD.
+
+    Returns
+    -------
+    str
+        The symbolic ref or detached commit ID.
+
+    Raises
+    ------
+    AnchorHeadError
+        If the detached anchor cannot be resolved.
+    """
     head = repo.head
     if not head.is_detached:
         return head.reference.path
     commit = helpers._resolve_commit(repo, "HEAD")
     if commit is None:
-        helpers._die(_GIT_DONKEY_PREFIX, "cannot resolve bare HEAD; specify a base")
+        msg = "cannot resolve bare HEAD; specify a base"
+        raise AnchorHeadError(msg)
     return commit
 
 
-def _resolve_start(
+def _resolve_local_start(
     context: _DonkeyContext,
-    source: _BaseSource,
     saved_cwd_branch: str,
     origin_branch: str | None,
 ) -> tuple[str, str]:
-    """Read the selected trunk and revision, leaving local-only trunks unknown."""
-    if source is _BaseSource.REMOTE:
-        return _fetch_remote_default_ref(context)
+    """Read local refs for an explicit base or the bare anchor."""
     if origin_branch is None:
         return "", _anchor_base(context.repo_home)
     selected = choose_base_branch(saved_cwd_branch, origin_branch)
@@ -457,6 +470,34 @@ _BASE_KINDS: dict[_BaseSource, observability.BaseKind] = {
     _BaseSource.REMOTE: "implicit_remote_default",
     _BaseSource.ANCHOR: "implicit_local_default",
 }
+
+
+def _prepare_start(
+    context: _DonkeyContext, saved_cwd_branch: str, origin_branch: str | None
+) -> tuple[str, str, _BaseSource]:
+    """Discover and fetch a remote default or resolve the requested local start.
+
+    Returns
+    -------
+    tuple[str, str, _BaseSource]
+        Trunk, selected revision and its source.
+
+    Raises
+    ------
+    SystemExit
+        If discovery, fetching or anchor resolution fails.
+    """
+    source = _choose_base(origin_branch, context.remote)
+    if source is _BaseSource.REMOTE:
+        default_branch, base_branch = _fetch_remote_default_ref(context)
+    else:
+        try:
+            default_branch, base_branch = _resolve_local_start(
+                context, saved_cwd_branch, origin_branch
+            )
+        except AnchorHeadError as exc:
+            helpers._die(_GIT_DONKEY_PREFIX, str(exc), 2)
+    return default_branch, base_branch, source
 
 
 def run_git_donkey(
@@ -503,9 +544,8 @@ def run_git_donkey(
     context, saved_cwd_branch = _load_donkey_context()
     if pull_mode is not None:
         _pull_remote(context)
-    source = _choose_base(origin_branch, context.remote)
-    default_branch, base_branch = _resolve_start(
-        context, source, saved_cwd_branch, origin_branch
+    default_branch, base_branch, source = _prepare_start(
+        context, saved_cwd_branch, origin_branch
     )
     base_kind = _BASE_KINDS[source]
 

@@ -60,7 +60,7 @@ base without fetching:
   exists, the bare directory's parent name is used.
 - `git_donkey.layout` owns the pure path rules shared by `git donkey` and
   `git plonk`. `default_worktrees_root()` takes the remote name and supplied
-  bare root; `select_layout()` takes an optional default-root path with the
+  bare root; `select_layout()` takes a supplied default-root path with the
   anchor, layout kind and configured root. `resolve_layout()` reads the
   configured root, uses the supplied worktree listing to select the anchor,
   invokes the bare-layout adapter, and resolves the selected path.
@@ -177,19 +177,22 @@ from a linked topic worktree while still using the trunk history that contains
 issue or roadmap merge markers.
 
 Default and hard modes consider every linked worktree under the worktrees root
-`git_donkey.layout` resolves — the sibling `../{repo}.worktrees` by default, or
-the directory `donkey.worktreesRoot` names — and resolve completion in three
-tiers: offline history evidence first, the GitHub merged-pull-request fallback
-second when the principal remote is GitHub and `gh` is installed, and the
-opt-in gone-upstream check third. A candidate no tier resolves is reported under
-`Unverified worktrees:` and kept. Before removing a completed worktree, the
-sweep asks `_GitWorktreeAdapter.skip_reason()` whether Git would discard it
-unprompted: worktrees with modified, staged, or untracked files, worktrees
-whose directory is gone, and worktrees whose state cannot be read are skipped
-and reported as `_SkippedWorktree` entries while the sweep continues. Removal
-never passes `--force`. Hard mode deletes local branches after a successful
-unforced removal, so a skipped worktree keeps its branch; it does not delete
-remote branches. Soft mode uses the same git-donkey worktree discovery but only
+`git_donkey.layout` resolves. The [layout rules](worktree-layouts.md) select
+the sibling `../{repo}.worktrees` for a main worktree or a repository-specific
+directory under `~/.local/state/git-donkey/worktrees/` for a bare collection.
+The `donkey.worktreesRoot` setting overrides either default. Both modes resolve
+completion in three tiers, with offline history evidence first, the GitHub
+merged-pull-request fallback second when the principal remote is GitHub and
+`gh` is installed, and the opt-in gone-upstream check third. A candidate no
+tier resolves is reported under `Unverified worktrees:` and kept. Before
+removing a completed worktree, the sweep asks
+`_GitWorktreeAdapter.skip_reason()` whether Git would discard it unprompted:
+worktrees with modified, staged, or untracked files, worktrees whose directory
+is gone, and worktrees whose state cannot be read are skipped and reported as
+`_SkippedWorktree` entries while the sweep continues. Removal never passes
+`--force`. Hard mode deletes local branches after a successful unforced
+removal, so a skipped worktree keeps its branch; it does not delete remote
+branches. Soft mode uses the same git-donkey worktree discovery but only
 removes conventional generated directories such as `target`, `node_modules`,
 `.venv`, and cache directories.
 
