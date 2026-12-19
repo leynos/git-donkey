@@ -6716,14 +6716,19 @@ Stop and escalate rather than improvising when any of these is reached.
   surviving evidence; refusing the creation would break the base contract, and
   widening the parent grammar to accept a revision expression would make a
   record's parent something no reader could reconcile against a branch. The
-  base a record does store is a local branch the record can name: a bare branch
-  name (including one the principal remote had, which creation localizes into a
-  local tracking branch) or a `refs/heads/` value, stored in the form selected.
-  A remote-qualified `origin/main` normalizes to `refs/remotes/origin/main`,
-  which `_resolve_base` classifies as not a local branch, so no birth record is
-  written and the branch is created unrecorded; a bare remote-only branch
-  remains localized and recorded. Date/Author: 2026-12-14, merge integration,
-  EP-M10; corrected 2026-12-19, review remediation.
+  base a record does store is a branch the record can name that is not the
+  trunk: a local branch name (including a literal local branch named
+  `origin/main`), a bare branch name (including one the principal remote had,
+  which creation localizes into a local tracking branch), or a `refs/heads/`
+  value, stored in the form selected. `_normalize_explicit_base` preserves a
+  `refs/` value or literal local branch name as written, and canonicalizes a
+  configured `<remote>/<branch>` to `refs/remotes/<remote>/<branch>` only when
+  no such local branch exists and the remote-tracking ref exists.
+  `_resolve_base` classifies that remote-tracking ref as not a local branch, so
+  no birth record is written and the branch is created unrecorded. A bare
+  remote-only branch remains localized and is recorded only when the non-trunk
+  and record checks pass. Date/Author: 2026-12-14, merge integration, EP-M10;
+  corrected 2026-12-19, review remediation.
 
 - Decision: distinguish a reused parent branch's incarnations in recovery and
   preserve the earlier tombstone when the new tip does not descend from it.
@@ -10933,15 +10938,18 @@ port and that cache reads live on the writer.
   bases.** `docs/default-base-and-pull-modes.md`, `docs/stack-records.md`, and
   the earlier Decision log entry now state that a remote-qualified base such as
   `origin/feature` normalizes to the canonical remote-tracking ref
-  `refs/remotes/origin/feature`; `_resolve_base` classifies that ref as not a
-  local branch, so no birth record is written and the branch is created
-  unrecorded. A bare `feature` that exists only on the principal remote is
-  instead localized into a local tracking branch during creation and is
-  recorded under its bare branch name. Tags, object IDs, and revision
-  expressions are likewise unrecorded. Readers still classify a stored
-  `refs/remotes/` parent as remote-tracking, but the birth writer does not
-  produce one. `docs/repository-layout.md` also documents the reader and writer
-  ports, lazy writer construction, and `wheresat_dependencies`.
+  `refs/remotes/origin/feature` when no literal local branch of that name
+  exists; `_resolve_base` classifies that ref as not a local branch, so no
+  birth record is written and the branch is created unrecorded. A literal local
+  branch named `origin/feature` is preserved as written and can be recorded
+  when it passes the non-trunk and record checks. A bare `feature` that exists
+  only on the principal remote is instead localized into a local tracking
+  branch during creation and is recorded under its bare branch name when those
+  checks pass. Tags, object IDs, and revision expressions are likewise
+  unrecorded. Readers still classify a stored `refs/remotes/` parent as
+  remote-tracking, but the birth writer does not produce one.
+  `docs/repository-layout.md` also documents the reader and writer ports, lazy
+  writer construction, and `wheresat_dependencies`.
 - **Validation.** The full sequential commit gates pass on CPython 3.13.13:
   `make build`, `make check-fmt` (315 files formatted; 32 Markdown files
   unchanged), `make spelling`, `make markdownlint` (32 files, 0 issues),
@@ -11021,3 +11029,53 @@ tests, and documentation.
   a later pass found Skylos false positives for the protocol-typed clock
   methods, now recorded as documented exceptions in `pyproject.toml`. All were
   fixed before the final pass.
+
+### ExecPlan-assessment and hosted-check remediation, round ten (2026-12-19)
+
+The ExecPlan completeness assessment `pr82-execplan-985cf82-20261219` at
+`985cf82` found one remaining writer-construction issue, two birth-record
+documentation gaps, and two conformance traces that did not exercise the
+behaviour they named. The last trace gap was closed in round nine; this round
+closes the others and also repairs a hosted CodeScene finding.
+
+- **Writers are constructed only when their write will occur.** `WheresatWrites`
+  now takes `writer_factory` and `records_factory` instead of concrete ports.
+  `refresh_record` receives `records_factory` and invokes it only inside
+  `_write_record`, after the assessment and expectation checks establish that a
+  refresh will write. `retain_boundary` receives `writer_factory` and invokes
+  it only after `inspect_retention` reports `writer_needed`. `_apply_writes`
+  wires the ref writer already created by a fetch when one exists, and
+  otherwise builds the ref writer only when retention invokes the factory. The
+  command tests add an unresolved `--record` case that builds neither writer
+  and change the durable-boundary refresh assertion to require no ref writer;
+  the integration construction test counts both the ref and record writers and
+  sees one record writer, no ref writer, and none for the read-only run.
+  `docs/repository-layout.md` and the command and write-unit documentation now
+  describe the factory boundary.
+- **Birth-record conditions are explicit.**
+  `docs/default-base-and-pull-modes.md`, `docs/stack-records.md`, the earlier
+  Decision log entry, and the round-nine summary now state that
+  `_normalize_explicit_base` preserves a `refs/` value or a literal local
+  branch name as written; a configured `<remote>/<branch>` is canonicalized to
+  `refs/remotes/<remote>/<branch>` only when no such local branch exists and
+  the remote-tracking ref exists. A literal local branch such as `origin/main`
+  can therefore be recorded when it passes the non-trunk and record checks,
+  while a normalized remote-tracking ref is unrecorded. A bare remote-only
+  branch is likewise recorded only when those checks pass.
+- **Conformance traces exercise the named behaviour.** The round-nine
+  `REQ-patch-caveat` and `REQ-fork-point` trace rows now cite
+  `test_wheresat_deep_comparison.py` and
+  `test_wheresat_end_to_end.py::test_the_boundary_comes_back_from_the_record_and_the_tombstone`
+  alongside the earlier policy and property tests.
+- **Hosted CodeScene health restored.** `stack_record_sweep.py` had dropped to
+  9.39 after round nine added `sweep_outcome`; extracting the
+  disposition-grouping helper `_branches_with` restored local and hosted
+  CodeScene code health to 10.00 without changing behaviour.
+- **Validation.** Full sequential local gates pass on CPython 3.13.13:
+  `make build`, `make check-fmt`, `make spelling`, `make markdownlint` (32
+  files, 0 issues), `make nixie`, `make test-workflow-contracts`, `make lint`
+  (ruff clean; interrogate complete; pyscn clean; Pylint 10.00/10 on both
+  configs; ambrleaks clean; skylos gate passed), `make typecheck` (`ty` 0.0.79),
+  `make test` (2089 passed, 48 snapshots, 222 warnings), and `make crosshair`
+  (9 conditions confirmed over all paths). CodeScene reports 10.00 for
+  `stack_record_sweep.py` locally.

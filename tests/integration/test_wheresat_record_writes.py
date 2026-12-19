@@ -22,6 +22,7 @@ from git_donkey import (
     stack_record_ports,
     stack_records,
     stack_store,
+    stack_writes,
     wheresat,
     wheresat_records,
     wheresat_refs,
@@ -438,32 +439,46 @@ def test_a_refused_write_is_observed_as_a_conflict(
     ), f"expected the refusal to be observed as a conflict, got {trace}"
 
 
-def test_only_a_record_run_builds_the_commands_writer(
+def test_only_a_write_run_builds_a_command_writer(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """``--record`` is the only path that builds the command's writer.
+    """Only a run with a real write constructs the command's writer.
 
-    The read-only promise (INV-1) is a property of the code only while a run that
-    was asked for no write has no writer to reach for. Construction is counted
-    rather than inferred: the same counting patch sees the writer built exactly
-    once by the run that was asked to record, so the zero before it is a
-    measurement rather than a patch that never fires.
+    The read-only promise (INV-1) is a property of the code only while a run
+    that was asked for no write has no writer to reach for. Construction is
+    counted rather than inferred: the same counting patches see no writer built
+    by the read-only run and one record writer built by the recording run,
+    while its durable boundary needs no ref writer for retention.
     """
     scenario = stacked_child(tmp_path)
-    built: list[Repo] = []
-    original = wheresat_refs.GitWheresatRefWriter
+    built_refs: list[Repo] = []
+    built_records: list[Repo] = []
+    original_refs = wheresat_refs.GitWheresatRefWriter
+    original_records = stack_writes.GitStackRecordWriter
 
-    def counting(repo: Repo) -> wheresat_refs.GitWheresatRefWriter:
-        """Record the repository, then build the writer the run asked for."""
-        built.append(repo)
-        return original(repo)
+    def counting_refs(repo: Repo) -> wheresat_refs.GitWheresatRefWriter:
+        """Record the repository, then build the ref writer."""
+        built_refs.append(repo)
+        return original_refs(repo)
 
-    with mock.patch.object(wheresat_refs, "GitWheresatRefWriter", counting):
+    def counting_records(repo: Repo) -> stack_writes.GitStackRecordWriter:
+        """Record the repository, then build the record writer."""
+        built_records.append(repo)
+        return original_records(repo)
+
+    with (
+        mock.patch.object(wheresat_refs, "GitWheresatRefWriter", counting_refs),
+        mock.patch.object(stack_writes, "GitStackRecordWriter", counting_records),
+    ):
         run_wheresat_in(scenario, wheresat.WheresatOptions(), capsys)
-        assert not built, "a run that was asked for no write builds no writer"
+        assert not built_refs, "a read-only run builds no ref writer"
+        assert not built_records, "a read-only run builds no record writer"
 
         run_record(scenario, capsys, expected=scenario.boundary)
-    assert len(built) == 1, (
-        "and the run that was asked to record builds exactly one writer"
+    assert not built_refs, (
+        "a durable boundary needs no ref writer for the recording run's retention"
+    )
+    assert len(built_records) == 1, (
+        "and the run that was asked to record builds exactly one record writer"
     )

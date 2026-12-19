@@ -16,6 +16,8 @@ from git_donkey import wheresat_collect, wheresat_records
 from git_donkey.wheresat_errors import WheresatGraphError, WheresatRefError
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from git_donkey.wheresat_ports import WheresatRefWriter
 
 
@@ -90,7 +92,7 @@ def retain_boundary(
     assessment: wheresat_records.Assessment,
     *,
     context: wheresat_collect.CollectionContext,
-    writer: WheresatRefWriter,
+    writer_factory: cabc.Callable[[], WheresatRefWriter],
 ) -> wheresat_records.Assessment:
     """Return the assessment with its boundary retained, if it needs retaining.
 
@@ -107,8 +109,9 @@ def retain_boundary(
     context : wheresat_collect.CollectionContext
         The run's inputs, passed to the reachability check and supplying the
         branch whose boundary is retained.
-    writer : wheresat_ports.WheresatRefWriter
-        The ref writer used to retain the boundary.
+    writer_factory : collections.abc.Callable[[], wheresat_ports.WheresatRefWriter]
+        Builds the ref writer used to retain the boundary. The factory is
+        invoked only when a durable ref actually has to be written.
 
     Returns
     -------
@@ -125,7 +128,9 @@ def retain_boundary(
         case wheresat_records.Established():
             branch = context.request.branch
             try:
-                ref = writer.retain_boundary(branch, decision.assessment.old_base)
+                ref = writer_factory().retain_boundary(
+                    branch, decision.assessment.old_base
+                )
             except (WheresatRefError, ValueError) as exc:
                 return _indeterminate(
                     decision.assessment,

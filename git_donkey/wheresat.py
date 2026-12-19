@@ -38,10 +38,11 @@ nothing else reaches it, so that ``git gc`` cannot take the answer with the run
 :mod:`git_donkey.wheresat_refs`, whose concrete adapter is built only on a write
 path. The cache question is read through the read-only ref reader port, and
 the writer for a fetch is constructed only once the cache misses and the run
-may fetch. The fetch is the one of the three writes a run makes without being
-asked, and it is confined to the cache ref under the namespace INV-1 permits
-this command's refs to occupy; the other two happen only when the run asks for
-them or when a boundary would otherwise be collectable.
+may fetch. Each write's factory is invoked only after the checks show that
+write will happen. The fetch is the one of the three writes a run makes without
+being asked, and it is confined to the cache ref under the namespace INV-1
+permits this command's refs to occupy; the other two happen only when the run
+asks for them or when a boundary would otherwise be collectable.
 
 That order matters to INV-8 as well as to INV-1: the record write happens
 before the boundary's reachability is checked, so a run whose own record now
@@ -81,7 +82,6 @@ from git_donkey import (
     stack_record_ports,
     stack_store,
     stack_writes,
-    wheresat_boundary_retention,
     wheresat_checkout,
     wheresat_collect,
     wheresat_environment,
@@ -512,33 +512,32 @@ def _apply_writes(
     factories: _PortFactories,
 ) -> tuple[wheresat_records.Assessment, tuple[str, ...]]:
     """Apply the run's record and boundary-retention writes."""
-    if session.options.record:
-        active_writer = writer or factories.ref_writer(session.repo)
-        writes = wheresat_writes.WheresatWrites(
-            session.context,
-            active_writer,
-            factories.record_writer(session.repo),
-        )
-        recorded = writes.record(
-            assessment,
-            requested=True,
-            expected=_expectation(session),
-        )
-        return writes.retain(assessment), recorded
-    retention = wheresat_boundary_retention.inspect_retention(
-        session.context, assessment
+    fetched_writer = writer
+
+    def ref_writer() -> WheresatRefWriter:
+        """Return the fetched writer, or build one when a ref must be written."""
+        nonlocal fetched_writer
+        if fetched_writer is None:
+            fetched_writer = factories.ref_writer(session.repo)
+        return fetched_writer
+
+    def record_writer() -> stack_record_ports.StackRecordRefresher:
+        """Build the record writer only when a refresh will write."""
+        return factories.record_writer(session.repo)
+
+    writes = wheresat_writes.WheresatWrites(
+        session.context,
+        ref_writer,
+        record_writer,
     )
-    if not retention.writer_needed:
-        return retention.assessment, ()
-    active_writer = writer or factories.ref_writer(session.repo)
-    return (
-        wheresat_boundary_retention.retain_boundary(
-            retention.assessment,
-            context=session.context,
-            writer=active_writer,
-        ),
-        (),
+    if not session.options.record:
+        return writes.retain(assessment), ()
+    recorded = writes.record(
+        assessment,
+        requested=True,
+        expected=_expectation(session),
     )
+    return writes.retain(assessment), recorded
 
 
 def _head(

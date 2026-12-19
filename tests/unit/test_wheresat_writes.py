@@ -169,16 +169,34 @@ def _established() -> wheresat_records.Established:
     )
 
 
+def _writes(
+    context: wheresat_collect.CollectionContext,
+    ref_writer: _RefWriter,
+    record_writer: _RecordWriter,
+) -> wheresat_writes.WheresatWrites:
+    """Return a write unit whose factories build the recording doubles."""
+
+    def make_ref_writer() -> wheresat_ports.WheresatRefWriter:
+        """Build the ref-writing double."""
+        return typ.cast("wheresat_ports.WheresatRefWriter", ref_writer)
+
+    def make_record_writer() -> StackRecordRefresher:
+        """Build the record-writing double."""
+        return typ.cast("StackRecordRefresher", record_writer)
+
+    return wheresat_writes.WheresatWrites(
+        context,
+        make_ref_writer,
+        make_record_writer,
+    )
+
+
 def test_a_record_refresh_is_written_through_the_record_writer_port() -> None:
     """The refresh reaches Git only through the injected record writer."""
     context = _context()
     ref_writer = _RefWriter()
     record_writer = _RecordWriter()
-    writes = wheresat_writes.WheresatWrites(
-        context,
-        typ.cast("wheresat_ports.WheresatRefWriter", ref_writer),
-        typ.cast("StackRecordRefresher", record_writer),
-    )
+    writes = _writes(context, ref_writer, record_writer)
 
     result = writes.record(_established(), requested=True, expected=OLD_BASE)
 
@@ -201,11 +219,7 @@ def test_a_record_refresh_is_written_through_the_record_writer_port() -> None:
 def test_boundary_retention_is_written_through_the_ref_writer_port() -> None:
     """An unreachable boundary is retained through the injected ref writer."""
     ref_writer = _RefWriter()
-    writes = wheresat_writes.WheresatWrites(
-        _context(reachable=False),
-        typ.cast("wheresat_ports.WheresatRefWriter", ref_writer),
-        typ.cast("StackRecordRefresher", _RecordWriter()),
-    )
+    writes = _writes(_context(reachable=False), ref_writer, _RecordWriter())
 
     retained = writes.retain(_established())
 
@@ -223,11 +237,7 @@ def test_boundary_retention_is_written_through_the_ref_writer_port() -> None:
 def test_a_reachable_boundary_does_not_reach_the_ref_writer_port() -> None:
     """A boundary a durable ref already reaches leaves the writer untouched."""
     ref_writer = _RefWriter()
-    writes = wheresat_writes.WheresatWrites(
-        _context(reachable=True),
-        typ.cast("wheresat_ports.WheresatRefWriter", ref_writer),
-        typ.cast("StackRecordRefresher", _RecordWriter()),
-    )
+    writes = _writes(_context(reachable=True), ref_writer, _RecordWriter())
 
     retained = writes.retain(_established())
 

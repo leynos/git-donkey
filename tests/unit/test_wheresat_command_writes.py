@@ -181,6 +181,7 @@ class _Setup:
     ref_reader: _RefReader = dataclasses.field(default_factory=_RefReader)
     ref_writer: _RefWriter = dataclasses.field(default_factory=_RefWriter)
     record_writer: _RecordWriter = dataclasses.field(default_factory=_RecordWriter)
+    assessment: wheresat_records.Assessment | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -224,12 +225,17 @@ def _run_with(repo: Repo, setup: _Setup) -> _RunOutcome:
         record_factory_calls.append(selected)
         return typ.cast("StackRecordRefresher", setup.record_writer)
 
+    assessed = (
+        setup.assessment
+        if setup.assessment is not None
+        else assessment_of(permissive())
+    )
     with (
         mock.patch.object(wheresat, "_resolve", return_value=resolved),
         mock.patch.object(
             wheresat,
             "_assess",
-            return_value=(assessment_of(permissive()), ()),
+            return_value=(assessed, ()),
         ),
         mock.patch.object(wheresat, "_warnings", return_value=()),
         mock.patch.object(
@@ -383,8 +389,8 @@ def test_a_record_refresh_uses_the_injected_record_writer(
     assert outcome.record_factory_calls == (repo,), (
         "the record writer factory receives the repository"
     )
-    assert len(outcome.ref_factory_calls) == 1, (
-        "the write unit still holds the injected ref writer for its retention step"
+    assert not outcome.ref_factory_calls, (
+        "a durable boundary leaves the ref writer factory uncalled"
     )
     assert record_writer.refreshed == [
         (
@@ -398,6 +404,41 @@ def test_a_record_refresh_uses_the_injected_record_writer(
             OLD_BASE,
         )
     ], "the refresh is one compare-and-swap through the record writer port"
+
+
+def test_an_unresolved_record_run_builds_no_writer(tmp_path: Path) -> None:
+    """A recording run with no boundary to record builds neither writer."""
+    ref_writer = _RefWriter()
+    record_writer = _RecordWriter()
+    with git_repo_helpers.seed_repo(tmp_path / "repo") as repo:
+        setup = _Setup(
+            options=wheresat.WheresatOptions(
+                branch=_BRANCH,
+                record=True,
+                json=True,
+                offline=True,
+            ),
+            graph=_Graph(reachable=True),
+            ref_writer=ref_writer,
+            record_writer=record_writer,
+            assessment=wheresat_records.Unresolved(
+                candidates=(),
+                gates=(),
+                reasons=("no candidate could establish a boundary",),
+            ),
+        )
+
+        outcome = _run_with(repo, setup)
+
+    assert outcome.exit_code == 1, "an unresolved assessment exits with status one"
+    assert not outcome.ref_factory_calls, (
+        "an unresolved --record run has no boundary ref to retain"
+    )
+    assert not outcome.record_factory_calls, (
+        "an unresolved --record run writes no stack record"
+    )
+    assert not ref_writer.retained, "the ref writer is never asked to retain"
+    assert not record_writer.refreshed, "the record writer is never asked to refresh"
 
 
 def test_retention_uses_the_injected_ref_writer_without_a_record_writer(

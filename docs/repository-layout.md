@@ -358,16 +358,20 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   available. They also pass an empty `--refmap=`, so configured fetch mappings
   cannot update a remote-tracking ref outside the evidence namespaces.
 - `git_donkey.wheresat_writes` is the command's complete writing surface:
-  `WheresatWrites(context, writer, records)` composes the record refresh and
-  boundary retention over an injected `WheresatRefWriter` and the narrow
-  `StackRecordRefresher` port instead of constructing Git objects itself. The
+  `WheresatWrites(context, writer_factory, records_factory)` composes the
+  record refresh and boundary retention over factories that build the injected
+  `WheresatRefWriter` and the narrow `StackRecordRefresher` port instead of
+  constructing Git objects itself. Each factory is invoked only when its write
+  is actually needed: a `--record` refresh after the assessment and expectation
+  checks allow a write, or an unreachable boundary's retention. The
   orchestrator receives reader and writer factories through
   `WheresatDependencies`, reads the parent-head cache through the read-only
   reader, and builds concrete writers only on the paths that write — a
-  parent-head fetch after a cache miss, a `--record` refresh, or an unreachable
-  boundary's retention. A read-only run never builds a writer, and a cache hit
-  or `--no-fetch` miss builds no writer either, which
-  `tests/unit/test_wheresat_command_writes.py` observes through recording
+  parent-head fetch after a cache miss, a `--record` refresh that writes, or an
+  unreachable boundary's retention. A read-only run never builds a writer, a
+  cache hit or `--no-fetch` miss builds no writer either, and an unresolved
+  `--record` run or a durable-boundary refresh builds no unnecessary writer,
+  which `tests/unit/test_wheresat_command_writes.py` observes through recording
   doubles injected at the command boundary.
 - `git_donkey.wheresat_parent_head` owns the fetch of the identified parent's
   head into its durable cache ref. It accepts `ParentHeadRefs` — a read-only
@@ -641,7 +645,7 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   observations. `run_git_wheresat()` resolves what the run was asked to
   something immutable, fetches the identified parent head through
   `wheresat_parent_head`, evaluates the evidence, applies record and retention
-  writes through `WheresatWrites` and its injected concrete writers, writes the
+  writes through `WheresatWrites` and its injected writer factories, writes the
   result through `wheresat_output`, and returns the exit code. Reader and
   writer factories arrive through `WheresatDependencies`, which lives in
   `wheresat_dependencies` and is re-exported by `git_donkey.wheresat`; cache

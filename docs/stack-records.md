@@ -130,18 +130,23 @@ object IDs are full, never abbreviated; a record that named an abbreviation
 would stop resolving as soon as an unrelated object shared the prefix.
 
 The `v1:branch:` value is a ref-safe branch spelling. `git donkey` stores the
-base it selected when that base is a local branch the record can name: a bare
-branch name such as `main` or `release/fix`, or a fully qualified
-`refs/heads/<branch>` value. A bare name that exists only on the principal
-remote is localized into a local tracking branch before creation, and its
-record stores that bare branch name.
+base it selected when that base names a branch the record can name and is not
+the trunk: a local branch name such as `main`, `release/fix`, or a literal local
+`origin/main`, a fully qualified `refs/heads/<branch>` value, or a bare name
+that exists only on the principal remote. A bare name that exists only on the
+principal remote is localized into a local tracking branch before creation, and
+its record stores that bare branch name; it is recorded only when the non-trunk
+and record checks pass.
 
-A remote-qualified base such as `origin/main` is normalized to its canonical
-remote-tracking ref `refs/remotes/origin/main`. Because that spelling is not a
-local branch, `_resolve_base` classifies it as ineligible and no birth record
-is written; the branch is created unrecorded. This differs from a bare
-remote-only `main`, which is localized and recorded. Tags, object IDs, and
-revision expressions are likewise ineligible and create the branch unrecorded.
+`_normalize_explicit_base` preserves a `refs/` value or literal local branch
+name as written. When no such local branch exists and a configured
+`<remote>/<branch>` remote-tracking ref does, it canonicalizes the base to
+`refs/remotes/<remote>/<branch>`. Because `_resolve_base` classifies a
+remote-tracking ref as not a local branch, a base normalized that way produces
+no birth record and the branch is created unrecorded. This differs from a bare
+remote-only `main`, which is localized and recorded when the non-trunk and
+record checks pass. Tags, object IDs, and revision expressions are likewise
+ineligible and create the branch unrecorded.
 
 Readers classify a stored value by its spelling: a `refs/remotes/` value names
 a remote-tracking ref and is read directly, while any other value names a local

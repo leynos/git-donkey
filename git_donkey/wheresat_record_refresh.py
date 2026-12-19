@@ -49,7 +49,7 @@ def refresh_record(
     *,
     expected: str | None,
     context: wheresat_collect.CollectionContext,
-    records: stack_record_ports.StackRecordRefresher,
+    records_factory: cabc.Callable[[], stack_record_ports.StackRecordRefresher],
 ) -> tuple[str, ...]:
     """Refresh the branch's stack record, and say what was left unwritten.
 
@@ -61,8 +61,9 @@ def refresh_record(
         The expected old anchor value, already resolved.
     context : wheresat_collect.CollectionContext
         What the run resolved, and the readers a write may ask.
-    records : stack_record_ports.StackRecordRefresher
-        The record writer the refresh is put through.
+    records_factory : collections.abc.Callable[[], StackRecordRefresher]
+        Builds the record writer the refresh is put through. The factory is
+        invoked only once the assessment and expectations allow a write.
 
     Returns
     -------
@@ -77,7 +78,12 @@ def refresh_record(
     """
     match assessment:
         case wheresat_records.Established(support=support) if _attested(support):
-            _refresh(assessment, expected, context=context, records=records)
+            _refresh(
+                assessment,
+                expected,
+                context=context,
+                records_factory=records_factory,
+            )
             return ()
         case wheresat_records.Established():
             observe(_RECORD_OPERATION, "rejected")
@@ -92,7 +98,7 @@ def _refresh(
     expected: str | None,
     *,
     context: wheresat_collect.CollectionContext,
-    records: stack_record_ports.StackRecordRefresher,
+    records_factory: cabc.Callable[[], stack_record_ports.StackRecordRefresher],
 ) -> None:
     """Write the established boundary into the branch's stack record."""
     branch = context.request.branch
@@ -106,7 +112,7 @@ def _refresh(
         recorded_from=context.request.child_tip,
         evidence=stack_records.EVIDENCE_REFRESHED,
     )
-    _write_record(record, expected_old, records=records)
+    _write_record(record, expected_old, records=records_factory())
 
 
 def _recorded(
