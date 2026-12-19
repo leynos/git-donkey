@@ -29,11 +29,14 @@ from git_donkey import (
 from git_donkey.scratch_inspect import Inspection
 from git_donkey.scratch_inventory import scan
 from git_donkey.scratch_policy import (
+    Blocker,
+    BlockerKind,
     Category,
     Metadata,
     Retention,
     RetentionReason,
     TaskId,
+    UnknownEntry,
 )
 from git_donkey.scratch_review import (
     Inventory,
@@ -95,7 +98,7 @@ def test_scan_and_preview_preserve_loose_items(
     before = _observe(tmp_path)
     inventory = scan(tmp_path, task.runtime)
     assert set(inventory.unclassified) == {
-        str(tmp_path / name) for name in ("unknown", "alias", "active/broken")
+        UnknownEntry(name) for name in ("unknown", "alias", "active/broken")
     }, "Reject redirected, unknown and malformed items"
     assert review.preview(task).token is None, "Unknown neighbours block approval"
     assert before == _observe(tmp_path), "Inventory and preview must be read-only"
@@ -417,13 +420,16 @@ def test_memory_review() -> None:
 def test_preview_isolated(tmp_path: Path, review: Review[Path, Inspection]) -> None:
     """Preview keeps its own lists even when an adapter reuses a snapshot."""
     task = _task(tmp_path)
-    observation = Inspection(hazards=["busy"], git_state=["unpublished"])
-    inventory = Inventory(unclassified=["unknown"])
+    busy = Blocker(BlockerKind.PROCESS, "123")
+    observation = Inspection(
+        hazards=[busy], git_state=[Blocker(BlockerKind.PUBLICATION)]
+    )
+    inventory = Inventory(unclassified=[UnknownEntry("unknown")])
     service = dataclasses.replace(
         review, inspect=lambda _: observation, inventory=lambda _: inventory
     )
     preview = service.preview(task)
-    assert observation.blockers == ["busy"], "Preserve the adapter's reasons"
+    assert observation.blockers == [busy], "Preserve the adapter's reasons"
     assert preview.token is None, "A blocked observation must retain the task"
     preview.git_state.clear()
     preview.unclassified.clear()

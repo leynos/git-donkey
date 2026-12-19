@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from git_donkey import scratch_process as processes
+from git_donkey.scratch_policy import Blocker, BlockerKind
 
 
 def test_inotify_watch_matches_device_and_inode(tmp_path: Path) -> None:
@@ -83,7 +84,8 @@ def test_permission_gap(
     monkeypatch.setattr(Path, method, limited)
     args = (tmp_path / "task", set(), tmp_path)
     assert any(
-        "321" in note for note in processes.users(*args, processes.Scope(os.getuid()))
+        note == Blocker(BlockerKind.INCOMPLETE, "321")
+        for note in processes.users(*args, processes.Scope(os.getuid()))
     ), target
     assert not list(processes.users(*args, processes.Scope(os.getuid(), (321,)))), (
         target
@@ -102,10 +104,12 @@ def test_external_hard_link(tmp_path: Path) -> None:
         users = processes.users(
             source, identities, Path("/proc"), processes.Scope(os.getuid())
         )
-        assert f"Process {os.getpid()} uses {source}" in users, "Match file identity"
+        assert Blocker(BlockerKind.PROCESS, str(os.getpid())) in users, (
+            "Match file identity"
+        )
 
 
 def test_no_procfs(tmp_path: Path) -> None:
     """Absence of the process table blocks confirmation."""
     users = processes.users(tmp_path, set(), tmp_path, processes.Scope(os.getuid()))
-    assert list(users) == ["Process inspection requires procfs"], "Require procfs"
+    assert list(users) == [Blocker(BlockerKind.PROCFS)], "Require procfs"

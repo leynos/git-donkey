@@ -12,9 +12,10 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from git_donkey.scratch_manifest import retention, validate_manifest
+from git_donkey.scratch_manifest import apply, retention, validate_manifest
 from git_donkey.scratch_policy import (
     Category,
+    Metadata,
     Retention,
     Source,
     decide,
@@ -182,3 +183,15 @@ def test_source_facts() -> None:
     for field in dataclasses.fields(clear):
         with pytest.raises(ValueError, match="Cannot migrate"):
             validate_source(dataclasses.replace(clear, **{field.name: True}))
+
+
+def test_apply_preserves_open_ended_retention(manifest: dict[str, object]) -> None:
+    """An update without an expiry does not invent a deadline or creation time."""
+    result = apply(
+        Metadata(purpose="changed"), manifest, Category.EXPERIMENTS, expiry=None
+    )
+    assert "expires_at" not in result, "The caller decides whether to supply a deadline"
+    assert result["created_at"] == manifest["created_at"], "Keep the original creation"
+    del manifest["created_at"]
+    with pytest.raises(ValueError, match="created_at"):
+        apply(Metadata(), manifest, Category.EXPERIMENTS, expiry=None)

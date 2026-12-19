@@ -220,21 +220,52 @@ def check_promotion(source: Category) -> None:
         raise ValueError(msg)
 
 
-def check_blockers(reasons: list[str]) -> None:
+UnknownEntry = typ.NewType("UnknownEntry", str)
+
+
+class BlockerKind(enum.Enum):
+    """Distinguish observations that prevent moving or withdrawing a task."""
+
+    UNSAFE = enum.auto()
+    WORKTREE = enum.auto()
+    PUBLICATION = enum.auto()
+    PROCFS = enum.auto()
+    PROCESS = enum.auto()
+    INCOMPLETE = enum.auto()
+    UNCLASSIFIED = enum.auto()
+    RETENTION = enum.auto()
+
+
+class Blocker(typ.NamedTuple):
+    """Record a reason with an optional relative entry, PID or retention code."""
+
+    kind: BlockerKind
+    reference: str = ""
+
+
+class MoveBlockedError(ValueError):
+    """An observed dependency prevents an intact move."""
+
+
+class UnverifiedRecoveryError(ValueError):
+    """Recovery retention requires a verified copy."""
+
+
+def check_blockers(reasons: list[Blocker]) -> None:
     """Evaluate the observed blockers for an intact move.
 
     Parameters
     ----------
-    reasons : list of str
+    reasons : list of Blocker
         Snapshot of the issues reported by inspection.
 
     Raises
     ------
-    ValueError
+    MoveBlockedError
         If any issue requires keeping the source in place.
     """
     if reasons:
-        raise ValueError(reasons)
+        raise MoveBlockedError(reasons)
 
 
 def _unique_cache(category: Category, *, reproducible: bool) -> bool:
@@ -242,9 +273,7 @@ def _unique_cache(category: Category, *, reproducible: bool) -> bool:
     return category is Category.CACHE and not reproducible
 
 
-def check_retention(
-    category: Category, *, reproducible: bool, verification: object
-) -> None:
+def check_retention(category: Category, *, reproducible: bool, verified: bool) -> None:
     """Enforce the safeguards for cache and recovery categories.
 
     Parameters
@@ -253,18 +282,18 @@ def check_retention(
         Destination retention category.
     reproducible : bool
         Whether a replacement can be generated.
-    verification : object
-        Evidence of recovery verification, if present.
+    verified : bool
+        Whether the manifest supplies non-empty verification evidence.
 
     Raises
     ------
     ValueError
         If the category cannot safely hold the supplied material.
+    UnverifiedRecoveryError
+        If the recovery record lacks verification evidence.
     """
     if _unique_cache(category, reproducible=reproducible):
         msg = "Cache data must be reproducible"
         raise ValueError(msg)
-    verified = isinstance(verification, str) and bool(verification.strip())
     if category is Category.RECOVERY and not verified:
-        msg = "provenance.verification must be a non-empty string"
-        raise ValueError(msg)
+        raise UnverifiedRecoveryError

@@ -7,7 +7,7 @@ to the command boundary so they cannot be mistaken for an empty inventory.
 from pathlib import Path
 
 from git_donkey.scratch_inspect import classify
-from git_donkey.scratch_policy import Category
+from git_donkey.scratch_policy import Category, UnknownEntry
 from git_donkey.scratch_review import Inventory, describe
 from git_donkey.scratch_store import Runtime, Task, validated_root
 
@@ -41,7 +41,7 @@ def scan(root: Path, runtime: Runtime) -> Inventory:
         if path.name in Category and path.is_dir(follow_symlinks=False):
             _category(result, path, runtime)
         else:
-            result.unclassified.append(str(path))
+            result.unclassified.append(UnknownEntry(path.name))
     return result
 
 
@@ -52,7 +52,7 @@ def _category(result: Inventory, path: Path, runtime: Runtime) -> None:
             task = Task(path.parent, Category(path.name), child.name, runtime)
             result.tasks.append(describe(task, runtime.now))
         except ValueError:
-            result.unclassified.append(str(child))
+            result.unclassified.append(UnknownEntry(f"{path.name}/{child.name}"))
 
 
 def list_entries(directory: Path) -> dict[str, str]:

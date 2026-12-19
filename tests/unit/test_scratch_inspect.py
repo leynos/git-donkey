@@ -47,7 +47,7 @@ def test_unsafe_children_are_never_followed(tmp_path: Path) -> None:
     result = scan.inspect_tree(task, procfs=Path("/proc"), uid=os.getuid())
     assert not result.size, "Only regular files count"
     for name in ("link", "pipe"):
-        assert any(name in reason for reason in result.blockers), name
+        assert any(name == reason.reference for reason in result.blockers), name
 
 
 def test_checkouts_block_retirement(tmp_path: Path) -> None:
@@ -59,8 +59,12 @@ def test_checkouts_block_retirement(tmp_path: Path) -> None:
     assert scan.classify(tmp_path / "primary") == "repository", "Recognise clone"
     result = scan.inspect_tree(tmp_path, procfs=Path("/proc"), uid=os.getuid())
     assert result.git_state, "Report repository state"
-    assert any("linked" in reason for reason in result.blockers), result.blockers
-    assert any("primary" in reason for reason in result.blockers), result.blockers
+    assert any(reason.reference == "linked" for reason in result.blockers), (
+        result.blockers
+    )
+    assert any(reason.reference == "primary" for reason in result.blockers), (
+        result.blockers
+    )
 
 
 def test_bare_repository_needs_review(tmp_path: Path) -> None:
@@ -109,7 +113,7 @@ def test_mapping_without_descriptor(tmp_path: Path) -> None:
         reasons = scan.inspect_tree(
             tmp_path, procfs=Path("/proc"), uid=os.getuid()
         ).blockers
-        assert any(str(os.getpid()) in reason for reason in reasons), reasons
+        assert any(str(os.getpid()) == reason.reference for reason in reasons), reasons
 
 
 def test_quarantine_keeps_review_identity(tmp_path: Path) -> None:
@@ -153,3 +157,13 @@ def test_missing_mount_table(tmp_path: Path) -> None:
     """An unavailable mount table cannot establish safe traversal."""
     with pytest.raises(FileNotFoundError):
         scan.inspect_tree(tmp_path, procfs=tmp_path, uid=os.getuid())
+
+
+def test_rendered_observations(tmp_path: Path) -> None:
+    """Only presentation joins a relative observation to the inspected root."""
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path)
+    result = scan.inspect_tree(tmp_path, procfs=Path("/proc"), uid=-1)
+    assert scan.explain(tmp_path, result.hazards) == [
+        f"Unsafe entry or mount at {link}"
+    ], "Give operators the complete location"
