@@ -6,9 +6,9 @@ on `git-donkey`.
 ## Scratch command boundaries
 
 The `git scratch` entrypoint uses Cyclopts as its command adapter. Its public
-commands retain the existing create, migrate, update, inventory, audit and
-clean interface. Their reports remain JSON. The new safety boundaries do not
-change this command interface.
+commands create, migrate, update, inventory, audit and clean emit JSON. The
+command adapter maps options to metadata edits and renders logical task
+identifiers as absolute paths in reports.
 
 `git_donkey.scratch_manifest` maps TOML records to the typed manifest schema
 and validates their shape. `git_donkey.scratch_policy` defines typed
@@ -22,12 +22,16 @@ open files, mapped files, working directories and watches.
 produce typed `Preview` and `Receipt` values. Removal decisions go through its
 withdrawal port to `git_donkey.scratch_remove`, which quarantines and verifies
 the reviewed task before removing its inventoried entries.
+`git_donkey.scratch_leases` controls descriptor lifetimes and file permissions.
+The store binds confirmation to the resolved task path and observed digest. An
+identifier names a task within one sidecar. A token must also distinguish
+identically named tasks in separate sidecars.
 
 The command boundary in `git_donkey.scratch` emits structured INFO observations
 with bounded operation and result labels. They omit paths, confirmation tokens
 and file content. `LoggingRecorder` reports durations for `scratch_inspect` and
-`scratch_withdraw`. This uses the existing `observability.get_recorder()` seam,
-rather than adding optional recorder parameters to each scratch entry point.
+`scratch_withdraw`. The CLI obtains the recorder via
+`observability.get_recorder()` and supplies an event callback to withdrawal.
 The default recorder is `NullRecorder`.
 
 Scratch creation defaults to a 48-hour expiry and reports the resulting

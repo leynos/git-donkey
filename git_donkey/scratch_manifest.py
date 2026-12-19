@@ -8,7 +8,7 @@ import datetime as dt
 import re
 import typing as typ
 
-from git_donkey.scratch_policy import Category, Metadata, Retention
+from git_donkey.scratch_policy import Category, Metadata, Retention, check_retention
 
 type Record = dict[str, object]
 _TIMESTAMP = re.compile(
@@ -111,16 +111,18 @@ def _validate_retention(data: dict[str, object], category: Category) -> None:
         "reproducible must be a boolean",
         condition=isinstance(data.get("reproducible"), bool),
     )
-    if category is Category.CACHE:
-        _require(
-            "Cache data must be reproducible", condition=data["reproducible"] is True
-        )
     provenance = data.get("provenance", {})
     if not isinstance(provenance, dict):
         msg = "provenance must be a table"
         raise ManifestError(msg)
-    if category is Category.RECOVERY:
-        _require_text(provenance.get("verification"), "provenance.verification")
+    try:
+        check_retention(
+            category,
+            reproducible=data["reproducible"] is True,
+            verification=provenance.get("verification"),
+        )
+    except ValueError as exc:
+        raise ManifestError(str(exc)) from exc
 
 
 def validate_manifest(data: dict[str, object], category: Category) -> Manifest:

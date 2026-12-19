@@ -12,9 +12,6 @@ import enum
 import re
 import typing as typ
 
-if typ.TYPE_CHECKING:
-    from pathlib import PurePath
-
 DEFAULT_HOURS = 48
 TaskId = typ.NewType("TaskId", str)
 
@@ -85,7 +82,7 @@ def decide(data: Retention, now: dt.datetime) -> str:
     """
     if data.category is Category.ACTIVE:
         return "active"
-    if data.category is Category.CACHE and not data.reproducible:
+    if _unique_cache(data.category, reproducible=data.reproducible):
         return "not-reproducible"
     if data.expires_at is None:
         return "no-expiry"
@@ -160,26 +157,35 @@ class Metadata:
         return now + dt.timedelta(hours=hours)
 
 
-def validate_source(source: PurePath, root: PurePath, repo: PurePath) -> None:
+@dataclasses.dataclass(frozen=True, slots=True)
+class Source:
+    """Describe protected locations relative to a proposed migration."""
+
+    is_manifest: bool
+    overlaps_sidecar: bool
+    contains_checkout: bool
+
+
+def validate_source(source: Source) -> None:
     """Keep manifests, sidecars and the source checkout in place.
 
     Parameters
     ----------
-    source, root, repo : pathlib.PurePath
-        Absolute migration source, sidecar and checkout paths.
+    source : Source
+        Location facts supplied by the storage adapter.
 
     Raises
     ------
     ValueError
         If moving this source would capture a protected location.
     """
-    if source.name == "scratch.toml":
+    if source.is_manifest:
         msg = "Cannot migrate an existing manifest"
         raise ValueError(msg)
-    if source.is_relative_to(root) or root.is_relative_to(source):
+    if source.overlaps_sidecar:
         msg = "Cannot migrate from or around the sidecar"
         raise ValueError(msg)
-    if repo.is_relative_to(source):
+    if source.contains_checkout:
         msg = "Cannot migrate the checkout or a parent"
         raise ValueError(msg)
 
@@ -217,3 +223,36 @@ def check_blockers(reasons: list[str]) -> None:
     """
     if reasons:
         raise ValueError(reasons)
+
+
+def _unique_cache(category: Category, *, reproducible: bool) -> bool:
+    """Retain the only copy of any cache entry."""
+    return category is Category.CACHE and not reproducible
+
+
+def check_retention(
+    category: Category, *, reproducible: bool, verification: object
+) -> None:
+    """Enforce the safeguards for cache and recovery categories.
+
+    Parameters
+    ----------
+    category : Category
+        Destination retention category.
+    reproducible : bool
+        Whether a replacement can be generated.
+    verification : object
+        Evidence of recovery verification, if present.
+
+    Raises
+    ------
+    ValueError
+        If the category cannot safely hold the supplied material.
+    """
+    if _unique_cache(category, reproducible=reproducible):
+        msg = "Cache data must be reproducible"
+        raise ValueError(msg)
+    verified = isinstance(verification, str) and bool(verification.strip())
+    if category is Category.RECOVERY and not verified:
+        msg = "provenance.verification must be a non-empty string"
+        raise ValueError(msg)

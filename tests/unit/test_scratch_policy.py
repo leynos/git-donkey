@@ -4,6 +4,7 @@ A manifest fixture supplies decoded task data. Hypothesis generates task names
 and pairs of UTC timestamps to check the grammar and review deadline.
 """
 
+import dataclasses
 import datetime as dt
 import string
 
@@ -12,7 +13,14 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from git_donkey.scratch_manifest import retention, validate_manifest
-from git_donkey.scratch_policy import Category, Retention, decide, validate_task
+from git_donkey.scratch_policy import (
+    Category,
+    Retention,
+    Source,
+    decide,
+    validate_source,
+    validate_task,
+)
 
 _NOW = dt.datetime(2026, 9, 22, 12, tzinfo=dt.UTC)
 _EXPIRED = "2026-09-22T12:00:00Z"
@@ -165,3 +173,12 @@ def test_review_deadline(
     assert decide(retention(record, category), now) == expected, (
         "Review deadline must be inclusive"
     )
+
+
+def test_source_facts() -> None:
+    """Each protected location independently vetoes migration."""
+    clear = Source(is_manifest=False, overlaps_sidecar=False, contains_checkout=False)
+    validate_source(clear)
+    for field in dataclasses.fields(clear):
+        with pytest.raises(ValueError, match="Cannot migrate"):
+            validate_source(dataclasses.replace(clear, **{field.name: True}))

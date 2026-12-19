@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import fcntl
+import hashlib
 import os
 import tempfile
 import tomllib
@@ -23,6 +24,8 @@ from git_donkey.scratch_policy import (
     Category,
     Metadata,
     Retention,
+    Source,
+    TaskId,
     check_blockers,
     check_promotion,
     validate_source,
@@ -110,6 +113,47 @@ class Runtime:
     inspect: cabc.Callable[[Path], Inspection]
 
 
+def _read(path: Path, category: Category) -> Manifest:
+    """Load the selected manifest without following redirections."""
+    manifest = path / _MANIFEST
+    _direct(manifest)
+    if not manifest.is_file():
+        msg = f"Missing regular manifest at {manifest}"
+        raise ValueError(msg)
+    data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    return validate_manifest(data, category)
+
+
+def _replace(path: Path, data: Manifest) -> None:
+    """Make the atomic replacement the last fallible installation step."""
+    pending = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path, delete=False) as stream:
+            pending = Path(stream.name)
+            tomli_w.dump(data, stream)
+        pending.replace(path / _MANIFEST)
+    except (OSError, ValueError):
+        if pending is not None:
+            pending.unlink(missing_ok=True)
+        raise
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ManifestIO:
+    """Supply the manifest operations used under the sidecar lock.
+
+    Attributes
+    ----------
+    read : callable
+        Load and validate a task by directory and category.
+    replace : callable
+        Atomically install an updated manifest at a task directory.
+    """
+
+    read: cabc.Callable[[Path, Category], Manifest] = _read
+    replace: cabc.Callable[[Path, Manifest], None] = _replace
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class Task:
     """A single named item in a sidecar, with no glob expansion.
@@ -124,12 +168,21 @@ class Task:
         Single task identifier.
     runtime : Runtime
         Time, default owner and inspection port supplied by the caller.
+    io : ManifestIO
+        Manifest persistence operations.
     """
 
     root: Path
     category: Category
     name: str
     runtime: Runtime
+    io: ManifestIO = ManifestIO()
+
+    @property
+    def identifier(self) -> TaskId:
+        """The category-qualified task name within this sidecar."""
+        validate_task(self.name)
+        return TaskId(f"{self.category.value}/{self.name}")
 
     def resolve_path(self) -> Path:
         """Check the task identifier and every path component.
@@ -164,13 +217,7 @@ class Task:
         ValueError
             If the request or task is unsafe or invalid.
         """
-        manifest = self.resolve_path() / _MANIFEST
-        _direct(manifest)
-        if not manifest.is_file():
-            msg = f"Missing regular manifest at {manifest}"
-            raise ValueError(msg)
-        data = tomllib.loads(manifest.read_text(encoding="utf-8"))
-        return validate_manifest(data, self.category)
+        return self.io.read(self.resolve_path(), self.category)
 
     def retention(self) -> Retention:
         """Read the typed review facts for this item.
@@ -181,17 +228,6 @@ class Task:
             Validated owner, deadline and category policy inputs.
         """
         return retention(self.read(), self.category)
-
-    def _report(self, data: Manifest) -> Record:
-        """Return paths and retention details without exposing arbitrary metadata."""
-        return {
-            "sidecar": str(self.root),
-            "category": self.category.value,
-            "path": str(self.resolve_path()),
-            "manifest": str(self.resolve_path() / _MANIFEST),
-            "retention": data["retention"],
-            "expires_at": data.get("expires_at"),
-        }
 
     def _prepare(self) -> Path:
         """Create private parents without replacing an existing task."""
@@ -204,7 +240,7 @@ class Task:
 
     def create(
         self, metadata: Metadata, repo: Path, source: Path | None = None
-    ) -> Record:
+    ) -> Manifest:
         """Create a classified task before accepting any payload.
 
         Parameters
@@ -218,7 +254,7 @@ class Task:
 
         Returns
         -------
-        Record
+        Manifest
             Created task and expiry.
 
         Raises
@@ -238,13 +274,20 @@ class Task:
         root = validated_root(self.root)
         if source is not None:
             source = source.absolute()
-            validate_source(source, root, repo.absolute())
+            validate_source(
+                Source(
+                    is_manifest=source.name == _MANIFEST,
+                    overlaps_sidecar=source.is_relative_to(root)
+                    or root.is_relative_to(source),
+                    contains_checkout=repo.absolute().is_relative_to(source),
+                )
+            )
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         with locked(root):
             if source is not None:
                 check_move(source, self.runtime.inspect)
             self._install(manifest, source)
-        return self._report(manifest)
+        return manifest
 
     def _install(self, data: Manifest, source: Path | None) -> None:
         """Roll back an incomplete task if its initial payload cannot move."""
@@ -265,7 +308,7 @@ class Task:
         self,
         metadata: Metadata,
         to: Category | None,
-    ) -> Record:
+    ) -> Manifest:
         """Replace metadata atomically and optionally promote a whole task.
 
         Parameters
@@ -277,7 +320,7 @@ class Task:
 
         Returns
         -------
-        Record
+        Manifest
             Final paths and expiry.
 
         Raises
@@ -291,7 +334,7 @@ class Task:
         with locked(self.root):
             data = apply(metadata, dict(self.read()), target.category, self.runtime.now)
             self._promote(target, data)
-            return target._report(data)
+            return data
 
     def _promote(self, target: Task, data: Manifest) -> None:
         """Restore the directory on any pre-installation failure."""
@@ -302,25 +345,11 @@ class Task:
             check_move(source, self.runtime.inspect)
             source.rename(target._prepare())
         try:
-            _replace(destination, data)
+            self.io.replace(destination, data)
         except (OSError, ValueError):
             if self != target:
                 destination.rename(source)
             raise
-
-
-def _replace(path: Path, data: Manifest) -> None:
-    """Make the atomic replacement the last fallible installation step."""
-    pending = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path, delete=False) as stream:
-            pending = Path(stream.name)
-            tomli_w.dump(data, stream)
-        pending.replace(path / _MANIFEST)
-    except (OSError, ValueError):
-        if pending is not None:
-            pending.unlink(missing_ok=True)
-        raise
 
 
 def check_move(source: Path, inspect: cabc.Callable[[Path], Inspection]) -> None:
@@ -340,3 +369,22 @@ def check_move(source: Path, inspect: cabc.Callable[[Path], Inspection]) -> None
     """
     _direct(source)
     check_blockers(inspect(source).hazards)
+
+
+def confirmation(path: Path, digest: str) -> str:
+    """Bind the observed contents to exactly one physical task location.
+
+    Parameters
+    ----------
+    path : Path
+        Validated task location.
+    digest : str
+        Fingerprint from a read-only observation.
+
+    Returns
+    -------
+    str
+        Confirmation token for this task and observation.
+    """
+    identity = f"{path}:{digest}"
+    return hashlib.sha256(identity.encode()).hexdigest()

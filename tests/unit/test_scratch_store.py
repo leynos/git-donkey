@@ -81,7 +81,7 @@ def test_migration_blockers(task: store.Task) -> None:
     assert (task.resolve_path() / source.name).is_dir(), "Move intact Git data"
 
 
-def test_failed_promotion(task: store.Task, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_failed_promotion(task: store.Task) -> None:
     """A failed installation restores the original directory and manifest."""
     task.create(_DETAILS, task.root.parent)
     original = task.read()
@@ -91,17 +91,17 @@ def test_failed_promotion(task: store.Task, monkeypatch: pytest.MonkeyPatch) -> 
         msg = "installation failed"
         raise OSError(msg)
 
-    monkeypatch.setattr(store, "_replace", fail)
+    task = dataclasses.replace(task, io=dataclasses.replace(task.io, replace=fail))
     with pytest.raises(OSError, match="installation failed"):
         task.update(_DETAILS, Category.EVIDENCE)
     assert task.read() == original, "The original item must remain readable"
 
 
-def test_update_lock(task: store.Task, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_update_lock(task: store.Task) -> None:
     """A competing writer cannot lock the root during read or installation."""
     task.create(_DETAILS, task.root.parent)
-    original_read = store.Task.read
-    original_replace = store._replace
+    original = task.io
+    stages = []
 
     def check_exclusion() -> None:
         """Probe an independent lock description without blocking."""
@@ -112,19 +112,21 @@ def test_update_lock(task: store.Task, monkeypatch: pytest.MonkeyPatch) -> None:
         finally:
             os.close(fd)
 
-    def read(item: store.Task) -> store.Manifest:
+    def read(path: Path, category: Category) -> store.Manifest:
         """Check exclusion when taking the snapshot."""
         check_exclusion()
-        return original_read(item)
+        stages.append("read")
+        return original.read(path, category)
 
     def replace(path: Path, data: store.Manifest) -> None:
         """Check exclusion after the rename."""
         check_exclusion()
-        original_replace(path, data)
+        stages.append("replace")
+        original.replace(path, data)
 
-    monkeypatch.setattr(store.Task, "read", read)
-    monkeypatch.setattr(store, "_replace", replace)
+    task = dataclasses.replace(task, io=store.ManifestIO(read, replace))
     task.update(_DETAILS, Category.EVIDENCE)
+    assert stages == ["read", "replace"], "Check both transaction boundaries"
 
 
 @settings(deadline=None)
@@ -179,3 +181,15 @@ def test_provenance_edits(edits: list[tuple[bool, int]]) -> None:
                 "Merge provenance"
             )
             assert data.get("expires_at") == expiry.isoformat(), "Renew only on request"
+
+
+def test_confirmation_identity(task: store.Task) -> None:
+    """A matching digest alone cannot authorize a different sidecar."""
+    twin = dataclasses.replace(task, root=task.root.parent / "another")
+    assert task.identifier == twin.identifier, "Both have the same logical name"
+    assert store.confirmation(task.resolve_path(), "same") != store.confirmation(
+        twin.resolve_path(), "same"
+    ), "Bind location"
+    assert store.confirmation(task.resolve_path(), "before") != store.confirmation(
+        task.resolve_path(), "after"
+    ), "Bind content"

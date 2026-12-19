@@ -337,3 +337,42 @@ def test_incomplete_process_review(
     assert _run(capsys, *args, "--reviewed-pid", "124")["token"] is None, (
         "Known activity always blocks"
     )
+
+
+def test_identity_projection(
+    checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Expose absolute paths while binding confirmation to one sidecar."""
+    args = ["experiments", "one"]
+    other = checkout.parent / "other"
+    for root in (checkout, other):
+        report = _run(
+            capsys,
+            "create",
+            *args,
+            "--purpose",
+            "test",
+            "--hours",
+            "0",
+            "--root",
+            str(root),
+        )
+        assert report["path"] == str(root / "experiments/one"), (
+            "Report the installed path"
+        )
+    preview = _run(capsys, "clean", *args)
+    assert preview["path"] == _run(capsys, "audit")["tasks"][0]["path"], (
+        "Use consistent absolute paths"
+    )
+    _refuse(
+        capsys,
+        "changed",
+        "clean",
+        *args,
+        "--root",
+        str(other),
+        "--confirm",
+        preview["token"],
+    )
+    result = _run(capsys, "clean", *args, "--confirm", preview["token"])
+    assert result["removed"] == preview["path"], "Identify the confirmed deletion"

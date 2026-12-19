@@ -7,6 +7,7 @@ to report retention or withdraw a confirmed task. Each command prints JSON
 on standard output and reports operational errors on standard error.
 """
 
+import collections.abc as cabc
 import dataclasses
 import datetime as dt
 import functools
@@ -21,12 +22,14 @@ from pathlib import Path
 from cyclopts import App, Parameter
 from git import GitError, Repo
 
-from git_donkey.scratch_inspect import classify, inspect_tree
+from git_donkey import observability
+from git_donkey.scratch_inspect import Inspection, classify, inspect_tree
 from git_donkey.scratch_inventory import scan
+from git_donkey.scratch_manifest import Manifest
 from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_remove import withdraw
 from git_donkey.scratch_review import Review
-from git_donkey.scratch_store import Runtime, Task, locked, validated_root
+from git_donkey.scratch_store import Runtime, Task, confirmation, locked, validated_root
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,7 +47,74 @@ def _event(category: Category, result: str) -> None:
 
 
 _app = App(name="git scratch", help="Manage scratch tasks and review retention.")
-_OPTIONS = Metadata()
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Options:
+    """Map only supported metadata fields from the command line."""
+
+    purpose: str | None = None
+    owner: str | None = None
+    hours: int | None = None
+    reproducible: bool | None = None
+    verification: str | None = None
+    capture: str | None = None
+    source_ref: str | None = None
+    source_commit: str | None = None
+    issue: int | None = None
+    pr: int | None = None
+
+    def edits(self) -> Metadata:
+        """Exclude storage and review options from domain updates."""
+        return Metadata(**{
+            f.name: getattr(self, f.name) for f in dataclasses.fields(Metadata)
+        })
+
+
+_OPTIONS = _Options()
+
+
+def _withdraw_event(result: str) -> None:
+    """Report a bounded removal outcome without logging filenames."""
+    _LOGGER.info(
+        "Scratch withdrawal", extra={"operation": "scratch_withdraw", "result": result}
+    )
+
+
+def _withdraw(
+    path: Path, reviewed: Inspection, inspect: cabc.Callable[[Path], Inspection]
+) -> None:
+    """Time the filesystem command at the composition boundary."""
+    with observability.get_recorder().span("scratch_withdraw"):
+        withdraw(path, reviewed, inspect, _withdraw_event)
+
+
+def _inspect(path: Path, *, reviewed_pids: tuple[int, ...]) -> Inspection:
+    """Record inspection duration independently of the read adapter."""
+    with observability.get_recorder().span("scratch_inspect"):
+        return inspect_tree(path, reviewed_pids=reviewed_pids)
+
+
+def _report(item: Task, data: Manifest) -> dict[str, object]:
+    """Return paths and retention details without exposing arbitrary metadata."""
+    return {
+        "sidecar": str(item.root),
+        "category": item.category.value,
+        "path": str(item.resolve_path()),
+        "manifest": str(item.resolve_path() / "scratch.toml"),
+        "retention": data["retention"],
+        "expires_at": data.get("expires_at"),
+    }
+
+
+def _project(root: Path, fields: list[tuple[str, object]]) -> dict[str, object]:
+    """Render category-qualified identifiers as absolute paths in JSON."""
+    result = dict(fields)
+    if "identifier" in result:
+        result["path"] = str(root / str(result.pop("identifier")))
+    if "removed" in result:
+        result["removed"] = str(root / str(result["removed"]))
+    return result
 
 
 def _checkout() -> Path:
@@ -69,7 +139,7 @@ def _runtime(reviewed_pids: tuple[int, ...] = ()) -> Runtime:
     return Runtime(
         dt.datetime.now(dt.UTC),
         getpass.getuser(),
-        functools.partial(inspect_tree, reviewed_pids=reviewed_pids),
+        functools.partial(_inspect, reviewed_pids=reviewed_pids),
     )
 
 
@@ -79,15 +149,15 @@ def _create(
     task: str,
     *,
     root: Path | None = None,
-    options: typ.Annotated[Metadata, Parameter(name="*")] = _OPTIONS,
+    options: typ.Annotated[_Options, Parameter(name="*")] = _OPTIONS,
 ) -> None:
     """Create a task with --purpose and report expiry (default 48 hours)."""
     item = Task(_root(root), category, task, _runtime())
-    print(json.dumps(item.create(options, _checkout())))
+    print(json.dumps(_report(item, item.create(options.edits(), _checkout()))))
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class _Migration(Metadata):
+class _Migration(_Options):
     """Include the sidecar override with creation metadata."""
 
     root: Path | None = None
@@ -107,7 +177,8 @@ def _migrate(
 ) -> None:
     """Move one inactive file or directory into a new task."""
     item = Task(_root(options.root), category, task, _runtime(options.reviewed_pid))
-    print(json.dumps(item.create(options, _checkout(), source.absolute())))
+    manifest = item.create(options.edits(), _checkout(), source.absolute())
+    print(json.dumps(_report(item, manifest)))
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -129,7 +200,9 @@ def _update(
 ) -> None:
     """Edit a task or promote it with --to CATEGORY."""
     item = Task(_root(options.root), category, task, _runtime(options.reviewed_pid))
-    print(json.dumps(item.update(options, options.to)))
+    manifest = item.update(options.edits(), options.to)
+    target = dataclasses.replace(item, category=options.to or category)
+    print(json.dumps(_report(target, manifest)))
 
 
 @_app.command(name="inventory")
@@ -145,8 +218,15 @@ def _inventory(directory: Path) -> None:
 @_app.command(name="audit")
 def _audit(*, root: Path | None = None) -> None:
     """Inventory task retention and report all unclassified items."""
-    inventory = scan(_root(root), _runtime())
-    print(json.dumps(dataclasses.asdict(inventory)))
+    sidecar = _root(root)
+    inventory = scan(sidecar, _runtime())
+    print(
+        json.dumps(
+            dataclasses.asdict(
+                inventory, dict_factory=functools.partial(_project, sidecar)
+            )
+        )
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -176,8 +256,9 @@ def _clean(
         item.runtime.now,
         item.runtime.inspect,
         locked,
-        withdraw,
+        _withdraw,
         _event,
+        confirmation,
     )
     if options.confirm is None:
         result = service.preview(item)
@@ -185,7 +266,13 @@ def _clean(
         result = service.remove(
             item, options.confirm, authorize_recovery=options.authorize_recovery
         )
-    print(json.dumps(dataclasses.asdict(result)))
+    print(
+        json.dumps(
+            dataclasses.asdict(
+                result, dict_factory=functools.partial(_project, item.root)
+            )
+        )
+    )
 
 
 def main(tokens: list[str] | None = None) -> None:
