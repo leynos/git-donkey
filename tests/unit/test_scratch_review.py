@@ -194,29 +194,28 @@ def test_in_place_change_after_isolation(
 
 
 def test_writer_blocked_at_unlink(
-    tmp_path: Path, review: Review[Path, Inspection], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, review: Review[Path, Inspection]
 ) -> None:
     """A writer cannot acquire an existing file during the final unlink."""
     task = _task(tmp_path)
     token = str(review.preview(task).token)
-    original = scratch_remove.unlink
+    original = os.unlink
     probes = []
 
-    def probe(name: str, *, dir_fd: int) -> None:
+    def probe(name: str, dir_fd: int) -> None:
         """Attempt a nonblocking writer open while the lease must still hold."""
         with pytest.raises((PermissionError, BlockingIOError)):
             os.close(os.open(name, os.O_WRONLY | os.O_NONBLOCK, dir_fd=dir_fd))
         probes.append(name)
         original(name, dir_fd=dir_fd)
 
-    monkeypatch.setattr(scratch_remove, "unlink", probe)
+    io = scratch_remove.Withdrawal(scratch_observability._withdraw_event, unlink=probe)
+    review = dataclasses.replace(review, withdraw=io.withdraw)
     review.remove(task, token, authorize_recovery=False)
     assert probes, "The writer must have reached the unlink boundary"
 
 
-def test_expired_lease(
-    tmp_path: Path, review: Review[Path, Inspection], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_expired_lease(tmp_path: Path, review: Review[Path, Inspection]) -> None:
     """Force loss of the lease between its last check and the unlink."""
     task = _task(tmp_path)
     token = str(review.preview(task).token)
@@ -238,7 +237,8 @@ def test_expired_lease(
             with pytest.raises(PermissionError):
                 path.write_bytes(b"late")
 
-    monkeypatch.setattr(scratch_remove, "check_lease", expire)
+    io = scratch_remove.Withdrawal(scratch_observability._withdraw_event, guard=expire)
+    review = dataclasses.replace(review, withdraw=io.withdraw)
     review.remove(task, token, authorize_recovery=False)
     assert expired, "Exercise lease loss before unlink"
     assert not task.verify_path().exists(), "Complete the reviewed withdrawal"
@@ -280,7 +280,7 @@ def test_rollback_events(
     recorder = observability.LoggingRecorder(logging.getLogger(__name__))
     monkeypatch.setattr(observability, "get_recorder", lambda: recorder)
 
-    def fail(_file: str, *, dir_fd: int) -> None:
+    def fail(_file: str, dir_fd: int) -> None:
         """Verify that removal owns the sidecar lock at unlink."""
         fd = os.open(tmp_path, os.O_RDONLY)
         try:
@@ -295,10 +295,12 @@ def test_rollback_events(
     )
     with pytest.raises(ValueError, match="changed"):
         observed.remove(task, "wrong", authorize_recovery=False)
-    with monkeypatch.context() as patch:
-        patch.setattr(scratch_remove, "unlink", fail)
-        with pytest.raises(PermissionError):
-            observed.remove(task, token, authorize_recovery=False)
+    io = scratch_remove.Withdrawal(scratch_observability._withdraw_event, unlink=fail)
+    failing = dataclasses.replace(
+        observed, service=dataclasses.replace(review, withdraw=io.withdraw)
+    )
+    with pytest.raises(PermissionError):
+        failing.remove(task, token, authorize_recovery=False)
     assert manifest.stat().st_mode == before, "Restore the original permissions"
     observed.remove(task, str(review.preview(task).token), authorize_recovery=False)
     events = {getattr(record, "result", None) for record in caplog.records}
@@ -477,9 +479,7 @@ def test_lease_identity_mismatch(tmp_path: Path) -> None:
         pytest.fail("A replacement inode cannot acquire the reviewed lease")
 
 
-def test_digest_checked_under_lease(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_digest_checked_under_lease(tmp_path: Path) -> None:
     """Detect a stale digest during the leased verification step."""
     path = tmp_path / "data"
     path.touch()
@@ -494,18 +494,15 @@ def test_digest_checked_under_lease(
         assert fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_RDLCK, "Hold read lease"
         leased.append(fd)
 
-    monkeypatch.setattr(scratch_leases, "_acquire_read_lease", change)
     with (
         pytest.raises(ValueError, match="changed after isolation"),
-        scratch_leases.make_read_only_and_lease(observed),
+        scratch_leases.make_read_only_and_lease(observed, acquire=change),
     ):
         pytest.fail("Recheck under lease")
     assert leased, "Acquire the lease before checking contents"
 
 
-def test_withdraw_lost_lease(
-    tmp_path: Path, review: Review[Path, Inspection], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_withdraw_lost_lease(tmp_path: Path, review: Review[Path, Inspection]) -> None:
     """Refuse removal if a lease is lost before the final guard."""
     task = _task(tmp_path)
     token = str(review.preview(task).token)
@@ -520,7 +517,8 @@ def test_withdraw_lost_lease(
         fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_UNLCK)
         original(path, leases)
 
-    monkeypatch.setattr(scratch_remove, "check_lease", release)
+    io = scratch_remove.Withdrawal(scratch_observability._withdraw_event, guard=release)
+    review = dataclasses.replace(review, withdraw=io.withdraw)
     with pytest.raises(ValueError, match="writer"):
         review.remove(task, token, authorize_recovery=False)
     assert task.read()["purpose"] == "test", "Retain the task"
@@ -559,3 +557,42 @@ def test_decision_events(tmp_path: Path, review: Review[Path, Inspection]) -> No
     assert events == ["blocked", "token_mismatch"], (
         "Recheck the inventory before confirmation"
     )
+
+
+def test_withdrawal_rollback_order(tmp_path: Path) -> None:
+    """A refused lease must restore the task before removing the staging directory."""
+    task = _task(tmp_path)
+    source = task.verify_path()
+    moves: list[tuple[Path, Path]] = []
+    stage = source.parent / "staging"
+
+    def rename(before: Path, after: Path) -> None:
+        """Observe quarantine and restoration."""
+        moves.append((before, after))
+        before.rename(after)
+
+    def refuse(_fd: int) -> None:
+        """Simulate a filesystem without lease support."""
+        msg = "no leases"
+        raise OSError(msg)
+
+    def cleanup(path: Path, fd: int | None) -> None:
+        """Only the empty staging directory may be removed."""
+        assert path == stage, "Keep all reviewed entries"
+        assert fd is None, "Use the absolute staging path"
+        assert task.read()["purpose"] == "test", "Restore before staging cleanup"
+        path.rmdir()
+
+    stage.mkdir()
+    adapter = scratch_remove.Withdrawal(
+        scratch_observability._withdraw_event,
+        stage=lambda _: stage,
+        rename=rename,
+        rmdir=cleanup,
+        acquire=refuse,
+    )
+    with pytest.raises(OSError, match="no leases"):
+        adapter.withdraw(source, _observe(source), _observe)
+    isolated = stage / source.name
+    assert moves == [(source, isolated), (isolated, source)], "Reverse the rename"
+    assert not stage.exists(), "Clean up the empty staging directory"

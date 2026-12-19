@@ -12,7 +12,7 @@ from pathlib import Path
 from git_donkey import observability
 from git_donkey.scratch_inspect import Inspection, inspect_source
 from git_donkey.scratch_policy import Category
-from git_donkey.scratch_remove import withdraw
+from git_donkey.scratch_remove import Withdrawal
 from git_donkey.scratch_review import (
     ConfirmationError,
     Observation,
@@ -49,7 +49,7 @@ def _withdraw(
 ) -> None:
     """Time the filesystem command at the composition boundary."""
     with observability.get_recorder().span("scratch_withdraw"):
-        withdraw(path, reviewed, inspect, _withdraw_event)
+        Withdrawal(_withdraw_event).withdraw(path, reviewed, inspect)
 
 
 def _inspect(

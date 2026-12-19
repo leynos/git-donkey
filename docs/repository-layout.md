@@ -261,9 +261,9 @@ the canonical source for responsibilities and contract ownership:
 - `git_donkey.scratch_leases` manages permission changes and Linux read leases
   while retaining descriptors through withdrawal. It restores permissions on
   retained files when normal error handling runs.
-- `git_donkey.scratch_remove` quarantines a candidate, verifies its identity
-  and inspection, then removes only inventoried entries through the review
-  withdrawal port.
+- `git_donkey.scratch_remove` binds filesystem and lease operations per
+  withdrawal. It quarantines a candidate, verifies its identity and inspection,
+  then removes only inventoried entries through the review withdrawal port.
 
 The command names and JSON reports remain stable. The
 [scratch retention policy](scratch-retention-policy.md) records expiry,

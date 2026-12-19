@@ -60,8 +60,19 @@ def _temporarily_clear_write_bits(fd: int) -> cabc.Generator[None]:
             os.fchmod(fd, mode)
 
 
+def _acquire_read_lease(fd: int) -> None:
+    """Use a descriptor-local notification signal and check breaks synchronously."""
+    # SIGIO would terminate a CLI by default. Route notifications to
+    # the normally ignored SIGURG on this descriptor alone. Check the
+    # kernel's lease state synchronously before every unlink.
+    fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)
+    fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+
+
 @contextlib.contextmanager
-def make_read_only_and_lease(current: Inspection) -> cabc.Generator[dict[Path, int]]:
+def make_read_only_and_lease(
+    current: Inspection, *, acquire: cabc.Callable[[int], None] = _acquire_read_lease
+) -> cabc.Generator[dict[Path, int]]:
     """Clear write permissions and hold read leases through withdrawal.
 
     Context exit restores original modes on retained files through the
@@ -71,6 +82,8 @@ def make_read_only_and_lease(current: Inspection) -> cabc.Generator[dict[Path, i
     ----------
     current : Inspection
         Approved payload identities and digests.
+    acquire : callable
+        Obtain a read lease on the open descriptor before digest verification.
 
     Yields
     ------
@@ -91,21 +104,12 @@ def make_read_only_and_lease(current: Inspection) -> cabc.Generator[dict[Path, i
             stream = stack.enter_context(os.fdopen(fd, "rb"))
             check_identity(path, os.fstat(fd), current)
             stack.enter_context(_temporarily_clear_write_bits(fd))
-            _acquire_read_lease(fd)
+            acquire(fd)
             if hashlib.file_digest(stream, "sha256").digest() != digest:
                 msg = f"Task changed after isolation at {path}"
                 raise ValueError(msg)
             leases[path] = fd
         yield leases
-
-
-def _acquire_read_lease(fd: int) -> None:
-    """Use a descriptor-local notification signal and check breaks synchronously."""
-    # SIGIO would terminate a CLI by default. Route notifications to
-    # the normally ignored SIGURG on this descriptor alone. Check the
-    # kernel's lease state synchronously before every unlink.
-    fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)
-    fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
 
 
 def check_lease(path: Path, leases: dict[Path, int]) -> None:
