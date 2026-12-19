@@ -125,24 +125,19 @@ def sweep_outcome(
         with writer._one_configuration_listing():
             tips = tuple((branch, writer._orphan_tip(branch)) for branch in orphans)
         outcomes = [(branch, _sweep_one(writer, branch, tip)) for branch, tip in tips]
-    rescued = tuple(
-        branch
-        for branch, disposition in outcomes
-        if disposition is _SweepDisposition.RESCUED
-    )
-    cleared = tuple(
-        branch
-        for branch, disposition in outcomes
-        if disposition is _SweepDisposition.CLEARED
-    )
-    skipped = tuple(
-        branch
-        for branch, disposition in outcomes
-        if disposition is _SweepDisposition.SKIPPED
-    )
     return stack_record_ports.SweepOutcome(
-        rescued=rescued, cleared=cleared, skipped=skipped
+        rescued=_branches_with(outcomes, _SweepDisposition.RESCUED),
+        cleared=_branches_with(outcomes, _SweepDisposition.CLEARED),
+        skipped=_branches_with(outcomes, _SweepDisposition.SKIPPED),
     )
+
+
+def _branches_with(
+    outcomes: cabc.Sequence[tuple[str, _SweepDisposition]],
+    disposition: _SweepDisposition,
+) -> tuple[str, ...]:
+    """Return the branches a sweep left in ``disposition``."""
+    return tuple(branch for branch, result in outcomes if result is disposition)
 
 
 def prune(
