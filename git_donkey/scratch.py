@@ -27,7 +27,14 @@ from git_donkey.scratch_observability import _event, _inspect, _withdraw
 from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_render import _diagnostic, _project, _report
 from git_donkey.scratch_review import ConfirmationError, Review
-from git_donkey.scratch_store import Runtime, Task, locked, validated_root
+from git_donkey.scratch_store import (
+    Runtime,
+    Task,
+    create,
+    locked,
+    update,
+    validated_root,
+)
 from git_donkey.scratch_token import confirmation
 
 type _Locator = cabc.Callable[[], Path]
@@ -108,6 +115,7 @@ def _runtime(inputs: Inputs, reviewed_pids: tuple[int, ...] = ()) -> Runtime:
         functools.partial(
             _inspect, procfs=inputs.procfs, uid=inputs.uid, reviewed_pids=reviewed_pids
         ),
+        lock=locked,
     )
 
 
@@ -167,7 +175,8 @@ class _Commands:
     ) -> None:
         """Create a task with --purpose and report expiry (default 48 hours)."""
         item = Task(_root(root, self.locate), category, task, _runtime(self.inputs()))
-        print(json.dumps(_report(item, item.create(options.edits(), self.locate()))))
+        manifest = create(item, options.edits(), self.locate())
+        print(json.dumps(_report(item, item.resolve_path(), manifest)))
 
     def _migrate(
         self,
@@ -184,8 +193,8 @@ class _Commands:
             task,
             _runtime(self.inputs(), options.reviewed_pid),
         )
-        manifest = item.create(options.edits(), self.locate(), source.absolute())
-        print(json.dumps(_report(item, manifest)))
+        manifest = create(item, options.edits(), self.locate(), source.absolute())
+        print(json.dumps(_report(item, item.resolve_path(), manifest)))
 
     def _update(
         self,
@@ -201,9 +210,9 @@ class _Commands:
             task,
             _runtime(self.inputs(), options.reviewed_pid),
         )
-        manifest = item.update(options.edits(), options.to)
+        manifest = update(item, options.edits(), options.to)
         target = dataclasses.replace(item, category=options.to or category)
-        print(json.dumps(_report(target, manifest)))
+        print(json.dumps(_report(target, target.resolve_path(), manifest)))
 
     def _audit(self, *, root: Path | None = None) -> None:
         """Inventory task retention and report all unclassified items."""
@@ -235,7 +244,7 @@ class _Commands:
             functools.partial(scan, runtime=item.runtime),
             item.runtime.now,
             item.runtime.inspect,
-            locked,
+            item.runtime.lock,
             _withdraw,
             _event,
             confirmation,

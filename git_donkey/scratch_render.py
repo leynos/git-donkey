@@ -16,13 +16,13 @@ from git_donkey.scratch_review import RecoveryAuthorizationError
 from git_donkey.scratch_store import Task
 
 
-def _report(item: Task, data: Manifest) -> dict[str, object]:
+def _report(item: Task, path: Path, data: Manifest) -> dict[str, object]:
     """Return paths and retention details without exposing arbitrary metadata."""
     return {
         "sidecar": str(item.root),
         "category": item.category.value,
-        "path": str(item.resolve_path()),
-        "manifest": str(item.resolve_path() / "scratch.toml"),
+        "path": str(path),
+        "manifest": str(path / "scratch.toml"),
         "retention": data["retention"],
         "expires_at": data.get("expires_at"),
     }

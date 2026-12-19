@@ -85,7 +85,15 @@ class TaskReader[Location](typ.Protocol):
         ...
 
     def resolve_path(self) -> Location:
-        """Return the verified task handle."""
+        """Return the verified task handle.
+
+        Raises
+        ------
+        OSError
+            If the backing store cannot inspect the location.
+        ValueError
+            If the identifier or location is invalid.
+        """
         ...
 
 

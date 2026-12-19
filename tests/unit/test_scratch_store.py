@@ -4,6 +4,7 @@ A fixed clock and an injected inspection result isolate storage decisions.
 Real files and directory locks exercise promotion, rollback and exclusion.
 """
 
+import collections.abc as cabc
 import contextlib
 import dataclasses
 import datetime as dt
@@ -18,6 +19,7 @@ from hypothesis import strategies as st
 
 from git_donkey import scratch_store as store
 from git_donkey.scratch_inspect import Inspection
+from git_donkey.scratch_inventory import scan
 from git_donkey.scratch_policy import Blocker, BlockerKind, Category, Metadata
 from git_donkey.scratch_token import confirmation
 
@@ -34,12 +36,12 @@ def task(tmp_path: Path) -> store.Task:
 
 def test_lifetime(task: store.Task) -> None:
     """Apply the injected owner and time only to new records."""
-    task.create(_DETAILS, task.root.parent)
+    store.create(task, _DETAILS, task.root.parent)
     data = task.read()
     assert data["owner"] == _RUNTIME.owner, "Use the supplied owner"
     assert dt.datetime.fromisoformat(data["created_at"]) == _NOW, "Use supplied time"
     with pytest.raises(ValueError, match="negative"):
-        task.update(Metadata(hours=-1), None)
+        store.update(task, Metadata(hours=-1), None)
     assert task.read() == data, "Invalid edits cannot affect the stored version"
 
 
@@ -65,7 +67,7 @@ def test_reject_unsafe_source(task: store.Task, relative: str) -> None:
     source = base / relative
     source.mkdir(parents=True, exist_ok=True)
     with pytest.raises(ValueError, match=r"checkout|sidecar|manifest"):
-        task.create(_DETAILS, base / "project/src", source)
+        store.create(task, _DETAILS, base / "project/src", source)
     assert source.exists(), "Forbidden sources must stay in place"
 
 
@@ -80,15 +82,15 @@ def test_migration_blockers(task: store.Task) -> None:
     runtime = dataclasses.replace(_RUNTIME, inspect=lambda _: result)
     candidate = dataclasses.replace(task, runtime=runtime)
     with pytest.raises(ValueError, match="Process 123 uses"):
-        candidate.create(_DETAILS, task.root.parent / "checkout", source)
+        store.create(candidate, _DETAILS, task.root.parent / "checkout", source)
     result.hazards.pop()
-    candidate.create(_DETAILS, task.root.parent / "checkout", source)
+    store.create(candidate, _DETAILS, task.root.parent / "checkout", source)
     assert (task.resolve_path() / source.name).is_dir(), "Move intact Git data"
 
 
 def test_failed_promotion(task: store.Task) -> None:
     """A failed installation restores the original directory and manifest."""
-    task.create(_DETAILS, task.root.parent)
+    store.create(task, _DETAILS, task.root.parent)
     original = task.read()
 
     def fail(_path: Path, _data: object) -> None:
@@ -98,13 +100,13 @@ def test_failed_promotion(task: store.Task) -> None:
 
     task = dataclasses.replace(task, io=dataclasses.replace(task.io, replace=fail))
     with pytest.raises(OSError, match="installation failed"):
-        task.update(_DETAILS, Category.EVIDENCE)
+        store.update(task, _DETAILS, Category.EVIDENCE)
     assert task.read() == original, "The original item must remain readable"
 
 
 def test_update_lock(task: store.Task) -> None:
     """A competing writer cannot lock the root during read or installation."""
-    task.create(_DETAILS, task.root.parent)
+    store.create(task, _DETAILS, task.root.parent)
     original = task.io
     stages = []
 
@@ -129,7 +131,7 @@ def test_update_lock(task: store.Task) -> None:
         original.replace(path, data)
 
     task = dataclasses.replace(task, io=store.ManifestIO(read, replace))
-    task.update(_DETAILS, Category.EVIDENCE)
+    store.update(task, _DETAILS, Category.EVIDENCE)
     assert stages == ["read", "replace"], "Check both transaction boundaries"
 
 
@@ -140,14 +142,14 @@ def test_retention_sequences(destinations: list[Category]) -> None:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         item = store.Task(root, Category.ACTIVE, "item", _RUNTIME)
-        item.create(_DETAILS, root.parent)
+        store.create(item, _DETAILS, root.parent)
         for target in destinations:
             edits = Metadata(reproducible=True, verification="checked")
             if item.category is Category.RECOVERY and target is not Category.RECOVERY:
                 with pytest.raises(ValueError, match="downgrade"):
-                    item.update(edits, target)
+                    store.update(item, edits, target)
             else:
-                item.update(edits, target)
+                store.update(item, edits, target)
                 item = dataclasses.replace(item, category=target)
             assert item.read()["retention"] == item.category.retention, (
                 "Retained manifest and task category must agree"
@@ -167,7 +169,8 @@ def test_provenance_edits(edits: list[tuple[bool, int]]) -> None:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         item = store.Task(root, Category.ACTIVE, "item", _RUNTIME)
-        item.create(
+        store.create(
+            item,
             Metadata(purpose="test", capture="backup", hours=0, source_ref="main"),
             root.parent,
         )
@@ -179,7 +182,7 @@ def test_provenance_edits(edits: list[tuple[bool, int]]) -> None:
             else:
                 expiry = _NOW + dt.timedelta(hours=number)
                 edit = Metadata(hours=number)
-            item.update(edit, None)
+            store.update(item, edit, None)
             data = item.read()
             assert data.get("provenance") == {"capture": "backup", "source_ref": ref}, (
                 "Merge provenance"
@@ -201,14 +204,52 @@ def test_confirmation_identity(task: store.Task) -> None:
 
 def test_metadata_only_gap(task: store.Task) -> None:
     """An incomplete activity check blocks edits as well as relocation."""
-    task.create(_DETAILS, task.root.parent)
+    store.create(task, _DETAILS, task.root.parent)
     original = task.read()
     runtime = dataclasses.replace(
         _RUNTIME,
         inspect=lambda _: Inspection(hazards=[Blocker(BlockerKind.INCOMPLETE, "123")]),
     )
     with pytest.raises(ValueError, match="incomplete for PID 123"):
-        dataclasses.replace(task, runtime=runtime).update(
-            Metadata(purpose="changed"), None
+        store.update(
+            dataclasses.replace(task, runtime=runtime),
+            Metadata(purpose="changed"),
+            None,
         )
     assert task.read() == original, "Refusal must preserve the manifest"
+
+
+def test_write_ports(task: store.Task) -> None:
+    """Migration and promotion rename under the supplied lock. Scan only reads."""
+    locks: list[Path] = []
+    moves: list[tuple[Path, Path]] = []
+
+    @contextlib.contextmanager
+    def lock(root: Path) -> cabc.Iterator[None]:
+        """Record the scope of each transaction."""
+        locks.append(root)
+        with store.locked(root):
+            yield
+
+    def rename(source: Path, target: Path) -> None:
+        """Observe each move before delegating to the filesystem."""
+        moves.append((source, target))
+        source.rename(target)
+
+    runtime = dataclasses.replace(task.runtime, lock=lock, rename=rename)
+    task = dataclasses.replace(task, runtime=runtime)
+    payload = task.root.parent / "payload"
+    payload.touch()
+    store.create(task, _DETAILS, task.root.parent / "repo", payload)
+    store.update(task, _DETAILS, Category.EVIDENCE)
+    destination = dataclasses.replace(task, category=Category.EVIDENCE).resolve_path()
+    before = (destination / "scratch.toml").stat()
+    scan(task.root, runtime)
+    assert (destination / "scratch.toml").stat().st_mtime_ns == before.st_mtime_ns, (
+        "Scan preserves the manifest"
+    )
+    assert locks == [task.root, task.root], "Lock only the two writes"
+    assert moves == [
+        (payload, task.resolve_path() / payload.name),
+        (task.resolve_path(), destination),
+    ], "Move only the migration source and promoted directory"

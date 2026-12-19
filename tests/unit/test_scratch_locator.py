@@ -1,4 +1,12 @@
-"""Verify checkout injection at the Cyclopts composition boundary."""
+"""Verify checkout injection at the Cyclopts composition boundary.
+
+Exercise git_donkey.scratch.main with a supplied locator, clock, owner and
+inventory query. These tests can run independently of a live checkout, the
+system clock and the login identity.
+
+They isolate the wiring in git_donkey/scratch.py and complement the command
+scenarios in tests/integration/test_git_scratch.py.
+"""
 
 import datetime as dt
 import json

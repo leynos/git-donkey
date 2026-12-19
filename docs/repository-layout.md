@@ -235,8 +235,9 @@ the canonical source for responsibilities and contract ownership:
   metadata edits, expiry and promotion rules, plus pure migration blocker
   policy. It does not own manifest schema validation or authorize removal.
 - `git_donkey.scratch_store` reads and writes task manifests, validates task
-  paths, performs migrations, and serializes sidecar mutations under a root
-  lock.
+  paths and exposes a read-only task handle. Creation and update check policy
+  before handing installation and rollback to storage helpers. The commands
+  share an injected root lock with cleanup.
 - `git_donkey.scratch_inventory` scans sidecar paths and combines filesystem
   entries with classified task records. It also classifies immediate children
   for the flat inventory command.

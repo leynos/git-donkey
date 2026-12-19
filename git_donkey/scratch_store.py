@@ -1,7 +1,7 @@
 """Filesystem boundary for single-task scratch transactions.
 
-Metadata applies edits under the pure manifest policy. Task reads and writes
-the resulting TOML, coordinating writers with the same sidecar lock used by
+Metadata applies edits under the pure manifest policy. Task reads
+the resulting TOML. Commands coordinate transactions under the lock used by
 cleanup. The injected inspection port lets check_move reject busy sources.
 """
 
@@ -35,6 +35,7 @@ from git_donkey.scratch_policy import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import contextlib
     import datetime as dt
 
     from git_donkey.scratch_inspect import Inspection
@@ -107,11 +108,17 @@ class Runtime:
         Default task owner.
     inspect : callable
         Filesystem and activity probe.
+    lock : callable
+        Exclusive sidecar lock shared with cleanup.
+    rename : callable
+        Move a payload or directory on the same filesystem.
     """
 
     now: dt.datetime
     owner: str
     inspect: cabc.Callable[[Path], Inspection]
+    lock: cabc.Callable[[Path], contextlib.AbstractContextManager[None]] = locked
+    rename: cabc.Callable[[Path, Path], object] = Path.rename
 
 
 def _read(path: Path, category: Category) -> Manifest:
@@ -241,143 +248,151 @@ class Task:
         """
         return retention(self.read(), self.category)
 
-    def _prepare(self) -> Path:
-        """Create private parents without replacing an existing task."""
-        destination = self.resolve_path()
-        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if destination.exists():
-            msg = f"Task already exists at {destination}"
-            raise FileExistsError(msg)
-        return destination
 
-    def create(
-        self, metadata: Metadata, repo: Path, source: Path | None = None
-    ) -> Manifest:
-        """Create a classified task before accepting any payload.
+def create(
+    task: Task, metadata: Metadata, repo: Path, source: Path | None = None
+) -> Manifest:
+    """Create a classified task before accepting any payload.
 
-        Parameters
-        ----------
-        metadata : Metadata
-            Task details and lifetime.
-        repo : Path
-            Source checkout.
-        source : Path, optional
-            Migration source checked for inactivity before moving.
+    Parameters
+    ----------
+    task : Task
+        Validated identifier and command dependencies.
+    metadata : Metadata
+        Task details and lifetime.
+    repo : Path
+        Source checkout.
+    source : Path, optional
+        Migration source checked for inactivity before moving.
 
-        Returns
-        -------
-        Manifest
-            Created task and expiry.
+    Returns
+    -------
+    Manifest
+        Created task and expiry.
 
-        Raises
-        ------
-        ValueError
-            If the request or task is unsafe or invalid.
-        OSError
-            If the filesystem operation fails.
-        """
-        data: Record = {
-            "schema_version": 1,
-            "created_at": self.runtime.now.isoformat(),
-            "source_repository": str(repo),
-            "owner": self.runtime.owner,
-            "reproducible": False,
-        }
-        manifest = apply(
-            metadata,
-            data,
-            self.category,
-            expiry=metadata.deadline(self.runtime.now, creating=True),
+    Raises
+    ------
+    ValueError
+        If the request or task is unsafe or invalid.
+    OSError
+        If the filesystem operation fails.
+    """
+    data: Record = {
+        "schema_version": 1,
+        "created_at": task.runtime.now.isoformat(),
+        "source_repository": str(repo),
+        "owner": task.runtime.owner,
+        "reproducible": False,
+    }
+    manifest = apply(
+        metadata,
+        data,
+        task.category,
+        expiry=metadata.deadline(task.runtime.now, creating=True),
+    )
+    root = validated_root(task.root)
+    if source is not None:
+        source = source.absolute()
+        validate_source(
+            Source(
+                is_manifest=source.name == _MANIFEST,
+                overlaps_sidecar=source.is_relative_to(root)
+                or root.is_relative_to(source),
+                contains_checkout=repo.absolute().is_relative_to(source),
+            )
         )
-        root = validated_root(self.root)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with task.runtime.lock(root):
         if source is not None:
-            source = source.absolute()
-            validate_source(
-                Source(
-                    is_manifest=source.name == _MANIFEST,
-                    overlaps_sidecar=source.is_relative_to(root)
-                    or root.is_relative_to(source),
-                    contains_checkout=repo.absolute().is_relative_to(source),
-                )
-            )
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with locked(root):
-            if source is not None:
-                check_move(source, self.runtime.inspect)
-            self._install(manifest, source)
-        return manifest
+            check_move(source, task.runtime.inspect)
+        _install(task, manifest, source)
+    return manifest
 
-    def _install(self, data: Manifest, source: Path | None) -> None:
-        """Roll back an incomplete task if its initial payload cannot move."""
-        path = self._prepare()
-        path.mkdir(mode=0o700)
-        manifest = path / _MANIFEST
-        try:
-            with manifest.open("xb") as stream:
-                tomli_w.dump(data, stream)
-            if source is not None:
-                source.rename(path / source.name)
-        except (OSError, ValueError):
-            manifest.unlink(missing_ok=True)
-            path.rmdir()
-            raise
 
-    def update(
-        self,
-        metadata: Metadata,
-        to: Category | None,
-    ) -> Manifest:
-        """Atomically replace the manifest after any separate promotion rename.
+def update(
+    task: Task,
+    metadata: Metadata,
+    to: Category | None,
+) -> Manifest:
+    """Atomically replace the manifest after any separate promotion rename.
 
-        If interrupted between the rename and replacement, stop writers,
-        verify the original category in the manifest and move the intact task
-        back to its vacant original location before retrying.
+    If interrupted between the rename and replacement, stop writers,
+    verify the original category in the manifest and move the intact task
+    back to its vacant original location before retrying.
 
-        Parameters
-        ----------
-        metadata : Metadata
-            Explicit field changes.
-        to : Category, optional
-            Destination category.
+    Parameters
+    ----------
+    task : Task
+        Validated identifier and command dependencies.
+    metadata : Metadata
+        Explicit field changes.
+    to : Category, optional
+        Destination category.
 
-        Returns
-        -------
-        Manifest
-            Final paths and expiry.
+    Returns
+    -------
+    Manifest
+        Final paths and expiry.
 
-        Raises
-        ------
-        ValueError
-            If the request or task is unsafe or invalid.
-        OSError
-            If the filesystem operation fails.
-        """
-        target = dataclasses.replace(self, category=to or self.category)
-        with locked(self.root):
-            data = apply(
-                metadata,
-                dict(self.read()),
-                target.category,
-                expiry=metadata.deadline(self.runtime.now, creating=False),
-            )
-            self._promote(target, data)
-            return data
+    Raises
+    ------
+    ValueError
+        If the request or task is unsafe or invalid.
+    OSError
+        If the filesystem operation fails.
+    """
+    target = dataclasses.replace(task, category=to or task.category)
+    with task.runtime.lock(task.root):
+        data = apply(
+            metadata,
+            dict(task.read()),
+            target.category,
+            expiry=metadata.deadline(task.runtime.now, creating=False),
+        )
+        if task != target:
+            check_promotion(task.category)
+        check_move(task.resolve_path(), task.runtime.inspect)
+        _promote(task, target, data)
+        return data
 
-    def _promote(self, target: Task, data: Manifest) -> None:
-        """Restore the directory on any pre-installation failure."""
-        source = self.resolve_path()
-        destination = target.resolve_path()
-        if self != target:
-            check_promotion(self.category)
-        check_move(source, self.runtime.inspect)
-        if self != target:
-            source.rename(target._prepare())
-        try:
-            self.io.replace(destination, data)
-        except (OSError, ValueError):
-            if self != target:
-                destination.rename(source)
-            raise
+
+def _prepare(destination: Path) -> Path:
+    """Create private parents without replacing an existing task."""
+    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if destination.exists():
+        msg = f"Task already exists at {destination}"
+        raise FileExistsError(msg)
+    return destination
+
+
+def _install(task: Task, data: Manifest, source: Path | None) -> None:
+    """Roll back an incomplete task if its initial payload cannot move."""
+    path = _prepare(task.resolve_path())
+    path.mkdir(mode=0o700)
+    manifest = path / _MANIFEST
+    try:
+        with manifest.open("xb") as stream:
+            tomli_w.dump(data, stream)
+        if source is not None:
+            task.runtime.rename(source, path / source.name)
+    except (OSError, ValueError):
+        manifest.unlink(missing_ok=True)
+        path.rmdir()
+        raise
+
+
+def _promote(task: Task, target: Task, data: Manifest) -> None:
+    """Restore the directory on any pre-installation failure."""
+    source = task.resolve_path()
+    destination = target.resolve_path()
+    if task != target:
+        task.runtime.rename(source, _prepare(destination))
+    try:
+        task.io.replace(destination, data)
+    except (OSError, ValueError):
+        if task != target:
+            task.runtime.rename(destination, source)
+        raise
 
 
 def check_move(source: Path, inspect: cabc.Callable[[Path], Inspection]) -> None:

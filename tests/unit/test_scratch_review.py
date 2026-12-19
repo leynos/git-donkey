@@ -44,7 +44,7 @@ from git_donkey.scratch_review import (
     RecoveryAuthorizationError,
     Review,
 )
-from git_donkey.scratch_store import Runtime, Task, locked
+from git_donkey.scratch_store import Runtime, Task, create, locked
 from git_donkey.scratch_token import confirmation
 
 _NOW = dt.datetime(2026, 12, 19, tzinfo=dt.UTC)
@@ -68,7 +68,9 @@ def _observe(path: Path) -> Inspection:
 def _task(root: Path, category: Category = Category.EXPERIMENTS) -> Task:
     """Create an immediately reviewable resource with a known owner."""
     task = Task(root, category, "demo", Runtime(_NOW, "test", _observe))
-    task.create(Metadata(purpose="test", hours=0, verification="verified"), root.parent)
+    create(
+        task, Metadata(purpose="test", hours=0, verification="verified"), root.parent
+    )
     return task
 
 
