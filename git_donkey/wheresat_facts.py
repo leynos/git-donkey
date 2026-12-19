@@ -601,14 +601,28 @@ def _shared_ancestry_questions(
 def _deduplicated_questions(
     questions: cabc.Sequence[_AncestryQuestion],
 ) -> tuple[_AncestryQuestion, ...]:
-    """Return questions in order, keeping the first occurrence of each pair."""
-    seen: set[tuple[str, str]] = set()
+    """Return questions in order, keeping the first position of each pair.
+
+    A pair can be both a candidate's question and a shared landing or
+    recorded-from question. When any use is shared, the pair carries no
+    candidate tier, so a shared failure remains conservative rather than
+    inheriting the tier of whichever candidate happened to be listed first.
+
+    Returns
+    -------
+    tuple[_AncestryQuestion, ...]
+        The deduplicated questions, with any pair shared by an untiered use
+        kept untiered at its first position.
+    """
     unique: list[_AncestryQuestion] = []
+    positions: dict[tuple[str, str], int] = {}
     for question in questions:
         pair = (question.left, question.right)
-        if pair not in seen:
-            seen.add(pair)
+        if pair not in positions:
+            positions[pair] = len(unique)
             unique.append(question)
+        elif question.tier is None:
+            unique[positions[pair]] = _AncestryQuestion(question.left, question.right)
     return tuple(unique)
 
 

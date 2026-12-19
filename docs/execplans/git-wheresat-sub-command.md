@@ -11159,3 +11159,32 @@ separated. All five findings and the architecture concerns were addressed.
   found Pylint module-line limits in `stack_writes.py` and
   `plonk_cleanup_helpers.py` and a moved coordinator test patch target; each
   was fixed before the final pass.
+
+### Shared-question tier repair (2026-12-19)
+
+A stale open thread from review comment `4986673440` had a
+[follow-up reply](https://github.com/leynos/git-donkey/pull/82#discussion_r4988307522)
+noting that `_deduplicated_questions` kept only the first occurrence of each
+ancestry pair. If an inferred candidate shared a pair with the shared landing
+or recorded-from question, the pair kept the inferred tier and a shared failure
+could fail to force an indeterminate result.
+
+- **Shared uses keep a pair untiered.** `_deduplicated_questions` now tracks
+  each pair's first position and replaces the stored question with an untiered
+  one whenever any later occurrence is shared. The report's reason order is
+  unchanged, because the first position is kept.
+- **Regression tests cover both overlaps.** `test_wheresat_facts_merge_faults`
+  adds `test_an_overlapping_recorded_from_question_stays_untiered` and
+  `test_an_overlapping_landing_question_stays_untiered`, using request
+  overrides on the fact-assembly test helper and asserting the fault has no
+  candidate tier and forces an indeterminate assessment.
+- **Validation.** Local sequential gates pass on CPython 3.13.13:
+  `make build`, `make check-fmt` (317 files formatted; 32 Markdown files
+  unchanged), `make spelling`, `make markdownlint` (32 files, 0 issues),
+  `make nixie`, `make test-workflow-contracts`, `make lint` (ruff clean;
+  interrogate 4203/4203 = 100%; pyscn clean; Pylint 10.00/10 on both configs;
+  ambrleaks clean; skylos gate passed), `make typecheck` (`ty` 0.0.79, all
+  checks passed), `make test` (2095 passed, 48 snapshots, 222 warnings), and
+  `make crosshair` (9 conditions confirmed over all paths). Local CodeScene
+  reports 10.00 for `git_donkey/wheresat_facts.py`. Only `wheresat_facts.py`
+  and its fault-tier test module changed in this repair.

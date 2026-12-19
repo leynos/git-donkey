@@ -218,6 +218,14 @@ class _FailingPrefixListing:
         )
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _RequestOverrides:
+    """Optional request fields a case overrides over the squash shape."""
+
+    recorded_from: str | None = None
+    target: str | None = None
+
+
 def _collected_with(
     shape: _SquashedParent,
     candidates: tuple[
@@ -225,8 +233,10 @@ def _collected_with(
     ],
     *,
     child_tip: str,
+    overrides: _RequestOverrides | None = None,
 ) -> wheresat_facts.CollectedFacts:
     """Return facts assembled for an explicit candidate set."""
+    fields = overrides if overrides is not None else _RequestOverrides()
     parent = parent_pull_request(head_sha=shape.parent_head, landed=shape.landed)
     head = ParentHead(shape.parent_head, ref=None)
     port = (
@@ -239,7 +249,7 @@ def _collected_with(
             request=BoundaryRequest(
                 branch=_CHILD,
                 child_tip=child_tip,
-                target=shape.target,
+                target=fields.target if fields.target is not None else shape.target,
                 parent=parent.identity,
                 deep=False,
                 heuristic_window=DEFAULT_WINDOW,
@@ -254,7 +264,7 @@ def _collected_with(
         wheresat_collect.CollectedEvidence(
             candidates=candidates,
             parent_head=head,
-            recorded_from=None,
+            recorded_from=fields.recorded_from,
         ),
     )
 
@@ -608,3 +618,58 @@ def test_a_shared_landing_ancestry_fault_stays_untiered(tmp_path: Path) -> None:
     assert fault.tier is None, (
         "a shared landing fault is not tied to any candidate's evidence tier"
     )
+
+
+def test_an_overlapping_recorded_from_question_stays_untiered(
+    tmp_path: Path,
+) -> None:
+    """An inferred candidate sharing recorded_from cannot tier that shared query."""
+    shape = _squashed_parent(tmp_path)
+    tip = _commit_above(shape, "lead.txt", "lead")
+    graph = _FailingAncestry(
+        wheresat_graph.GitWheresatGraph(shape.repo),
+        failing={(shape.boundary, tip)},
+    )
+    collected = _collected_with(
+        dataclasses.replace(shape, graph=graph),
+        (_inferred(shape.boundary),),
+        child_tip=tip,
+        overrides=_RequestOverrides(recorded_from=shape.boundary),
+    )
+    spec = _CaseSpec(
+        "overlapping recorded-from ancestry",
+        "ancestry query failed",
+        "ancestry",
+        inferred=False,
+        expected_tier=None,
+    )
+
+    fault = _assert_indeterminate(collected, spec)
+    assert fault.tier is None, (
+        "a pair used by the shared recorded-from query stays untiered"
+    )
+
+
+def test_an_overlapping_landing_question_stays_untiered(tmp_path: Path) -> None:
+    """An inferred candidate sharing the landing pair cannot tier that shared query."""
+    shape = _squashed_parent(tmp_path)
+    graph = _FailingAncestry(
+        wheresat_graph.GitWheresatGraph(shape.repo),
+        failing={(shape.landed, shape.landed)},
+    )
+    collected = _collected_with(
+        dataclasses.replace(shape, graph=graph),
+        (_inferred(shape.landed),),
+        child_tip=shape.landed,
+        overrides=_RequestOverrides(target=shape.landed),
+    )
+    spec = _CaseSpec(
+        "overlapping landing ancestry",
+        "ancestry query failed",
+        "ancestry",
+        inferred=False,
+        expected_tier=None,
+    )
+
+    fault = _assert_indeterminate(collected, spec)
+    assert fault.tier is None, "a pair used by the shared landing query stays untiered"
