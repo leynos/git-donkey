@@ -24,6 +24,7 @@ dependencies = [
     "platformdirs>=4.12.2",
     "plumbum>=1.8",
     "python-slugify>=9.1.2",
+    "requests>=2.32.0,<3.0",
 ]
 
 [project.urls]
@@ -36,6 +37,7 @@ git-donkey = "git_donkey.cli:git_donkey"
 git-track = "git_donkey.cli:git_track"
 git-fafo = "git_donkey.cli:git_fafo"
 git-plonk = "git_donkey.cli:git_plonk"
+git-wheresat = "git_donkey.cli:git_wheresat"
 git-donkey-template = "git_donkey.cli:git_donkey_template"
 git-incoming = "git_donkey.cli:git_incoming"
 git-in = "git_donkey.cli:git_in"
@@ -58,6 +60,7 @@ dev = [
     "packaging>=25.0,<27",
     "df12-python-lints @ git+https://github.com/leynos/df12-python-lints@v0.2.0",
     "vcrpy>=7.0.0,<9",
+    "crosshair-tool>=0.0.118,<0.1",
 ]
 
 [tool.ruff]
@@ -136,6 +139,11 @@ extend-ignore = [
 # been removed and the underlying violations fixed.
 "**/test_*.py" = ["assert"]
 "tests/steps/*.py" = ["assert"]
+# The CrossHair models state their claims as assertions, because that is the
+# contract mechanism the engine reads: a leading assertion is a precondition and
+# a trailing one an obligation. There is no compliant alternative for the same
+# reason there is none in a test.
+"scripts/verify_wheresat_prefix.py" = ["assert"]
 
 [tool.ruff.lint.flake8-import-conventions]
 # Declare the banned `from` imports.
@@ -415,6 +423,16 @@ name = "mentions_exact_ref"
 full_name = "git_donkey.plonk_remote.mentions_exact_ref"
 reason = "Called by branch_state inside the composed probe"
 
+[[tool.skylos.dead_code.entrypoints]]
+name = "GitWheresatCheckout.checked_out_branch"
+full_name = "git_donkey.wheresat_checkout.GitWheresatCheckout.checked_out_branch"
+reason = "Reached through the WheresatCheckout port that wheresat_request._branch calls through the checkout injected at wheresat._session"
+
+[[tool.skylos.dead_code.entrypoints]]
+name = "GitWheresatCheckout.configured_remotes"
+full_name = "git_donkey.wheresat_checkout.GitWheresatCheckout.configured_remotes"
+reason = "Reached through the WheresatCheckout port that wheresat_request._principal_remote calls through the checkout injected at wheresat._session"
+
 [tool.skylos.gate]
 strict = true
 
@@ -422,6 +440,22 @@ strict = true
 names = []
 
 [tool.skylos.whitelist.documented]
+"_commit_pulls_path" = "Called only from ApiWheresatGitHub.associated_pull_requests, which Skylos cannot reach for the reason given for _slug"
+"_pull_path" = "Called only from the ApiWheresatGitHub methods whose URLs it builds, which Skylos cannot reach for the reason given for _slug"
+"_slug" = "Called only from _pull_path, _commit_pulls_path and ApiWheresatGitHub._stack_members; Skylos credits no reference to any method of ApiWheresatGitHub, because the client is reached through the WheresatGitHub protocol and a call on a Protocol-typed parameter is not a reference it follows, so nothing below those methods is credited either"
+"_git_failure" = "Called only from the except GitCommandError handlers in _write_anchor and _write_tombstone; Skylos does not credit a call in a handler body"
+"_per_run_namespace" = "Called from per_run_ref and from GitWheresatRefWriter.release, which the durability suite drives as a pair: a boundary is fetched into refs/wheresat/op/<op-id>/<name> and the release is asserted to leave that namespace empty again, which is INV-8 and the only place it is covered. No console script reaches either, because the fetch this command performs writes the durable cache ref, so nothing a run does creates a per-run namespace"
+"per_run_ref" = "Called from the durability and fingerprint suites, which build the destination a transported boundary is fetched into and read the ref back from it; it names what _per_run_namespace names, and no console script reaches it for the same reason as that namespace"
+"render_shared_record" = "Called only from the shared-record suite, which pins the exact two lines the guide tells a reader to paste and the round trip parse_shared_record(render_shared_record(r)) == r for every record. No console script emits a shared record: git donkey writes a record into the clone that made it, and git wheresat reads one a person pasted into a pull request body, so the renderer has no production caller by design, and the interface spec records both the function and the fact that no command emits it"
+_predecessor = "Called only from ApiWheresatGitHub.stack_parent, which Skylos cannot reach for the reason given for _slug"
+_listed_position = "Called only from ApiWheresatGitHub.stack_parent, which Skylos cannot reach for the reason given for _slug"
+_grouped_values = "Called only from GitStackRecordWriter._undo_write to restore repeated configuration values on a failed write; the writer is reached through the StackRecordWriter and StackRecordRefresher protocols and the writer factory, so Skylos credits no call to its methods and nothing below them."
+_is_ancestor = "Called only from GitStackRecordWriter._preserve_tip and _retire_tombstone to compare tombstone tips; the writer is reached through the StackRecordWriter protocol and the writer factory, so Skylos credits no call to its methods and nothing below them."
+parent_head_ref = "Called only from GitWheresatRefReader._cache_ref to name the durable cache ref for a cached or fetched parent head; the ref reader and writer are reached through the WheresatRefReader and WheresatRefWriter protocols and the command factories, so Skylos credits no call to their methods and nothing below them, the reason given for _slug."
+_slug_parts = "Called only from parent_head_ref to validate the repository slug in a parent-head cache ref; Skylos credits nothing below the protocol-reached ref adapters, for the reason given for _slug."
+cached_pull_request_head = "Called only from wheresat_parent_head.fetch_parent_head through ParentHeadRefs.reader, which is typed with the WheresatRefReader protocol; Skylos credits no call through a Protocol-typed attribute, so it cannot see the reader factory's adapter method although the command constructs GitWheresatRefReader on the parent-head path."
+now = "Called only from GitStackRecordReader.expiry through the injected StackRecordClock protocol port; Skylos does not credit calls through a Protocol-typed method, so it cannot see the default GitStackRecordClock adapter reached by _clock_port()."
+cutoff = "Called only from GitStackRecordReader.expiry and expired through the injected StackRecordClock protocol port; Skylos does not credit calls through a Protocol-typed method, so it cannot see the default GitStackRecordClock adapter reached by _clock_port()."
 
 [build-system]
 requires = ["hatchling", "hatch-build-scripts>=1.0.0,<2", "docutils>=0.23,<0.24"]
@@ -441,6 +475,7 @@ commands = [
     "rst2man --config=docutils.conf --output=git-track.1 git-track.rst",
     "rst2man --config=docutils.conf --output=git-fafo.1 git-fafo.rst",
     "rst2man --config=docutils.conf --output=git-plonk.1 git-plonk.rst",
+    "rst2man --config=docutils.conf --output=git-wheresat.1 git-wheresat.rst",
     "rst2man --config=docutils.conf --output=git-donkey-template.1 git-donkey-template.rst",
     "rst2man --config=docutils.conf --output=git-incoming.1 git-incoming.rst",
     "rst2man --config=docutils.conf --output=git-in.1 git-in.rst",
@@ -453,6 +488,7 @@ commands = [
 "docs/man/git-track.1" = "share/man/man1/git-track.1"
 "docs/man/git-fafo.1" = "share/man/man1/git-fafo.1"
 "docs/man/git-plonk.1" = "share/man/man1/git-plonk.1"
+"docs/man/git-wheresat.1" = "share/man/man1/git-wheresat.1"
 "docs/man/git-donkey-template.1" = "share/man/man1/git-donkey-template.1"
 "docs/man/git-incoming.1" = "share/man/man1/git-incoming.1"
 "docs/man/git-in.1" = "share/man/man1/git-in.1"

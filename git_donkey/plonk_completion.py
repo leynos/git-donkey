@@ -39,6 +39,9 @@ from git_donkey.plonk_workflow import (
     _record_unverified,
 )
 
+if typ.TYPE_CHECKING:
+    from git_donkey.stack_writes import StackRecordWriter
+
 
 @dataclasses.dataclass(slots=True)
 class _SweepState:
@@ -68,6 +71,10 @@ class _SweepState:
     handled_branches : set[str]
         Branches this sweep already deleted or planned for deletion, so a
         second worktree on the same branch contributes one summary entry.
+    records : StackRecordWriter
+        Record store the lifecycle around each hard-mode deletion is written
+        through: the tombstone before the deletion, the clear after it, and the
+        repository-wide sweep and prune.
 
     """
 
@@ -75,6 +82,7 @@ class _SweepState:
     adapter: _GitPort
     mode: _PlonkMode
     options: _CleanupOptions
+    records: StackRecordWriter
     resolutions: dict[str, _CompletionEvidence] = dataclasses.field(
         default_factory=dict
     )

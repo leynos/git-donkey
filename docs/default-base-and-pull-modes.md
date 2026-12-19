@@ -80,6 +80,40 @@ A base that names neither a branch nor a commit exits with code 1. The message
 names a bare branch together with the `<remote>/<branch>` ref also checked, and
 names a remote-qualified or `refs/` value once, without a doubled remote prefix.
 
+## The base and the stack record
+
+`git donkey` writes a stack record when it creates a branch from a base that is
+not the trunk, and the record stores that base as a branch. A resolved base is
+not always a branch: an explicit base may be a tag, an object ID, or a revision
+expression such as `HEAD~2`, none of which is a valid ref component and so none
+of which the record's parent grammar — the branch grammar — can name.
+
+Such a base still creates the branch, from the commit it resolved to. It simply
+does not describe a stack parent, so no record is written: the branch is
+created unrecorded rather than refused, which is the same outcome as a branch
+created from the trunk. This keeps the base contract and the record contract
+each whole. The record would otherwise fail its own round-trip check — a parent
+`HEAD~2` does not parse back as a branch — and turn a working creation into a
+reported refusal.
+
+A record is written only when the base names a branch the record can name and
+is not the trunk: a bare local branch name (including a literal local branch
+such as `origin/feature`), a `refs/heads/<branch>` value, or a bare name that
+exists only on the principal remote. The last form is localized into a local
+tracking branch before the worktree is created, and its record names the bare
+branch. The base's ref must also be a valid record component, and a branch cut
+from the trunk's ref or commit is not recorded.
+
+`_normalize_explicit_base` preserves a `refs/` value or a literal local branch
+name as written. When no such local branch exists and a configured
+`<remote>/<branch>` remote-tracking ref does, it canonicalizes the base to
+`refs/remotes/<remote>/<branch>`. `_resolve_base` classifies that
+remote-tracking spelling as not a local branch, so no birth record is written
+and the branch is created unrecorded. This is distinct from a bare `feature`
+that only the principal remote has: that base is localized into a local branch
+and recorded when the non-trunk and record checks pass. A tag, an object ID, or
+a revision expression is likewise created unrecorded.
+
 ## Local checkout updates
 
 Fetching remote references is distinct from integrating changes into a local

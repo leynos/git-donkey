@@ -68,6 +68,8 @@ def _expected_report_lines(
             marker_removal_entry(scenario.donkey_path, _DONKEY_BRANCH),
             "Removed branches:",
             f"- {_DONKEY_BRANCH}",
+            "Entombed branches:",
+            f"- {_DONKEY_BRANCH}",
         )
     if mode == "soft":
         return (

@@ -47,6 +47,7 @@ extend-ignore-re = [
     "\\brust-analyzer\\b",
     "\\{COLOR\\}",
     "\\{color\\}",
+    "`--no-color`",
     "`color`",
     "`var\\.iamge_id` instead of `var\\.image_id`",
     "currentColor",

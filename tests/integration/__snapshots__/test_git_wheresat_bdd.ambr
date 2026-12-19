@@ -1,0 +1,340 @@
+# serializer version: 1
+# name: test_established_by_a_birth_stack_record
+  tuple(
+    '''
+      git wheresat: boundary for child
+        child tip   <OID>
+        target      <OID>
+        boundary    <OID>
+      
+      Evidence
+        derived   fork-point               <OID>  fork point of refs/heads/parent
+        derived   merge-base               <OID>  merge base of the parent head and the child
+        attested  stack-record-birth       <OID>  refs/stack-bases/child
+      
+      Included (2 commits)
+        <OID>
+        <OID>
+      
+      Excluded (2 commits)
+        <OID>
+        <OID>
+      
+      Durability
+        a ref that outlives this run already reaches the boundary
+      
+      Replay
+        # back up the child tip first, then replay onto the target
+        git update-ref --create-reflog refs/wheresat-backup/child <OID>
+        git rebase --onto <OID> <OID> child
+        # undo: git reset --hard refs/wheresat-backup/child
+      
+        Verify before running: the child tip must still be <OID>
+  
+    ''',
+    '',
+  )
+# ---
+# name: test_established_by_pull_request_head
+  tuple(
+    '''
+      git wheresat: boundary for child
+        child tip   <OID>
+        target      <OID>
+        boundary    <OID>
+      
+      Evidence
+        derived   merge-base               <OID>  merge base of the parent head and the child
+        attested  pull-request-head        <OID>  the head of octocat/hello-world#42
+      
+      Included (2 commits)
+        <OID>
+        <OID>
+      
+      Excluded (2 commits)
+        <OID>
+        <OID>
+      
+      Durability
+        a ref that outlives this run already reaches the boundary
+      
+      Replay
+        # back up the child tip first, then replay onto the target
+        git update-ref --create-reflog refs/wheresat-backup/child <OID>
+        git rebase --onto <OID> <OID> child
+        # undo: git reset --hard refs/wheresat-backup/child
+      
+        Verify before running: the child tip must still be <OID>
+  
+    ''',
+    '',
+  )
+# ---
+# name: test_refusal_after_a_rewritten_parent
+  tuple(
+    '''
+      git wheresat: no boundary could be established for child
+      
+      Evidence
+        inferred  tree-identity            <OID>  tree identity with <OID>
+        derived   merge-base               <OID>  merge base of the parent head and the child
+        derived   merge-base               <OID>  merge base of the target and the child
+        attested  pull-request-head        <OID>  the head of octocat/hello-world#42
+      
+      Gates
+        passed          parent-identity-matches
+                        the parent head came from its own octocat/hello-world
+        passed          parent-merged
+                        the parent merged at 2026-09-01T09:30:00Z
+        passed          landed-reachable-from-target
+                        <OID> is an ancestor of <OID>
+        passed          boundary-is-ancestor-of-child
+                        <OID> is an ancestor of <OID>
+        passed          replay-range-non-empty
+                        the replay range <OID>..<OID> holds 2 commit(s)
+        failed          parent-history-intact
+                        <OID> is not an ancestor of <OID>
+        passed          replay-range-excludes-landed-work
+                        <OID>..<OID> holds no commit the parent head reaches
+        not applicable  record-not-superseded
+                        the candidate is not a stack record
+        passed          parent-identity-matches
+                        the parent head came from its own octocat/hello-world
+        passed          parent-merged
+                        the parent merged at 2026-09-01T09:30:00Z
+        passed          landed-reachable-from-target
+                        <OID> is an ancestor of <OID>
+        passed          boundary-is-ancestor-of-child
+                        <OID> is an ancestor of <OID>
+        passed          replay-range-non-empty
+                        the replay range <OID>..<OID> holds 4 commit(s)
+        passed          parent-history-intact
+                        <OID> is an ancestor of <OID>
+        failed          replay-range-excludes-landed-work
+                        <OID>..<OID> holds <OID>, which carries the content the landed commit carries
+        not applicable  record-not-superseded
+                        the candidate is not a stack record
+        passed          parent-identity-matches
+                        the parent head came from its own octocat/hello-world
+        passed          parent-merged
+                        the parent merged at 2026-09-01T09:30:00Z
+        passed          landed-reachable-from-target
+                        <OID> is an ancestor of <OID>
+        passed          boundary-is-ancestor-of-child
+                        <OID> is an ancestor of <OID>
+        passed          replay-range-non-empty
+                        the replay range <OID>..<OID> holds 4 commit(s)
+        passed          parent-history-intact
+                        <OID> is an ancestor of <OID>
+        failed          replay-range-excludes-landed-work
+                        <OID>..<OID> holds <OID>, which carries the content the landed commit carries
+        not applicable  record-not-superseded
+                        the candidate is not a stack record
+        passed          parent-identity-matches
+                        the parent head came from its own octocat/hello-world
+        passed          parent-merged
+                        the parent merged at 2026-09-01T09:30:00Z
+        passed          landed-reachable-from-target
+                        <OID> is an ancestor of <OID>
+        failed          boundary-is-ancestor-of-child
+                        <OID> is not an ancestor of <OID>
+        passed          replay-range-non-empty
+                        the replay range <OID>..<OID> holds 4 commit(s)
+        passed          parent-history-intact
+                        <OID> is an ancestor of <OID>
+        failed          replay-range-excludes-landed-work
+                        <OID>..<OID> holds <OID>, which carries the content the landed commit carries
+        not applicable  record-not-superseded
+                        the candidate is not a stack record
+      
+      Reasons
+        - <OID> is tree-identity evidence from tree identity with <OID>, which cannot establish a boundary
+        - <OID> is refused by replay-range-excludes-landed-work failed: <OID>..<OID> holds <OID>, which carries the content the landed commit carries
+        - <OID> is refused by replay-range-excludes-landed-work failed: <OID>..<OID> holds <OID>, which carries the content the landed commit carries
+        - <OID> is refused by boundary-is-ancestor-of-child failed: <OID> is not an ancestor of <OID>; replay-range-excludes-landed-work failed: <OID>..<OID> holds <OID>, which carries the content the landed commit carries
+  
+    ''',
+    '',
+  )
+# ---
+# name: test_shallow_history_cannot_answer_the_ancestry_question
+  tuple(
+    '''
+      git wheresat: could not tell where the work of child begins
+      
+      Evidence
+        attested  stack-record-birth       <OID>  refs/stack-bases/child
+      
+      Gates
+        not applicable  parent-identity-matches
+                        the run did not set out to consult a parent pull request
+        not applicable  parent-merged
+                        the run did not set out to consult a parent pull request
+        not applicable  landed-reachable-from-target
+                        the run did not set out to consult a parent pull request
+        indeterminate   boundary-is-ancestor-of-child
+                        Git could not answer whether <OID> is an ancestor of <OID>
+        indeterminate   replay-range-non-empty
+                        the replay range <OID>..<OID> was not listed
+        indeterminate   parent-history-intact
+                        Git could not answer whether <OID> is an ancestor of <OID>
+        not applicable  replay-range-excludes-landed-work
+                        no parent integration is in play
+        indeterminate   record-not-superseded
+                        Git could not answer whether <OID> is an ancestor of <OID>
+      
+      Reasons
+        - the child's history could not be read: cannot trust the history of <OID>: the repository's history is shallow, so Git's traversal stops at the graft: deepen the clone and retry
+        - cannot find the merge base of <OID> and <OID>: cannot trust a merge base of <OID> and <OID>: the repository's history is shallow, so Git's traversal stops at the graft: deepen the clone and retry
+        - cannot find the merge base of <OID> and <OID>: cannot trust a merge base of <OID> and <OID>: the repository's history is shallow, so Git's traversal stops at the graft: deepen the clone and retry
+        - cannot find the fork point of <OID> and refs/remotes/origin/main: cannot trust a fork point of <OID> and refs/remotes/origin/main: the repository's history is shallow, so Git's traversal stops at the graft: deepen the clone and retry
+        - cannot find the fork point of <OID> and refs/heads/parent: cannot trust a fork point of <OID> and refs/heads/parent: the repository's history is shallow, so Git's traversal stops at the graft: deepen the clone and retry
+        - cannot list the history of <OID>: cannot trust the history of <OID>: the repository's history is shallow, so Git's traversal stops at the graft: deepen the clone and retry
+        - <OID> awaits an answer: boundary-is-ancestor-of-child indeterminate: Git could not answer whether <OID> is an ancestor of <OID>; replay-range-non-empty indeterminate: the replay range <OID>..<OID> was not listed; parent-history-intact indeterminate: Git could not answer whether <OID> is an ancestor of <OID>; record-not-superseded indeterminate: Git could not answer whether <OID> is an ancestor of <OID>
+  
+    ''',
+    '',
+  )
+# ---
+# name: test_the_parent_pull_request_was_opened_from_a_fork
+  tuple(
+    '''
+      git wheresat: boundary for child
+        child tip   <OID>
+        target      <OID>
+        boundary    <OID>
+      
+      Evidence
+        derived   merge-base               <OID>  merge base of the parent head and the child
+        attested  pull-request-head        <OID>  the head of octocat/hello-world#42
+        attested  stack-record-birth       <OID>  refs/stack-bases/child
+      
+      Included (2 commits)
+        <OID>
+        <OID>
+      
+      Excluded (2 commits)
+        <OID>
+        <OID>
+      
+      Durability
+        a ref that outlives this run already reaches the boundary
+      
+      Replay
+        # back up the child tip first, then replay onto the target
+        git update-ref --create-reflog refs/wheresat-backup/child <OID>
+        git rebase --onto <OID> <OID> child
+        # undo: git reset --hard refs/wheresat-backup/child
+      
+        Verify before running: the child tip must still be <OID>
+  
+    ''',
+    '',
+  )
+# ---
+# name: test_the_run_leaves_the_repository_unchanged
+  tuple(
+    '''
+      git wheresat: boundary for child
+        child tip   <OID>
+        target      <OID>
+        boundary    <OID>
+      
+      Evidence
+        derived   merge-base               <OID>  merge base of the parent head and the child
+        attested  pull-request-head        <OID>  the head of octocat/hello-world#42
+        attested  stack-record-birth       <OID>  refs/stack-bases/child
+      
+      Included (2 commits)
+        <OID>
+        <OID>
+      
+      Excluded (2 commits)
+        <OID>
+        <OID>
+      
+      Durability
+        a ref that outlives this run already reaches the boundary
+      
+      Replay
+        # back up the child tip first, then replay onto the target
+        git update-ref --create-reflog refs/wheresat-backup/child <OID>
+        git rebase --onto <OID> <OID> child
+        # undo: git reset --hard refs/wheresat-backup/child
+      
+        Verify before running: the child tip must still be <OID>
+  
+    ''',
+    '',
+  )
+# ---
+# name: test_two_inferred_candidates_remain_unresolved
+  tuple(
+    '''
+      git wheresat: no boundary could be established for child
+      
+      Evidence
+        inferred  tree-identity            <OID>  tree identity with <OID>
+        derived   merge-base               <OID>  merge base of the target and the child
+        inferred  tree-identity            <OID>  tree identity with <OID>
+      
+      Gates
+        not applicable  parent-identity-matches
+                        the run did not set out to consult a parent pull request
+        not applicable  parent-merged
+                        the run did not set out to consult a parent pull request
+        not applicable  landed-reachable-from-target
+                        the run did not set out to consult a parent pull request
+        passed          boundary-is-ancestor-of-child
+                        <OID> is an ancestor of <OID>
+        passed          replay-range-non-empty
+                        the replay range <OID>..<OID> holds 4 commit(s)
+        not applicable  parent-history-intact
+                        no parent head was recovered or sought
+        not applicable  replay-range-excludes-landed-work
+                        no parent integration is in play
+        not applicable  record-not-superseded
+                        the candidate is not a stack record
+        not applicable  parent-identity-matches
+                        the run did not set out to consult a parent pull request
+        not applicable  parent-merged
+                        the run did not set out to consult a parent pull request
+        not applicable  landed-reachable-from-target
+                        the run did not set out to consult a parent pull request
+        passed          boundary-is-ancestor-of-child
+                        <OID> is an ancestor of <OID>
+        passed          replay-range-non-empty
+                        the replay range <OID>..<OID> holds 6 commit(s)
+        not applicable  parent-history-intact
+                        no parent head was recovered or sought
+        not applicable  replay-range-excludes-landed-work
+                        no parent integration is in play
+        not applicable  record-not-superseded
+                        the candidate is not a stack record
+        not applicable  parent-identity-matches
+                        the run did not set out to consult a parent pull request
+        not applicable  parent-merged
+                        the run did not set out to consult a parent pull request
+        not applicable  landed-reachable-from-target
+                        the run did not set out to consult a parent pull request
+        passed          boundary-is-ancestor-of-child
+                        <OID> is an ancestor of <OID>
+        passed          replay-range-non-empty
+                        the replay range <OID>..<OID> holds 1 commit(s)
+        not applicable  parent-history-intact
+                        no parent head was recovered or sought
+        not applicable  replay-range-excludes-landed-work
+                        no parent integration is in play
+        not applicable  record-not-superseded
+                        the candidate is not a stack record
+      
+      Reasons
+        - <OID> is tree-identity evidence from tree identity with <OID>, which cannot establish a boundary
+        - <OID> rests on one source of derived evidence, merge-base, which needs a source of another kind
+        - <OID> is tree-identity evidence from tree identity with <OID>, which cannot establish a boundary
+        - 2 commits cleared every applicable gate (<OID>, <OID>) and are named by content comparison alone, which cannot establish a boundary or choose between them
+  
+    ''',
+    '',
+  )
+# ---

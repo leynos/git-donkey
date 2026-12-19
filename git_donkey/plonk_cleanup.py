@@ -6,9 +6,17 @@ worktree without ``--force``, and, in hard mode only, delete the local branch
 once its worktree is gone. A refusal is reported and skipped rather than
 raised, so one stubborn worktree cannot abandon the candidates behind it.
 
+Hard mode also owns the per-branch record lifecycle around a deletion: the
+branch's tip is preserved as a tombstone while the branch still names it, the
+branch is deleted, and the live record is cleared only once the branch has
+gone. The repository-wide half of that lifecycle lives in
+:mod:`git_donkey.plonk_record_housekeeping` and runs before any worktree is
+touched, so a window that cannot be read stops the run while the candidates are
+still whole.
+
 The result is a tally rather than a summary: what was removed, what was
-skipped, and which branch deletions failed. Rendering belongs to
-:mod:`git_donkey.plonk_summary`.
+skipped, what the record lifecycle preserved or cleared, and which branch
+deletions failed. Rendering belongs to :mod:`git_donkey.plonk_summary`.
 """
 
 from __future__ import annotations
@@ -16,15 +24,22 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
+from git import GitCommandError
+
+from git_donkey import helpers, stack_record_faults, stack_record_ports, stack_writes
+from git_donkey.plonk_adapters import _GitWorktreeAdapter
 from git_donkey.plonk_records import (
     _SKIP_REASON_LABELS,
+    GIT_PLONK_PREFIX,
     _CandidateOutcome,
     _GitPort,
+    _PlonkContext,
     _PlonkMode,
     _RemovableCandidate,
     _RemovalEvidence,
     _SkippedWorktree,
     _SkipReason,
+    _UnverifiedWorktree,
 )
 from git_donkey.plonk_workflow import (
     _BRANCH_DELETION_ACTION,
@@ -59,6 +74,19 @@ class _CleanupTally:
         Completed worktrees Git would not discard, and why.
     failed_branch_deletions : list[str]
         Branches Git refused to delete after their worktree was removed.
+    entombed_branches : list[str]
+        Branches whose tip a tombstone preserved, before the deletion.
+    failed_entombments : list[str]
+        Branches whose tip could not be preserved, and which therefore survive.
+    uncleared_records : list[str]
+        Branches that were deleted while their live record could not be
+        cleared, leaving an orphan this run cannot repair.
+    unverified_worktrees : list[_UnverifiedWorktree]
+        Candidates no completion tier resolved. They are filled by the
+        composition root rather than by the cleanup loop, because resolution
+        happens before any candidate reaches it.
+    inspected : int
+        Worktrees the run looked at, set by the composition root.
 
     """
 
@@ -67,6 +95,13 @@ class _CleanupTally:
     removed_branches: list[str] = dataclasses.field(default_factory=list)
     skipped_worktrees: list[_SkippedWorktree] = dataclasses.field(default_factory=list)
     failed_branch_deletions: list[str] = dataclasses.field(default_factory=list)
+    entombed_branches: list[str] = dataclasses.field(default_factory=list)
+    failed_entombments: list[str] = dataclasses.field(default_factory=list)
+    uncleared_records: list[str] = dataclasses.field(default_factory=list)
+    unverified_worktrees: list[_UnverifiedWorktree] = dataclasses.field(
+        default_factory=list
+    )
+    inspected: int = 0
 
 
 def _candidate_skip_event(reason: _SkipReason) -> _CandidateLeftEvent:
@@ -127,7 +162,7 @@ def _remove_candidate_worktree(
             state.mode,
             _candidate_skip_event(_SkipReason.REMOVAL_FAILED),
         )
-        _record_failure("worktree_removal", state.mode)
+        _record_failure("worktree_removal", state.mode, error_kind="git_command_error")
         return _CandidateOutcome(skip_reason=_SkipReason.REMOVAL_FAILED)
     _record_signal_step(
         "worktree_removal",
@@ -136,6 +171,120 @@ def _remove_candidate_worktree(
         removable.evidence,
     )
     return None
+
+
+def _preserve_tip(
+    removable: _RemovableCandidate,
+    tip: str,
+    state: _SweepState,
+) -> Exception | None:
+    """Preserve ``removable``'s tip as a tombstone, before the branch goes.
+
+    The tombstone is written while the branch still exists, because the
+    deletion that follows takes the tip with it if Git lets it: the reverse
+    order would lose the only record of that commit outright.
+
+    Parameters
+    ----------
+    removable : _RemovableCandidate
+        Completed candidate whose branch is about to be deleted.
+    tip : str
+        Commit the branch names now, read before this call.
+    state : _SweepState
+        Adapter, mode, options, and the record store the tombstone is written
+        through.
+
+    Returns
+    -------
+    Exception | None
+        The refusal that kept the tombstone from being written, or ``None``
+        when one now names the tip. The refusal is answered rather than only
+        reported, so the caller can record which of the store's documented
+        refusals it met instead of guessing one.
+
+    """
+    branch_name = removable.candidate.branch_name
+    try:
+        state.records.preserve_tip(branch_name, tip)
+    except (stack_record_ports.StackRecordError, ValueError) as exc:
+        _record_failure(
+            "stack_record_entomb",
+            state.mode,
+            error_kind=stack_record_faults.refusal_kind(exc),
+        )
+        helpers._eprint(
+            f"{GIT_PLONK_PREFIX}: failed to preserve the tip of '{branch_name}': {exc}"
+        )
+        return exc
+    _record_step("stack_record_entomb", "success", state.mode)
+    return None
+
+
+def _failure_detail(exc: BaseException) -> str:
+    """Return the most specific message Git reported for a failure."""
+    if isinstance(exc, GitCommandError):
+        stderr = exc.stderr
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
+        lines = (stderr or "").strip().splitlines()
+        if lines:
+            return lines[0]
+    return str(exc)
+
+
+def _clear_record(
+    removable: _RemovableCandidate,
+    state: _SweepState,
+) -> bool:
+    """Clear the live record of a branch this run has just deleted.
+
+    The deletion takes the branch's configuration with it, so what is left to
+    clear is the anchor ref the record was written through. A refusal leaves a
+    record with no branch — the INV-9 violation the sweep exists to repair — so
+    it is reported and the run carries on rather than abandoning the candidates
+    after this one.
+
+    The clear is asked for as the orphan guard, not as an unconditional one,
+    because the branch it is clearing had no record of its own in the common
+    case and so causes none to have been written for it: another ``git donkey``
+    run can recreate the name and record it between this run's deletion and this
+    call. The guard checks under the record lock that the branch is still gone,
+    so a recreated branch keeps the record that attests its own boundary.
+
+    Parameters
+    ----------
+    removable : _RemovableCandidate
+        Completed candidate whose branch has been deleted.
+    state : _SweepState
+        Adapter, mode, options, and the record store the record is cleared
+        through.
+
+    Returns
+    -------
+    bool
+        Whether the record was cleared. A ``False`` leaves an orphan whose
+        repair is owed by the run that made it.
+
+    """
+    branch_name = removable.candidate.branch_name
+    try:
+        state.records.clear_orphan_record(branch_name)
+    except (
+        GitCommandError,
+        stack_record_ports.StackRecordError,
+        ValueError,
+    ) as exc:
+        _record_failure(
+            "stack_record_sweep",
+            state.mode,
+            error_kind=stack_record_faults.refusal_kind(exc),
+        )
+        helpers._eprint(
+            f"{GIT_PLONK_PREFIX}: the record of '{branch_name}' could not be "
+            f"cleared after its deletion: {_failure_detail(exc)}"
+        )
+        return False
+    return True
 
 
 def _delete_candidate_branch(
@@ -148,6 +297,13 @@ def _delete_candidate_branch(
     sweep recorded, so work committed during the sweep keeps its branch. Only
     the first worktree that accounts for a branch plans or deletes it, so two
     worktrees on one branch produce one summary entry.
+
+    The tip is preserved as a tombstone while the branch still names it, so a
+    parent a surviving child depends on stays reachable after the deletion. A
+    branch whose tip could not be preserved is not deleted at all, and the live
+    record is cleared only once the deletion has happened: a refused deletion
+    therefore leaves the branch with the record that attests its own boundary,
+    beside the tombstone that names the tip the run preserved.
 
     Returns
     -------
@@ -169,13 +325,33 @@ def _delete_candidate_branch(
     )
     if state.options.dry_run:
         state.handled_branches.add(branch_name)
-        return _CandidateOutcome(branch_removed=True)
-    if not adapter.delete_branch(branch_name, expected_commit=candidate.commit_id):
-        _record_failure("branch_deletion", state.mode)
+        return _CandidateOutcome(branch_removed=True, entombed=True)
+
+    assessed = candidate.commit_id
+    tip = state.records.branch_tip(branch_name)
+    moved = assessed is not None and tip != assessed
+    if tip is None or moved:
+        # A branch already gone has no tip to preserve, and a branch that moved
+        # after preflight would preserve a commit this run did not assess. Both
+        # refuse the deletion and leave the branch and its live record untouched.
+        _record_failure("branch_deletion", state.mode, error_kind="git_command_error")
         return _CandidateOutcome(branch_deletion_failed=True)
+    refusal = _preserve_tip(removable, tip, state)
+    if refusal is not None:
+        return _CandidateOutcome(entomb_failed=True)
+
+    # The deletion is conditioned on the tip the tombstone just preserved, and
+    # that tip is required to be the commit this candidate was assessed at. The
+    # preflight checked the worktree, but the branch can move after it; the
+    # boundary check above ensures the tombstone and the deleted commit are the
+    # assessed one rather than an unassessed move.
+    if not adapter.delete_branch(branch_name, expected_commit=tip):
+        _record_failure("branch_deletion", state.mode, error_kind="git_command_error")
+        return _CandidateOutcome(branch_deletion_failed=True, entombed=True)
     state.handled_branches.add(branch_name)
     _record_step("branch_deletion", "success", state.mode)
-    return _CandidateOutcome(branch_removed=True)
+    cleared = _clear_record(removable, state)
+    return _CandidateOutcome(branch_removed=True, entombed=True, record_cleared=cleared)
 
 
 def _clean_completed_candidate(
@@ -196,13 +372,14 @@ def _clean_completed_candidate(
     removable : _RemovableCandidate
         Completed candidate and the evidence that completed it.
     state : _SweepState
-        Adapter, mode, and options the sweep runs with.
+        Adapter, mode, options, and the record store the sweep runs with.
 
     Returns
     -------
     _CandidateOutcome
-        What the candidate contributed: a skip reason, a branch-deletion
-        failure, or neither when it was cleaned as planned.
+        What the candidate contributed: a skip reason, an entombment, a
+        branch-deletion failure, or none of them when it was cleaned as
+        planned.
 
     """
     candidate = removable.candidate
@@ -227,6 +404,80 @@ def _clean_completed_candidate(
     return _delete_candidate_branch(removable, state)
 
 
+def _tally_candidate(
+    tally: _CleanupTally,
+    pair: _RemovableCandidate,
+    outcome: _CandidateOutcome,
+) -> None:
+    """Add one candidate's outcome to the running tally.
+
+    A branch's entry is written once however many worktrees held it, because the
+    outcome of the second candidate on a branch is the one that decides it.
+
+    Parameters
+    ----------
+    tally : _CleanupTally
+        Tally the outcome is added to.
+    pair : _RemovableCandidate
+        Candidate the outcome belongs to.
+    outcome : _CandidateOutcome
+        What cleaning the candidate did.
+
+    """
+    if outcome.skip_reason is not None:
+        tally.skipped_worktrees.append(
+            _SkippedWorktree(pair.candidate.worktree_path, outcome.skip_reason)
+        )
+        return
+    tally.removed_worktrees.append(pair.candidate.worktree_path)
+    tally.removal_evidence.append(
+        _RemovalEvidence(pair.candidate.worktree_path, pair.evidence)
+    )
+    _tally_branch(tally, pair.candidate.branch_name, outcome)
+
+
+def _tally_branch(
+    tally: _CleanupTally,
+    branch_name: str,
+    outcome: _CandidateOutcome,
+) -> None:
+    """Record what happened to one branch, once however many worktrees held it."""
+    if outcome.branch_removed and not outcome.record_cleared:
+        tally.uncleared_records.append(branch_name)
+    if outcome.entombed and branch_name not in tally.entombed_branches:
+        tally.entombed_branches.append(branch_name)
+    if outcome.entomb_failed:
+        tally.failed_entombments.append(branch_name)
+        return
+    if outcome.branch_deletion_failed:
+        tally.failed_branch_deletions.append(branch_name)
+    elif outcome.branch_removed:
+        tally.removed_branches.append(branch_name)
+
+
+def _reconcile_failures(tally: _CleanupTally) -> None:
+    """Drop failures for branches a later candidate ultimately removed.
+
+    A branch refused for one worktree may have been preserved and deleted by a
+    later candidate once its last checkout was removed; the final state is
+    removed, so neither the deletion failure nor the entombment failure is
+    reported for a branch that is gone.
+
+    Parameters
+    ----------
+    tally : _CleanupTally
+        Tally whose failure lists are reconciled in place.
+
+    """
+    removed = set(tally.removed_branches)
+    tally.failed_branch_deletions = [
+        branch for branch in tally.failed_branch_deletions if branch not in removed
+    ]
+    tally.failed_entombments = [
+        branch for branch in tally.failed_entombments if branch not in removed
+    ]
+
+
 def _clean_removable(
     state: _SweepState,
     removable: typ.Sequence[_RemovableCandidate],
@@ -234,24 +485,28 @@ def _clean_removable(
     """Clean every removable candidate, collecting what the run did."""
     tally = _CleanupTally()
     for pair in removable:
-        outcome = _clean_completed_candidate(pair, state)
-        if outcome.skip_reason is not None:
-            tally.skipped_worktrees.append(
-                _SkippedWorktree(pair.candidate.worktree_path, outcome.skip_reason)
-            )
-            continue
-        tally.removed_worktrees.append(pair.candidate.worktree_path)
-        tally.removal_evidence.append(
-            _RemovalEvidence(pair.candidate.worktree_path, pair.evidence)
-        )
-        if outcome.branch_deletion_failed:
-            tally.failed_branch_deletions.append(pair.candidate.branch_name)
-        elif outcome.branch_removed:
-            tally.removed_branches.append(pair.candidate.branch_name)
-    # A branch refused for one worktree may have been deleted by a later
-    # candidate once its last checkout was removed; the final state is removed.
-    removed = set(tally.removed_branches)
-    tally.failed_branch_deletions = [
-        branch for branch in tally.failed_branch_deletions if branch not in removed
-    ]
+        _tally_candidate(tally, pair, _clean_completed_candidate(pair, state))
+    _reconcile_failures(tally)
     return tally
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _CleanupSurfaces:
+    """The two Git surfaces a completed run cleans through.
+
+    A run holds the adapter it removes worktrees and deletes branches with, and
+    the store it reads and writes stack records through. Holding them together
+    lets a run be driven over doubles without either surface reaching for the
+    repository.
+    """
+
+    adapter: _GitPort
+    records: stack_writes.StackRecordWriter
+
+
+def _default_surfaces(context: _PlonkContext) -> _CleanupSurfaces:
+    """Return the Git surfaces a run given none of its own cleans through."""
+    return _CleanupSurfaces(
+        adapter=_GitWorktreeAdapter(context.repo_home),
+        records=stack_writes.GitStackRecordWriter(context.repo_home),
+    )

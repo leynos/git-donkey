@@ -66,6 +66,7 @@ SKYLOS = $(UV_ENV) uv tool run --python 3.14 --from \
 
 .PHONY: help all clean build build-release lint fmt check-fmt \
         markdownlint nixie spelling skylos skylos-allow test test-workflow-contracts typecheck \
+        crosshair \
         makeutil interrogate \
         $(TOOLS) $(VENV_TOOLS)
 .PHONY: pytest test
@@ -163,10 +164,22 @@ lint: uv yamllint actionlint ## Run linters
 skylos: ## Detect dead production code
 	$(SKYLOS) check --repository .
 
+# flock execs its command directly, with no shell to apply them, so the cache
+# and tool directories reach uv as env arguments rather than as the leading
+# assignments a recipe line would otherwise carry.
 skylos-allow: export SKYLOS_SYMBOL = $(value SYMBOL)
 skylos-allow: export SKYLOS_REASON = $(value REASON)
 skylos-allow: ## Document one named Skylos exception (SYMBOL=name REASON=text)
 	$(SKYLOS) allow --repository . --symbol="$${SKYLOS_SYMBOL}" --reason="$${SKYLOS_REASON}"
+
+# The CrossHair models state gate 7's prefix claims as contracts, so the engine
+# can refute them: a leading assertion is a precondition and a trailing one an
+# obligation. `asserts` is the contract kind because these models carry no
+# PEP 316 blocks, and the timeout is per condition rather than per target.
+CROSSHAIR_TIMEOUT ?= 60
+crosshair: build uv ## Model-check gate 7's prefix claims with CrossHair
+	$(UV_ENV) uv run crosshair check scripts.verify_wheresat_prefix \
+	  --analysis_kind=asserts --per_condition_timeout $(CROSSHAIR_TIMEOUT) --report_all
 
 typecheck: build uv ## Run typechecking
 	$(TY) --version

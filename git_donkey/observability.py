@@ -55,12 +55,20 @@ type Operation = typ.Literal[
     "base_update",
     "pull_execution",
     "worktree_creation",
+    "stack_record_write",
+    "stack_record_sweep",
+    "stack_record_prune",
+    "stack_record_entomb",
     "template_overlay",
     "comparison_fetch",
     "comparison",
     "worktree_preflight",
     "worktree_removal",
     "branch_deletion",
+    "parent_identification",
+    "evidence_collection",
+    "boundary_assessment",
+    "evidence_fetch",
     "completion_resolution",
     "github_lookup",
     "upstream_lookup",
@@ -97,8 +105,38 @@ type ErrorKind = typ.Literal[
     "os_error",
     "selection_error",
     "worktree_creation_error",
+    "stack_record_conflict",
+    "stack_record_malformed",
+    "github_api_error",
+    "credential_unavailable",
+    "shallow_history",
+    "search_incomplete",
+    "usage_refusal",
 ]
-"""Fixed labels for the class of failure an operation reported."""
+"""Fixed labels for the class of failure an operation reported.
+
+``usage_refusal`` is the one a ``git wheresat`` run records when it could not
+start or could not carry out what it was asked to write — an unresolved branch
+or target, a malformed ``--parent``, a repository with no remote to name a
+default branch, or a write the anchor refused. Its message names the offending
+value, so the label and not the text is what reaches a record.
+"""
+
+type EvidenceTierLabel = typ.Literal["attested", "derived", "inferred"]
+"""Fixed labels for how much weight a boundary candidate carries."""
+
+type WheresatVerdictLabel = typ.Literal[
+    "established", "unresolved", "indeterminate", "error"
+]
+"""Fixed labels for the verdict ``git wheresat`` reached.
+
+``error`` is the fourth, and it is the one no assessment carries: a run that
+refused to start — a usage, configuration, or write failure — reached no
+verdict about the boundary. Its envelope prints ``error`` and its observation
+records outcome ``failure`` with this verdict and a bounded error kind, so the
+vocabulary a recorder stores and the vocabulary a script matches on are one
+set.
+"""
 
 type CleanupModeLabel = typ.Literal["default", "soft", "hard"]
 """Fixed labels for the git-plonk mode a cleanup step ran in."""
@@ -139,6 +177,8 @@ class Observation:
     error_kind: ErrorKind | None = None
     mode: CleanupModeLabel | None = None
     skip_reason: SkipReasonLabel | None = None
+    verdict: WheresatVerdictLabel | None = None
+    evidence_tier: EvidenceTierLabel | None = None
     signal: SignalLabel | None = None
     unverified_reason: UnverifiedReasonLabel | None = None
 
@@ -161,6 +201,8 @@ class Observation:
                 ("error_kind", self.error_kind),
                 ("mode", self.mode),
                 ("skip_reason", self.skip_reason),
+                ("verdict", self.verdict),
+                ("evidence_tier", self.evidence_tier),
                 ("signal", self.signal),
                 ("unverified_reason", self.unverified_reason),
             )

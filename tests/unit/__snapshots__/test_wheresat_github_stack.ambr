@@ -1,0 +1,7 @@
+# serializer version: 1
+# name: test_a_shifted_stack_listing_refuses_instead_of_naming_a_wrong_parent
+  'GitHub reports leynos/git-donkey#80 at position 3, but its stack lists it at position 4, so the stack changed while it was read'
+# ---
+# name: test_a_stack_listing_that_moves_the_child_refuses_its_position
+  'GitHub reports leynos/git-donkey#80 at position 3, but its stack lists it at position 2, so the stack changed while it was read'
+# ---

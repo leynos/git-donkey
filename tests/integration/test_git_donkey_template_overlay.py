@@ -130,3 +130,42 @@ def test_git_donkey_without_template_succeeds(
     worktree_root = local_path.parent / f"{local_path.name}.worktrees"
     worktree_path = worktree_root / "feature/no-template"
     assert worktree_path.exists(), "expected worktree to be created"
+
+
+def test_a_failed_worktree_creation_applies_no_template_overlay(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Nothing was created, so there is no worktree to overlay.
+
+    Only a record refusal leaves a worktree behind to finish setting up. A
+    creation Git refuses — here, a target path that already exists — leaves
+    nothing at the path, so the template must not be copied onto a directory
+    this run did not make.
+    """
+    local_path, remote_path = _setup_repo(tmp_path)
+    template_base = tmp_path / "templates"
+    template_dir = template_base / slugs.slug_dash_adler32(remote_path.as_posix())
+    template_dir.mkdir(parents=True)
+    (template_dir / ".editorconfig").write_text("[*]\nindent_size = 2\n")
+    monkeypatch.setattr(templates, "_get_template_base_dir", lambda: template_base)
+
+    worktree_root = local_path.parent / f"{local_path.name}.worktrees"
+    target_path = worktree_root / "feature/clash"
+    target_path.mkdir(parents=True)
+
+    monkeypatch.chdir(local_path)
+    try:
+        status = donkey.run_git_donkey("feature/clash", no_pull=True)
+    except SystemExit as exc:
+        status = typ.cast("int | None", exc.code)
+
+    assert status == 1, "a creation Git refuses is a failure"
+    output = capsys.readouterr()
+    assert "Applying template overlay" not in output.out + output.err, (
+        "no overlay is applied when no worktree was created"
+    )
+    assert not (target_path / ".editorconfig").exists(), (
+        "the existing directory was left as it was found"
+    )

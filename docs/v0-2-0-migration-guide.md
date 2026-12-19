@@ -48,23 +48,24 @@ surface keeps working unchanged.
 
 ## Behaviour changes
 
-| Area                       | 0.1.0                                                          | 0.2.0                                                                                         |
-| -------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Omitted base               | Local `main`, created from the remote when absent              | Principal remote's advertised default branch, fetched and resolved to a commit                |
-| Base update                | Prompted and rebased by default                                | No update unless `--pull-rebase` or `--pull-ff` is passed                                     |
-| Base not in a worktree     | Rebases the primary checkout onto the remote base              | Fails with exit code 1                                                                        |
-| Remote default unavailable | Not applicable; the base was local `main`                      | Fails with exit code 1 and asks for an explicit base                                          |
-| Explicit base or `.`       | Selected as supplied                                           | Unchanged for a local branch; a remote-qualified branch, tag, or commit ID is now accepted    |
-| `--no-pull`                | Suppressed the update prompt                                   | Accepted; selects the same no-update default                                                  |
-| New branch tracking        | Could inherit from the base via `branch.autoSetupMerge`        | Never inherits (`--no-track`)                                                                 |
-| `git plonk` cleanup        | Removed completed worktrees with `git worktree remove --force` | Removes completed worktrees without `--force`; dirty ones are skipped and reported            |
-| `git plonk --hard`         | Deleted local branches after a forced worktree removal         | Deletes local branches only after an unforced removal, so a skipped worktree keeps its branch |
-| `git plonk` completion     | Matched issue and roadmap markers only                         | Offline markers and issue signals, GitHub merged-PR fallback, then opt-in gone upstream       |
-| `git plonk` trunk          | Read `<remote>/HEAD`, falling back to local `main`             | The fetched default branch the principal remote advertises                                    |
-| `git plonk --soft`         | Removed generated directories only                             | Unchanged                                                                                     |
-| Bare repository            | `git donkey` and `git plonk` exited with code 2                | Both run; worktrees are created beside the bare directory                                     |
-| Worktree root              | Always `../{repo}.worktrees`                                   | Unchanged by default; `donkey.worktreesRoot` overrides it                                     |
-| Remote without a refspec   | Remote branches silently looked absent                         | `git donkey` fails with exit code 2 and names the missing setting                             |
+| Area                       | 0.1.0                                                          | 0.2.0                                                                                                                                               |
+| -------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Omitted base               | Local `main`, created from the remote when absent              | Principal remote's advertised default branch, fetched and resolved to a commit                                                                      |
+| Base update                | Prompted and rebased by default                                | No update unless `--pull-rebase` or `--pull-ff` is passed                                                                                           |
+| Base not in a worktree     | Rebases the primary checkout onto the remote base              | Fails with exit code 1 when an opted-in update is needed and no worktree holds the base                                                             |
+| Remote default unavailable | Not applicable; the base was local `main`                      | Fails with exit code 1 and asks for an explicit base                                                                                                |
+| Explicit base or `.`       | Selected as supplied                                           | Unchanged for a local branch; a remote-qualified branch, tag, or commit ID is now accepted                                                          |
+| `--no-pull`                | Suppressed the update prompt                                   | Accepted; selects the same no-update default                                                                                                        |
+| New branch tracking        | Could inherit from the base via `branch.autoSetupMerge`        | Never inherits (`--no-track`)                                                                                                                       |
+| Stack record at birth      | Not applicable                                                 | Records a branch cut from a non-trunk base that names a branch, but only when the remote `HEAD` alias is present; exits `1` if the write is refused |
+| `git plonk` cleanup        | Removed completed worktrees with `git worktree remove --force` | Removes completed worktrees without `--force`; dirty ones are skipped and reported                                                                  |
+| `git plonk --hard`         | Deleted local branches after a forced worktree removal         | Deletes local branches only after an unforced removal, so a skipped worktree keeps its branch                                                       |
+| `git plonk` completion     | Matched issue and roadmap markers only                         | Offline markers and issue signals, GitHub merged-PR fallback, then opt-in gone upstream                                                             |
+| `git plonk` trunk          | Read `<remote>/HEAD`, falling back to local `main`             | The fetched default branch the principal remote advertises                                                                                          |
+| `git plonk --soft`         | Removed generated directories only                             | Unchanged                                                                                                                                           |
+| Bare repository            | `git donkey` and `git plonk` exited with code 2                | Both run; worktrees are created beside the bare directory                                                                                           |
+| Worktree root              | Always `../{repo}.worktrees`                                   | Unchanged by default; `donkey.worktreesRoot` overrides it                                                                                           |
+| Remote without a refspec   | Remote branches silently looked absent                         | `git donkey` fails with exit code 2 and names the missing setting                                                                                   |
 
 _Table 1: Behaviour changes between git-donkey 0.1.0 and 0.2.0._
 
@@ -158,6 +159,49 @@ the remote. `.` picks the branch checked out in the calling working directory,
 including when called from a linked worktree. If the requested branch already
 exists locally or on the remote, it is reused with its existing tracking rules;
 the base is used only when creating a new branch.
+
+### Stack records for new branches
+
+`git donkey` now writes a stack record at branch birth, when it creates a
+branch from a non-trunk base that names a branch: four configuration keys in
+the branch's own section — `branch.<branch>.stackParent`, `.stackBase`,
+`.stackBaseRecordedFrom`, and `.stackBaseEvidence` — and the anchor ref
+`refs/stack-bases/<encoded-branch>`, which keeps the boundary commit reachable
+from `git gc`. The record is local to the clone; it is not pushed or fetched. A
+branch created from the trunk is unaffected, and a branch created before this
+change has no record and is not expected to. Readers treat a missing record as
+ordinary, not an error. A base that does not name a branch — an explicit
+revision such as `HEAD~2`, a tag, or an object ID — still creates the branch
+successfully, but leaves it unrecorded.
+
+The trunk is resolved without contacting the remote, and a base named
+explicitly is qualified against `refs/remotes/<remote>/HEAD`. A repository
+without that alias has no trunk to compare against, so a branch cut from an
+explicit non-trunk base is created and left unrecorded;
+`git remote set-head <remote> --auto` restores the alias, and until it is
+restored `git wheresat` has to establish the boundary from the surviving
+evidence.
+
+Remove a record by hand with:
+
+```shell
+ENCODED_BRANCH="$(printf '%s' "$BRANCH" | sed -e 's/%/%25/g' -e 's|/|%2F|g')"
+git update-ref -d "refs/stack-bases/$ENCODED_BRANCH"
+git config --local --unset "branch.$BRANCH.stackParent"
+git config --local --unset "branch.$BRANCH.stackBase"
+git config --local --unset "branch.$BRANCH.stackBaseRecordedFrom"
+git config --local --unset "branch.$BRANCH.stackBaseEvidence"
+```
+
+The encoding leaves a plain branch name with no `%` or `/` unchanged, so
+`BRANCH=feature` still addresses `refs/stack-bases/feature`.
+
+Unsetting the four keys individually is the removal the record's own writer
+performs, and it leaves the rest of the branch section alone: a tracking branch
+keeps its `remote` and `merge`, and any other setting of the branch survives.
+`git config --local --remove-section "branch.$BRANCH"` is the shortcut for a
+section that holds nothing but the record. The
+[shared stack record](stack-records.md) design documents the full contract.
 
 ### git plonk cleanup policy
 
@@ -280,6 +324,56 @@ while `2` is git-donkey's own code for a command that could not run:
 
 The [users' guide](users-guide.md#git-incoming-and-git-outgoing) documents the
 full command usage, including the console-script aliases.
+
+## New replay-boundary command
+
+0.2.0 adds `git wheresat`, which answers where a stacked branch should be
+replayed onto after the pull request below it was squash-merged, so the branch
+no longer carries its parent's commits as its own. It has no 0.1.0 equivalent,
+and `git rebase --onto` is not one: that command names the destination but not
+the starting point, and recovering the starting point is the whole of what a
+squash merge destroyed. `git donkey` records the boundary when it creates a
+branch, `git plonk` leaves a tombstone when it sweeps the merged parent, and
+`git wheresat` reads what survived:
+
+```shell
+# Ask where this branch should be replayed onto
+git wheresat
+
+# Ask about another branch, or name the parent pull request
+git wheresat --branch issue-123-fix
+git wheresat --parent owner/repo#123
+
+# Print the machine-readable envelope
+git wheresat --json
+```
+
+It exits `0` when it established a boundary, `1` when the evidence refused one
+and the report names the check that refused it, `2` for a usage or environment
+error, and `3` when the repository or the forge could not answer a question the
+procedure asked. A missing or unusable GitHub credential is `3` rather than
+`2`, because the credential is the forge's evidence: a run that cannot read it
+cannot tell whether a parent pull request exists rather than knowing that none
+does. Statuses `1` and `3` are deliberately different: a refusal is an answer,
+and a question that went unanswered is not one, so automation never mistakes an
+unreadable repository for a branch that need not move. `--json` prints a
+versioned envelope on every status, `2` and `3` included, so a script never has
+to parse prose to find out what happened.
+
+Without `--record` a run changes no branch, worktree, index, or stack record.
+The refs it writes are its own, under `refs/wheresat/`: a fetched parent head
+is cached at `refs/wheresat/parent-head/<owner>/<repository>/<number>` and can
+remain there for later runs, and a boundary ref is retained at
+`refs/wheresat/boundary/<branch>` when nothing else reaches the boundary, so a
+later `git gc` cannot collect an answer the report has already given.
+`--record` refreshes the branch's
+[stack record](#stack-records-for-new-branches) instead of only reading it, and
+never invents one for a branch nobody recorded.
+
+The [users' guide](users-guide.md#git-wheresat) documents the command's options
+and output, and the
+[boundary-recovery design](squash-restack-boundary-recovery.md) specifies the
+evidence model the answer rests on.
 
 ## Command migration
 

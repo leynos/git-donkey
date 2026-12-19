@@ -5,9 +5,12 @@ worktree Git removed, one the preflight or Git itself refused, a branch that
 went with its worktree, and a branch Git would not delete. These tests pin that
 workflow with readable examples — the skip that keeps one dirty worktree from
 abandoning the batch, the hard-mode branch rule, dry runs that plan without
-mutating, the failures that are reported rather than fatal, and the bounded
-record each step leaves behind. The doubles and builders they share with the
-generated batches in ``test_plonk_cleanup_properties.py`` live in
+mutating, and the failures that are reported rather than fatal. The record
+lifecycle each finished branch leaves behind is pinned in
+``test_plonk_record_lifecycle.py``, and the sweep's orphan and tombstone
+housekeeping in ``test_plonk_record_sweep.py``. The doubles and builders these
+tests share with the generated batches in
+``test_plonk_cleanup_properties.py`` live in
 ``plonk_cleanup_helpers``; the adapter's own contract against Git is covered in
 ``test_plonk_worktree_adapter.py``, and the soft pass in
 ``test_plonk_soft_mode.py``.
@@ -22,19 +25,30 @@ from pathlib import Path
 import pytest
 
 from git_donkey import plonk, plonk_records
+from tests.output_assertions import require_stream, stream
 from tests.unit.plonk_cleanup_helpers import (
+    PLANNED_ORPHAN,
+    PLANNED_STALE_TOMBSTONE,
     WORKTREE_BRANCH,
     AdapterBehaviour,
     CleanupRunOptions,
     FailingGitAdapter,
+    FailingStackStore,
     RecordingGitAdapter,
+    RecordingStackStore,
     candidate,
+    cleanup_surfaces,
     marker_for,
     run_cleanup,
 )
 
 if typ.TYPE_CHECKING:
     from tests.observability_helpers import RecordingRecorder
+
+# Exit codes the command reports a completed cleanup with: everything asked for
+# was done, and something asked for was not.
+_SUCCESS_EXIT_CODE = 0
+_FAILURE_EXIT_CODE = 1
 
 
 def test_dirty_candidate_does_not_abandon_its_clean_siblings() -> None:
@@ -165,21 +179,35 @@ def test_two_worktrees_on_one_branch_report_one_deletion() -> None:
 
 
 def test_sweep_passes_recorded_identity_to_the_adapter() -> None:
-    """The guards only work if the sweep supplies the recorded identity."""
+    """The preflight guards only work if the sweep supplies the recorded identity.
+
+    The conditional deletion is bound to the tip the tombstone preserves rather
+    than to the recorded commit, so that the commit removed is the commit kept
+    reachable however the branch moved in between; that ordering is pinned in
+    ``test_plonk_record_lifecycle.py``. Here the branch is at the recorded
+    commit throughout, so the two agree and the preflight's identity is the
+    recorded one.
+    """
     recorded = "a" * 40
     completed = dataclasses.replace(
         candidate("issue-123-fix", 123),
         commit_id=recorded,
     )
     adapter = RecordingGitAdapter([marker_for(completed)])
+    records = RecordingStackStore(branch_tips={"issue-123-fix": recorded})
 
-    run_cleanup([completed], adapter, mode=plonk._PlonkMode.HARD)
+    run_cleanup(
+        [completed],
+        cleanup_surfaces(adapter, records),
+        mode=plonk._PlonkMode.HARD,
+    )
 
     assert adapter.preflight_identities == [("issue-123-fix", recorded)], (
         "expected the preflight to receive the recorded branch and commit"
     )
     assert adapter.deletion_commits == [recorded], (
-        "expected the conditional deletion to receive the recorded commit"
+        "and the deletion to be conditioned on the tip preserved, which is that "
+        "same commit while the branch has not moved"
     )
 
 
@@ -250,7 +278,7 @@ def test_dry_run_completed_mode_reports_plans_without_mutating(
         [completed],
         FailingGitAdapter(),
         mode=mode,
-        options=CleanupRunOptions(dry_run=True),
+        options=CleanupRunOptions(dry_run=True, records=FailingStackStore()),
     )
 
     assert result.mode is mode, "expected completed dry-run mode to be preserved"
@@ -260,6 +288,21 @@ def test_dry_run_completed_mode_reports_plans_without_mutating(
     )
     assert result.removed_branches == expected_branches, (
         f"expected planned branch deletion for {mode.value} mode"
+    )
+    expected_entombments = (
+        (completed.branch_name,) if mode is plonk._PlonkMode.HARD else ()
+    )
+    assert result.entombed_branches == expected_entombments, (
+        "a hard dry run plans the tombstone it would write, and writes none of it"
+    )
+    assert result.swept_records == (PLANNED_ORPHAN,), (
+        "a dry run classifies orphans with reads rather than skipping them"
+    )
+    assert not result.unrescuable_records, (
+        "the double reports every orphan as rescuable, and nothing was written"
+    )
+    assert result.pruned_tombstones == (PLANNED_STALE_TOMBSTONE,), (
+        "a dry run classifies stale tombstones with reads too"
     )
 
 
@@ -354,24 +397,67 @@ def test_refused_removal_and_deletion_record_bounded_failures(
     )
 
 
+def _partial_sweep_summary(
+    failed_branch_deletions: tuple[str, ...],
+    failed_entombments: tuple[str, ...],
+) -> str:
+    """Return the summary a hard sweep reports for the branches it left behind.
+
+    The sections are written in the order the renderer appends them: the
+    removals, then a branch Git would not delete, then an entombment that could
+    not preserve its tip. A section with no entries is absent, because a run
+    with nothing to say about it prints no heading.
+
+    Returns
+    -------
+    str
+        The complete expected stream, ending in its final newline.
+
+    """
+    lines = [
+        "git-plonk: mode=hard",
+        "Removed worktrees:",
+        "- /repo.worktrees/issue-123-fix",
+    ]
+    if failed_branch_deletions:
+        lines += ["Failed branch deletions:"]
+        lines += [
+            f"- {branch} (branch deletion failed)" for branch in failed_branch_deletions
+        ]
+    if failed_entombments:
+        lines += ["Failed entombments:"]
+        lines += [
+            f"- {branch} (tip not preserved, branch kept)"
+            for branch in failed_entombments
+        ]
+    return stream(*lines)
+
+
 @pytest.mark.parametrize(
-    ("failed_branch_deletions", "expected_exit_code"),
+    ("failed_branch_deletions", "failed_entombments"),
     [
-        pytest.param((), 0, id="complete-sweep"),
-        pytest.param(("issue-123-fix",), 1, id="surviving-branch"),
+        pytest.param((), (), id="complete-sweep"),
+        pytest.param(("issue-123-fix",), (), id="surviving-branch"),
+        pytest.param((), ("issue-123-fix",), id="unpreserved-tip"),
     ],
 )
 def test_run_git_plonk_reports_partial_sweeps(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     failed_branch_deletions: tuple[str, ...],
-    expected_exit_code: int,
+    failed_entombments: tuple[str, ...],
 ) -> None:
-    """A branch the sweep could not delete should reach the caller's exit code."""
+    """A branch the sweep could not finish with should reach the caller's code."""
+    expected_exit_code = (
+        _FAILURE_EXIT_CODE
+        if failed_branch_deletions or failed_entombments
+        else _SUCCESS_EXIT_CODE
+    )
     result = plonk._PlonkResult(
         mode=plonk._PlonkMode.HARD,
         removed_worktrees=(Path("/repo.worktrees/issue-123-fix"),),
         failed_branch_deletions=failed_branch_deletions,
+        failed_entombments=failed_entombments,
     )
     monkeypatch.setattr(plonk, "_load_plonk_context", lambda: None)
     monkeypatch.setattr(
@@ -381,9 +467,10 @@ def test_run_git_plonk_reports_partial_sweeps(
     exit_code = plonk.run_git_plonk(hard=True)
 
     assert exit_code == expected_exit_code, "the sweep reports what it left behind"
-    summary = capsys.readouterr().out
-    assert ("Failed branch deletions:" in summary) is bool(failed_branch_deletions), (
-        "the summary names the branch that survived, and only then"
+    require_stream(
+        capsys.readouterr().out,
+        _partial_sweep_summary(failed_branch_deletions, failed_entombments),
+        context="git plonk stdout",
     )
 
 

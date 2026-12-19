@@ -21,8 +21,10 @@ trunk `git donkey` creates worktrees from.
 The implementation is split by responsibility:
 :mod:`git_donkey.plonk_adapters` owns the Git and filesystem boundaries,
 :mod:`git_donkey.plonk_completion` owns the completion tiers,
-:mod:`git_donkey.plonk_cleanup` performs the planned removals, and
-:mod:`git_donkey.plonk_workflow` owns options, logs, and bounded observations.
+:mod:`git_donkey.plonk_cleanup` performs the planned removals,
+:mod:`git_donkey.plonk_record_housekeeping` owns the repository-wide record
+sweep and tombstone prune, and :mod:`git_donkey.plonk_workflow` owns options,
+logs, and bounded observations.
 This module resolves the repository state and orchestrates one run.
 """
 
@@ -35,14 +37,23 @@ from pathlib import Path
 
 from git import GitCommandError, Repo
 
-from git_donkey import helpers, layout, plonk_github, remote_default
-from git_donkey.plonk_adapters import _FilesystemCleanupAdapter, _GitWorktreeAdapter
-from git_donkey.plonk_cleanup import _clean_removable
+from git_donkey import helpers, layout, plonk_github, remote_default, stack_writes
+from git_donkey.plonk_adapters import (
+    _FilesystemCleanupAdapter,
+    _GitWorktreeAdapter,
+)
+from git_donkey.plonk_cleanup import (
+    _clean_removable,
+    _CleanupSurfaces,
+    _CleanupTally,
+    _default_surfaces,
+)
 from git_donkey.plonk_completion import (
     _offline_evidence,
     _resolve_fallbacks,
     _SweepState,
 )
+from git_donkey.plonk_record_housekeeping import _RecordSweep, _sweep_records
 from git_donkey.plonk_records import (
     GIT_PLONK_PREFIX,
     MergedPullRequestLookup,
@@ -71,6 +82,16 @@ from git_donkey.plonk_workflow import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+__all__ = ["_GitWorktreeAdapter", "_UnverifiedWorktree"]
+"""Names re-exported for the suites that reach them through this module.
+
+The adapter lives in :mod:`git_donkey.plonk_adapters`, and
+``_UnverifiedWorktree`` in :mod:`git_donkey.plonk_records`; the suites drive
+both as attributes of this module, which is where they were before the splits
+that moved them. Naming them here keeps each re-export a deliberate interface
+rather than an unused import.
+"""
 
 
 def _advertised_trunk(repo: Repo) -> tuple[str, str]:
@@ -313,36 +334,152 @@ def _resolve_github_lookup(
     return plonk_github.merged_pull_request
 
 
+def _removable_pairs(
+    state: _SweepState,
+    active_candidates: typ.Sequence[_PlonkCandidate],
+) -> list[_RemovableCandidate]:
+    """Pair each active candidate with the evidence that completed it.
+
+    Returns
+    -------
+    list[_RemovableCandidate]
+        The candidates some tier resolved, each with its evidence; a candidate
+        no tier resolved is left out and is reported as unverified instead.
+
+    """
+    return [
+        _RemovableCandidate(candidate, state.resolutions[candidate.branch_name])
+        for candidate in active_candidates
+        if candidate.branch_name in state.resolutions
+    ]
+
+
+def _surfaces(
+    context: _PlonkContext,
+    adapters: _GitPort | _CleanupSurfaces | None,
+) -> _CleanupSurfaces:
+    """Return the Git and record surfaces a sweep runs through.
+
+    A caller may pass a bare Git adapter, a pair of surfaces, or nothing. A
+    bare adapter is paired with the repository's own record store, so a sweep
+    driven by a test double can still supply the record double it asserts
+    against while the default path builds both from the repository.
+
+    Parameters
+    ----------
+    context : _PlonkContext
+        Resolved repository state the sweep runs against.
+    adapters : _GitPort | _CleanupSurfaces | None
+        The Git adapter alone, both surfaces, or nothing for the repository's
+        own.
+
+    Returns
+    -------
+    _CleanupSurfaces
+        The adapter and the record store the sweep writes through.
+
+    """
+    match adapters:
+        case _CleanupSurfaces():
+            return adapters
+        case None:
+            return _default_surfaces(context)
+        case adapter:
+            return _CleanupSurfaces(
+                adapter=adapter,
+                records=stack_writes.GitStackRecordWriter(context.repo_home),
+            )
+
+
+def _result_from(
+    mode: _PlonkMode,
+    tally: _CleanupTally,
+    sweep: _RecordSweep,
+    *,
+    dry_run: bool,
+) -> _PlonkResult:
+    """Assemble the result a completed run reports from its collected halves.
+
+    The two halves are the cleanup tally — what the sweep removed, skipped, or
+    could not finish — and the record sweep, whose sections report apart from
+    the removals because a tombstone preserves what a deletion would lose
+    rather than removing anything.
+
+    Parameters
+    ----------
+    mode : _PlonkMode
+        Mode the sweep ran in, which the result carries.
+    tally : _CleanupTally
+        What the candidates contributed, including the unverified ones.
+    sweep : _RecordSweep
+        What the record lifecycle preserved, cleared, and pruned.
+    dry_run : bool, keyword-only
+        Whether the run planned the work without performing it.
+
+    Returns
+    -------
+    _PlonkResult
+        What the run removed, skipped, left unverified, failed to delete, and
+        preserved or cleared.
+
+    """
+    return _PlonkResult(
+        mode=mode,
+        is_dry_run=dry_run,
+        inspected_worktrees=tally.inspected,
+        removed_worktrees=tuple(tally.removed_worktrees),
+        removal_evidence=tuple(tally.removal_evidence),
+        removed_branches=tuple(tally.removed_branches),
+        skipped_worktrees=tuple(tally.skipped_worktrees),
+        unverified_worktrees=tuple(tally.unverified_worktrees),
+        failed_branch_deletions=tuple(tally.failed_branch_deletions),
+        entombed_branches=tuple(tally.entombed_branches),
+        failed_entombments=tuple(tally.failed_entombments),
+        uncleared_records=tuple(tally.uncleared_records),
+        swept_records=sweep.swept,
+        unrescuable_records=sweep.unrescuable,
+        pruned_tombstones=sweep.pruned,
+        tombstone_expire=sweep.expire,
+    )
+
+
 def _run_completed_cleanup(
     context: _PlonkContext,
     mode: _PlonkMode,
-    git_adapter: _GitPort | None = None,
+    adapters: _GitPort | _CleanupSurfaces | None = None,
     *,
     options: _CleanupOptions = _DEFAULT_CLEANUP_OPTIONS,
 ) -> _PlonkResult:
     """Remove completed worktrees and optionally their local branches.
 
-    Completion is resolved in tiers: offline history evidence first, then the
-    GitHub merged-pull-request fallback, then the opt-in upstream check. The
-    invoking worktree is excluded after history resolution and before either
-    fallback, so no lookup is spent on a worktree the sweep may not touch.
-    Candidates no tier resolves are reported as unverified and survive.
+    The record lifecycle is repository-wide and runs first, so a retention
+    window that cannot be read stops the run while the candidates are still
+    whole. Completion is then resolved in tiers: offline history evidence
+    first, then the GitHub merged-pull-request fallback, then the opt-in
+    upstream check. The invoking worktree is excluded after history resolution
+    and before either fallback, so no lookup is spent on a worktree the sweep
+    may not touch. Candidates no tier resolves are reported as unverified and
+    survive.
 
     Returns
     -------
     _PlonkResult
-        What the sweep removed, skipped, left unverified, or failed to delete.
+        What the sweep removed, skipped, left unverified, or failed to delete,
+        plus what the record lifecycle preserved or cleared.
 
     """
-    adapter = git_adapter or _GitWorktreeAdapter(context.repo_home)
+    surfaces = _surfaces(context, adapters)
+    adapter = surfaces.adapter
     state = _SweepState(
         context=context,
         adapter=adapter,
         mode=mode,
         options=options,
+        records=surfaces.records,
         github_lookup=_resolve_github_lookup(context, options),
     )
     _log_plonk_cleanup_start(mode, context)
+    sweep = _sweep_records(surfaces.records, mode, dry_run=options.dry_run)
     candidate_list: list[_PlonkCandidate] = _donkey_worktree_candidates(
         context.stanzas, context.worktrees_root, context.anchor_dir
     )
@@ -360,25 +497,12 @@ def _run_completed_cleanup(
         offline_completed,
         removable_offline,
     )
-    unverified: list[_UnverifiedWorktree] = _resolve_fallbacks(state, active_candidates)
-    removable: list[_RemovableCandidate] = [
-        _RemovableCandidate(candidate, state.resolutions[candidate.branch_name])
-        for candidate in active_candidates
-        if candidate.branch_name in state.resolutions
-    ]
-    tally = _clean_removable(state, removable)
+    unverified = _resolve_fallbacks(state, active_candidates)
+    tally = _clean_removable(state, _removable_pairs(state, active_candidates))
+    tally.unverified_worktrees.extend(unverified)
+    tally.inspected = len(candidate_list)
 
-    return _PlonkResult(
-        mode=mode,
-        is_dry_run=options.dry_run,
-        inspected_worktrees=len(candidate_list),
-        removed_worktrees=tuple(tally.removed_worktrees),
-        removal_evidence=tuple(tally.removal_evidence),
-        removed_branches=tuple(tally.removed_branches),
-        skipped_worktrees=tuple(tally.skipped_worktrees),
-        unverified_worktrees=tuple(unverified),
-        failed_branch_deletions=tuple(tally.failed_branch_deletions),
-    )
+    return _result_from(mode, tally, sweep, dry_run=options.dry_run)
 
 
 def _validate_plonk_options(
@@ -445,7 +569,9 @@ def run_git_plonk(
     unverified worktree, is a decision about that worktree rather than a
     failure of the run, so neither changes the exit code; a branch Git refused
     to delete does, because the repository is left in a state the caller asked
-    to change.
+    to change. A branch whose tip could not be preserved as a tombstone is left
+    in place and reported the same way, so a hard run never deletes a branch it
+    cannot first record.
 
     """
     _validate_plonk_options(soft=soft, hard=hard, options=options)
@@ -467,4 +593,4 @@ def run_git_plonk(
         )
 
     print(_render_summary(result))
-    return 1 if result.failed_branch_deletions else 0
+    return 1 if result.is_incomplete() else 0

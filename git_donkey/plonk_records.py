@@ -358,19 +358,29 @@ class _CandidateOutcome:
 
     A candidate can be skipped, removed, or removed with its branch left
     behind. The failure fields are mutually exclusive: a branch is only ever
-    deleted once its worktree is gone. ``branch_removed`` marks the candidate
-    that owns a branch's removal entry, so two worktrees on one branch report
-    it once.
+    deleted once its worktree is gone, and only ever entombed once its tip has
+    been preserved. ``branch_removed`` marks the candidate that owns a branch's
+    removal entry, so two worktrees on one branch report it once, and
+    ``entombed`` is set for a dry run too, where it means the tombstone the run
+    planned rather than one it wrote.
     """
 
     skip_reason: _SkipReason | None = None
     branch_deletion_failed: bool = False
     branch_removed: bool = False
+    entombed: bool = False
+    entomb_failed: bool = False
+    record_cleared: bool = True
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class _PlonkResult:
-    """Summary of what a git-plonk run removed, skipped, or left unverified."""
+    """Summary of what a git-plonk run removed, skipped, or left unverified.
+
+    The record-lifecycle fields are empty for a soft run, which leaves Git
+    state untouched, and ``tombstone_expire`` names the retention window the
+    run applied, so a summary that pruned anything can say what by.
+    """
 
     mode: _PlonkMode
     is_dry_run: bool = False
@@ -382,6 +392,21 @@ class _PlonkResult:
     skipped_worktrees: tuple[_SkippedWorktree, ...] = ()
     unverified_worktrees: tuple[_UnverifiedWorktree, ...] = ()
     failed_branch_deletions: tuple[str, ...] = ()
+    entombed_branches: tuple[str, ...] = ()
+    failed_entombments: tuple[str, ...] = ()
+    uncleared_records: tuple[str, ...] = ()
+    swept_records: tuple[str, ...] = ()
+    unrescuable_records: tuple[str, ...] = ()
+    pruned_tombstones: tuple[str, ...] = ()
+    tombstone_expire: str | None = None
+
+    def is_incomplete(self) -> bool:
+        """Return whether an action the run was asked for did not happen."""
+        return bool(
+            self.failed_branch_deletions
+            or self.failed_entombments
+            or self.uncleared_records
+        )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

@@ -25,6 +25,7 @@ from tests.unit.plonk_cleanup_helpers import (
     AdapterBehaviour,
     CleanupRunOptions,
     RecordingGitAdapter,
+    RecordingStackStore,
     candidate,
     marker_for,
     run_cleanup,
@@ -283,6 +284,7 @@ class _ModelTally:
         default_factory=list
     )
     failed_branch_deletions: list[str] = dataclasses.field(default_factory=list)
+    entombed_branches: list[str] = dataclasses.field(default_factory=list)
     removed: list[Path] = dataclasses.field(default_factory=list)
     deleted: list[str] = dataclasses.field(default_factory=list)
 
@@ -322,6 +324,8 @@ def _record_outcome(
     )
     if not dry_run:
         tally.removed.append(candidate.worktree_path)
+    if outcome.branch_removed or outcome.branch_failed:
+        tally.entombed_branches.append(candidate.branch_name)
     if outcome.branch_removed:
         tally.removed_branches.append(candidate.branch_name)
         if not dry_run:
@@ -335,6 +339,7 @@ def _model(
     *,
     mode: plonk._PlonkMode,
     dry_run: bool,
+    expire: str,
 ) -> _Model:
     """Return what the cleanup workflow should report and ask Git to do.
 
@@ -346,6 +351,8 @@ def _model(
         Cleanup mode the sweep runs in.
     dry_run : bool
         Whether the sweep plans the work without mutating Git.
+    expire : str
+        Retention window the store double reports, which the run echoes back.
 
     Returns
     -------
@@ -374,6 +381,8 @@ def _model(
             skipped_worktrees=tuple(tally.skipped_worktrees),
             unverified_worktrees=tuple(tally.unverified_worktrees),
             failed_branch_deletions=tuple(tally.failed_branch_deletions),
+            entombed_branches=tuple(tally.entombed_branches),
+            tombstone_expire=expire,
         ),
         removed=tally.removed,
         deleted=tally.deleted,
@@ -390,13 +399,14 @@ def test_every_candidate_is_classified_independently(
     """A batch should produce one outcome per candidate, in the order received."""
     cases = _cases(states)
     adapter = _adapter(cases)
-    expected = _model(cases, mode=mode, dry_run=dry_run)
+    records = RecordingStackStore()
+    expected = _model(cases, mode=mode, dry_run=dry_run, expire=records.expire)
 
     result = run_cleanup(
         [case.candidate for case in cases],
         adapter,
         mode=mode,
-        options=CleanupRunOptions(dry_run=dry_run),
+        options=CleanupRunOptions(dry_run=dry_run, records=records),
     )
 
     assert result == expected.result, (
@@ -410,4 +420,9 @@ def test_every_candidate_is_classified_independently(
     assert adapter.deleted == expected.deleted, (
         "hard mode deletes a branch only once its worktree is gone, so a "
         "refused deletion leaves its branch behind and the sweep continues"
+    )
+    written = [branch for branch, _tip in records.entombed]
+    assert written == ([] if dry_run else list(expected.result.entombed_branches)), (
+        "hard mode preserves the tip of every branch it deletes, and of no "
+        "branch it does not reach; a dry run writes none of them"
     )

@@ -17,7 +17,7 @@ import typing as typ
 
 import pytest
 
-from git_donkey import fafo
+from git_donkey import fafo, fafo_github
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -266,4 +266,49 @@ def test_github_token_authorizes_and_persists(
     assert created["polled"] is True, "Expected device-flow poll to run."
     assert token_path.read_text().splitlines() == ["created-token"], (
         "Expected token persisted to credentials file."
+    )
+
+
+def test_github_token_reports_a_credential_it_cannot_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A credential file that refuses the token stops the run, and says so.
+
+    The device flow has already succeeded when the token is cached, so a
+    filesystem that will not take the write is the cache's refusal rather than
+    the authorization's: the run ends with the status every other git-fafo
+    failure takes, names the write that failed, and keeps the filesystem's own
+    error as the cause rather than printing it as a traceback.
+    """
+    token_path = tmp_path / "unwritable" / "token.txt"
+    monkeypatch.setenv("GIT_DONKEY_CREDENTIALS_FILE", str(token_path))
+    monkeypatch.setattr(fafo.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(fafo.sys.stdout, "isatty", lambda: True)
+    auth_value = "uncacheable-token"
+    monkeypatch.setattr(
+        fafo_github.loctocat,
+        "Authenticator",
+        _fake_authenticator_factory(token=auth_value),
+    )
+
+    def _refuse(path: Path, token: str, auth_id: int | None) -> None:
+        """Refuse the credential write the way a read-only filesystem does."""
+        msg = "read-only file system"
+        raise OSError(msg)
+
+    monkeypatch.setattr(fafo_github.github_credentials, "write_token", _refuse)
+
+    with pytest.raises(SystemExit) as excinfo:
+        fafo._github_token()
+
+    assert excinfo.value.code == 1, (
+        "Expected SystemExit(1) when the acquired token cannot be cached."
+    )
+    assert isinstance(excinfo.value.__cause__, OSError), (
+        "Expected the filesystem's own refusal to be kept as the cause."
+    )
+    assert "read-only file system" in capsys.readouterr().err, (
+        "Expected the run to report why the token could not be cached."
     )

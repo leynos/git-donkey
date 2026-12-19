@@ -395,6 +395,8 @@ def git_plonk_reports_planned_cleanup(scenario: PlonkScenario) -> None:
         ),
         "Planned branch deletions:",
         f"- {scenario.completed_branch}",
+        "Planned branch entombments:",
+        f"- {scenario.completed_branch}",
     )
 
 

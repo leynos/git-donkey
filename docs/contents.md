@@ -10,6 +10,10 @@ This index summarizes the maintained project documentation.
   tier and its exception policy.
 - [ADR-004: Release pipeline][adr-004] records the attested, reconciled
   publication of the sdist and wheel to PyPI and the GitHub Release.
+- [ADR-005: Shared stack records][adr-005] records the record format and
+  lifecycle the three commands share.
+- [ADR-006: Squash-restack evidence precedence][adr-006] records the evidence
+  tiers, the gate conjunction, and the exit codes `git wheresat` uses.
 - [Documentation style guide](documentation-style-guide.md) defines project
   documentation conventions.
 - [Git FAFO adoption](git-fafo-adoption.md) explains existing-repository
@@ -19,6 +23,10 @@ This index summarizes the maintained project documentation.
   completion is judged.
 - [Scripting standards](scripting-standards.md) records requirements for local
   automation.
+- [Squash-restack boundary recovery](squash-restack-boundary-recovery.md)
+  specifies how `git wheresat` derives the exclusive replay boundary.
+- [The shared stack record](stack-records.md) specifies the record format and
+  lifecycle that `git donkey`, `git plonk`, and `git wheresat` share.
 - [Users' guide](users-guide.md) explains the public command-line workflows.
 - [Worktree-management skill](../skill/git-donkey-worktrees/SKILL.md) provides
   an agent workflow for creation, reuse, stacked branches, and reviewed cleanup
@@ -32,3 +40,5 @@ This index summarizes the maintained project documentation.
 
 [adr-003]: adrs/adr-0003-python-lint-architecture.md
 [adr-004]: adrs/adr-0004-release-pipeline.md
+[adr-005]: adrs/adr-0005-shared-stack-records.md
+[adr-006]: adrs/adr-0006-squash-restack-evidence-precedence.md

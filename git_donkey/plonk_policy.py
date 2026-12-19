@@ -29,6 +29,9 @@ import re
 import string
 import typing as typ
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
 from git_donkey.plonk_records import (
     _CompletionEvidence,
     _HistoryMessage,
@@ -348,12 +351,12 @@ def _offline_matchers(candidate: CompletionCandidate) -> _OfflineMatchers:
     )
 
 
-def has_completion_marker(messages: typ.Iterable[str], marker: str) -> bool:
+def has_completion_marker(messages: cabc.Iterable[str], marker: str) -> bool:
     """Return whether any commit message contains ``marker`` or its dotted form.
 
     Parameters
     ----------
-    messages : typ.Iterable[str]
+    messages : cabc.Iterable[str]
         Commit messages to scan. Consumed lazily and only until a match is
         found.
     marker : str
@@ -400,7 +403,7 @@ def _as_history_message(entry: str | _HistoryMessage) -> _HistoryMessage:
 def _resolve_messages(
     matcher_list: typ.Sequence[_OfflineMatchers],
     pending: set[int],
-    messages: typ.Iterable[str | _HistoryMessage],
+    messages: cabc.Iterable[str | _HistoryMessage],
 ) -> dict[int, _CompletionEvidence]:
     """Scan ``messages`` until every pending candidate resolves.
 
@@ -430,8 +433,8 @@ def _resolve_messages(
 
 
 def completed_candidates[CandidateT: CompletionCandidate](
-    candidates: typ.Iterable[CandidateT],
-    messages: typ.Iterable[str | _HistoryMessage],
+    candidates: cabc.Iterable[CandidateT],
+    messages: cabc.Iterable[str | _HistoryMessage],
 ) -> list[tuple[CandidateT, _CompletionEvidence]]:
     r"""Return candidates whose offline evidence appears in commit history.
 
@@ -448,10 +451,10 @@ def completed_candidates[CandidateT: CompletionCandidate](
 
     Parameters
     ----------
-    candidates : typ.Iterable[CandidateT]
+    candidates : cabc.Iterable[CandidateT]
         Candidates to classify. Each must expose ``branch_name``, ``marker``,
         and ``issue_number``.
-    messages : typ.Iterable[str | _HistoryMessage]
+    messages : cabc.Iterable[str | _HistoryMessage]
         Commit history to scan, consumed lazily. A bare string counts as a
         non-merge commit, so it can never supply merge-commit evidence.
 
@@ -489,7 +492,7 @@ def completed_candidates[CandidateT: CompletionCandidate](
 
 
 def matching_pull_request_number(
-    records: typ.Iterable[_PullRequestRecord],
+    records: cabc.Iterable[_PullRequestRecord],
     query: _PullRequestQuery,
 ) -> int | None:
     """Return the number of the first pull request matching ``query``.
@@ -502,7 +505,7 @@ def matching_pull_request_number(
 
     Parameters
     ----------
-    records : typ.Iterable[_PullRequestRecord]
+    records : cabc.Iterable[_PullRequestRecord]
         Well-formed pull-request rows from one lookup response.
     query : _PullRequestQuery
         Identity the merged pull request must have.

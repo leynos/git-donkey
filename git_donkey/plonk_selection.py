@@ -20,6 +20,9 @@ from pathlib import Path
 from git_donkey import plonk_policy
 from git_donkey.plonk_records import _PlonkCandidate
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
 _REFS_HEADS_PREFIX = "refs/heads/"
 
 
@@ -83,7 +86,7 @@ def _is_cleanup_target(
 
 
 def _donkey_worktree_paths(
-    stanzas: typ.Iterable[dict[str, object]],
+    stanzas: cabc.Iterable[dict[str, object]],
     worktrees_root: Path,
     anchor_dir: Path,
 ) -> list[Path]:
@@ -99,7 +102,7 @@ def _donkey_worktree_paths(
 
 
 def _donkey_worktree_candidates(
-    stanzas: typ.Iterable[dict[str, object]],
+    stanzas: cabc.Iterable[dict[str, object]],
     worktrees_root: Path,
     anchor_dir: Path,
 ) -> list[_PlonkCandidate]:

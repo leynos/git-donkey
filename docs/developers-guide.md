@@ -267,29 +267,31 @@ of both `run_git_donkey()` and the CLI wrapper, so the two entry points share
 one immutable default rather than declaring their own.
 
 `_PullMode` is the `Literal["--rebase", "--ff-only"]` of the supported
-strategies, with `None` meaning no update. `_pull_mode(options, *, no_pull)`
-maps the flags onto that type and rejects conflicting combinations before any
-repository discovery or mutation, exiting 2 with the `git-donkey:` prefix.
-`no_pull` participates in the same mutual-exclusion check, so it stays valid on
-its own and conflicts with either pull flag.
+strategies, with `None` meaning no update. `git_donkey.donkey_pull` owns the
+pull workflow: `_pull_mode(options, *, no_pull)` maps the flags onto that type
+and rejects conflicting combinations before any repository discovery or
+mutation, exiting 2 with the `git-donkey:` prefix. `no_pull` participates in
+the same mutual-exclusion check, so it stays valid on its own and conflicts
+with either pull flag.
 
 ### Pull invariants
 
-- No update happens without an explicit mode: `_pull_mode()` returns `None`
-  unless `--pull-rebase` or `--pull-ff` is enabled, and
-  `_maybe_update_base_branch()` returns immediately for `None`.
+- No update happens without an explicit mode: `donkey_pull._pull_mode()`
+  returns `None` unless `--pull-rebase` or `--pull-ff` is enabled, and
+  `donkey_pull._maybe_update_base_branch()` returns immediately for `None`.
 - An update runs only inside the worktree that holds the selected local base.
-  `_update_base_branch_in_worktree()` looks the branch up in the context's
-  branch-to-worktree map and exits 1 rather than pulling into an unrelated
-  checkout when no worktree holds it.
-- The behind count is a query. `_base_branch_behind_count()` must not create
-  a tracking branch to measure a base: that would leave a branch no worktree
-  holds and that this command cannot pull into. A base with no local branch has
-  nothing to update and counts as zero behind.
+  `donkey_pull._update_base_branch_in_worktree()` looks the branch up in the
+  context's branch-to-worktree map and exits 1 rather than pulling into an
+  unrelated checkout when no worktree holds it.
+- The behind count is a query. `donkey_pull._base_branch_behind_count()` must
+  not create a tracking branch to measure a base: that would leave a branch no
+  worktree holds and that this command cannot pull into. A base with no local
+  branch has nothing to update and counts as zero behind.
 - In the workflow, the prompt is the only path to
-  `_update_base_branch_in_worktree()`. `_maybe_update_base_branch()` prompts
-  through `helpers._prompt_yes_no()` and skips the update when the answer is no
-  or the terminal is non-interactive.
+  `donkey_pull._update_base_branch_in_worktree()`.
+  `donkey_pull._maybe_update_base_branch()` prompts through
+  `helpers._prompt_yes_no()` and skips the update when the answer is no or the
+  terminal is non-interactive.
 
 ### Base resolution
 
@@ -318,11 +320,13 @@ alias is not trusted.
 
 ### Adding a pull mode
 
-1. Add a boolean field to `_PullOptions`.
-2. Extend the `_PullMode` literal with the new strategy's flag string.
-3. Map the field in `_pull_mode()`, adding it to the mutual-exclusion guard so
-   the check stays exhaustive.
-4. Extend `_pull_in_worktree()` with the matching `git pull` invocation.
+1. Add a boolean field to `_PullOptions` in `git_donkey.donkey_context`.
+2. Extend the `_PullMode` literal in `git_donkey.donkey_pull` with the new
+   strategy's flag string.
+3. Map the field in `donkey_pull._pull_mode()`, adding it to the
+   mutual-exclusion guard so the check stays exhaustive.
+4. Extend `donkey_pull._pull_in_worktree()` with the matching `git pull`
+   invocation, and `donkey_pull._pull_mode_label()` with the observation label.
 
 The CLI wrapper passes `_PullOptions` through Cyclopts, which projects the
 dataclass fields onto the flags `--pull-rebase` and `--pull-ff` today. A new
@@ -347,6 +351,9 @@ failure.
 - `base_update`: `not_requested`, `not_behind`, `declined`, `started`,
   `success`, or `failure` with `git_command_error` or `base_not_in_worktree`.
 - `worktree_creation`: `started`, `success`, or `failure`.
+- `stack_record_write`: `started`, `success`, or `failure` with
+  `stack_record_conflict` when the branch already had a record or the anchor
+  ref could not be created.
 - `template_overlay`: `unavailable` (with `selection_error` when the template
   directory cannot be selected), `started`, `success`, or `failure` with
   `os_error`.
@@ -363,9 +370,9 @@ failure.
   records `mode`.
 
 Remote default discovery, the default-branch fetch, pull execution, worktree
-creation, the comparison fetch, the comparison, and the cleanup boundaries
-(worktree preflight, worktree removal, and branch deletion) are also timed; a
-span reports its operation name and duration only.
+creation, the stack-record write, the comparison fetch, the comparison, and the
+cleanup boundaries (worktree preflight, worktree removal, and branch deletion)
+are also timed; a span reports its operation name and duration only.
 
 Every attribute comes from a fixed vocabulary, so records stay aggregatable.
 Branch names, filesystem paths, remote URLs, Git output, exception text, and
@@ -394,11 +401,97 @@ protocol and receives the bounded `operation` and `outcome` vocabulary plus
 span durations; `comparison_fetch` and `comparison` can then be counted and
 timed without changing the workflow.
 
+## Machine-readable output
+
+`git wheresat --json` prints one JSON object on **every** exit status, `2` and
+`3` included, so a consumer never has to read prose to find out what happened
+and never receives output it cannot parse. The object carries a `schema` string
+— currently `git-wheresat/1` — and a `verdict` of `established`, `unresolved`,
+`indeterminate`, or `error`. The first three label an assessment and are read
+from the same table the run's observation is labelled from, so the word a
+report prints and the word a recorder stores cannot drift apart; `error` is
+printed by a run that collected no evidence at all.
+
+These are the conventions for any command here that grows machine-readable
+output, not rules about this one command's keys:
+
+- A key may be added in a later minor revision. A key is never removed or
+  retyped without incrementing the schema string, so a consumer reading a key
+  under a schema it knows can keep reading it.
+- Every key of the envelope is present on every path, with a key that holds no
+  value written as `null` rather than omitted. A list is emitted when it is
+  empty too — a consumer never has to tell a missing key from a run with
+  nothing to say.
+- The envelope is spelled out key by key rather than produced by
+  `dataclasses.asdict`. Renaming a field of an internal value is then a private
+  refactor, and the wire format changes only when a key is deliberately added
+  or retyped.
+- When `--json` is set, a failure is not routed through `helpers._die`, which
+  prints prose; the run renders the error envelope instead. The envelope goes
+  to standard output on every path, including this one, because a consumer
+  reading the stream is reading one document and not a mixture of two.
+- An argument the parser refuses never reaches the run, so its envelope is
+  written at the console-script boundary in `git_donkey/cli.py`, which is the
+  only place that sees the arguments as they arrived. That path reports the
+  usage status rather than the status Cyclopts exits with, because `1` is this
+  command's status for a boundary the evidence refused and not one a parser
+  established; a run that did not ask for the envelope keeps Cyclopts' own
+  diagnostic on standard error, and exits with the usage status just as the run
+  that did ask for one does.
+
+`git_donkey.wheresat_report` is the presentation edge: it owns both renderers,
+JSON serialization, and shell quoting, and neither renderer reads anything.
+Exit-status and verdict tables (`EXIT_CODES`, `EXIT_USAGE`, `VERDICT_WORDS`,
+`ERROR_VERDICT`) and the worktree warning policy live in
+`git_donkey.wheresat_run_policy`, while bounded observations live in
+`git_donkey.wheresat_observation`; the run adapter and recorder therefore read
+the same policy without the adapter importing the renderer. The text report and
+the envelope are projections of one assessment and one request, so they cannot
+disagree about what a run found, and a snapshot test can pin every forensic
+path without a repository. The command adapter in `git_donkey.wheresat` owns
+`WheresatOptions`, while pure modules and the modules that raise domain errors
+or write assessment reasons name no command-line option and import no Git
+adapter; see `tests/unit/test_domain_imports.py`. Request and usage errors,
+parent-head faults, and record expectation errors are domain values, and their
+operator wording lives only in `git_donkey.wheresat_output`. The GitHub
+transport's `open_github_session()` accepts an injectable token source, with
+the default reading the environment and credential cache, so transport tests
+supply a token directly without mutating the environment.
+
+## Shared stack-record internal API
+
+`git donkey`, `git plonk` and `git wheresat` share one versioned record of a
+branch's parent and replay boundary. The per-module responsibilities of the
+stack-record API are documented in the
+[repository layout guide](repository-layout.md#git-wheresat-module-boundaries);
+the behavioural contracts callers rely on are:
+
+- `git_donkey.stack_record_lock` owns the advisory lock every record mutation
+  holds, placed in the repository's common directory so every linked worktree
+  contends for the same lock; no other module locks a record directly.
+- `git wheresat` reads through `GitStackRecordReader` and constructs a concrete
+  record or ref writer only on a write path, through its injected factories:
+  the fetch after a cache miss, an accepted `--record` refresh, or boundary
+  retention. An unresolved refresh or an already durable boundary needs no
+  writer for that step.
+- Every completed `git plonk` cleanup run other than `--soft` (the default and
+  hard modes) sweeps orphaned records and prunes expired tombstones, through
+  `StackRecordWriter.sweep_outcome` (and its `preview_outcome` dry-run
+  counterpart) and `prune`; `sweep` remains the rescued-name projection. A dry
+  run uses the same read-only disposition check and expiry listing without
+  writing, while `--soft` leaves the stack namespace untouched. The sweep
+  revalidates a branch at its mutation boundary.
+
+See [the stack-record design](stack-records.md) and
+[ADR-005](adrs/adr-0005-shared-stack-records.md) for the record's shape,
+versioning, and precedence rules.
+
 ## Module boundaries
 
 Module responsibilities and the repository's path layout are documented in the
 [repository layout guide](repository-layout.md), which is the canonical
-location for the git-fafo, git-plonk, and git-incoming/git-outgoing module maps.
+location for the git-donkey, git-fafo, git-plonk, git-wheresat, and
+git-incoming and git-outgoing module maps.
 
 ## Operational logging
 
@@ -613,8 +706,9 @@ placeholder instead.
 
 The `[dependency-groups] dev` table in `pyproject.toml` provides `pylint`
 (constrained to `>=4.0,<5`), `df12-python-lints` (pinned to the `v0.2.0` git
-tag), `interrogate`, and `ruff`. The command `uv sync --group dev` installs
-them into `.venv`, and `make build` runs exactly that.
+tag), `interrogate`, `crosshair-tool` (constrained to `>=0.0.118,<0.1`), and
+`ruff`. The command `uv sync --group dev` installs them into `.venv`, and
+`make build` runs exactly that.
 
 `ambrleaks` is not a separate distribution. It is a console script entry point
 of `df12-python-lints`, which is why `uv run` finds it once the development
@@ -626,6 +720,32 @@ integration runs `make build` as an explicit setup step, and every command in
 synchronizes the project environment on demand. Continuous integration
 therefore synchronizes exactly once, and `make lint` still works from a clean
 checkout with no `.venv`.
+
+### Model checking with CrossHair
+
+`make crosshair` runs the CrossHair symbolic model checker over
+`scripts/verify_wheresat_prefix.py`, the models for gate 7's per-prefix patch
+and path comparisons. The models call the production
+`wheresat_gates._prefix_clause` rather than restating it, so a change to that
+clause is exercised rather than modelled twice. Each model states its claim as
+a leading assertion (the precondition) and a final assertion (the obligation).
+
+`crosshair-tool` (constrained to `>=0.0.118,<0.1`) is a development dependency,
+so `make build` installs it into `.venv`. The target passes
+`--analysis_kind=asserts` because the models use assertions rather than PEP 316
+contracts, and `--report_all` so every model's outcome is reported. The
+per-condition time limit is `CROSSHAIR_TIMEOUT`, which defaults to 60 seconds
+and can be overridden on the command line:
+
+```sh
+make crosshair CROSSHAIR_TIMEOUT=120
+```
+
+Run it after changes to gate 7's prefix clause, its inputs, or the models, and
+before a milestone commit. It is not part of `make lint` or continuous
+integration: the symbolic search is slower and more sensitive to the host than
+the rest of the gate suite, and the routine gate that exercises the same
+behaviour over real repositories is `make test`.
 
 ### Why two Pylint passes
 
@@ -653,6 +773,15 @@ stands in for `gh` and `curl`, holding the release's assets, PyPI's files, and
 the attestation store in directories. The release step tests require Linux and
 Bash.
 
+The root `conftest.py` also registers two Hypothesis profiles, `default` (fifty
+examples) and `nightly` (five hundred), and selects one with
+`HYPOTHESIS_PROFILE`. Both disable the deadline and suppress the `too_slow`
+health check, because every property here builds a repository or runs a Git
+command: a deadline would fail on a slow machine rather than on a defect. A
+property test that pins its own example budget, as the record lifecycle's state
+machine does, overrides the profile's count on purpose — one generated step of
+that machine is a dozen Git subprocesses.
+
 `tests/git_repo_helpers.py` provides shared builders that create real
 repositories: `configure_repo()`, `seed_repo()`, and
 `repo_with_remote_default()`. Both the unit and integration suites use them,
@@ -660,6 +789,18 @@ because these tests pin Git's own behaviour (which remote default a repository
 advertises, and what `git worktree remove` refuses) rather than a Python
 double's idea of it. The builders configure a local commit identity, so tests
 never read or write the runner's global Git configuration.
+
+Behavioural scenarios live in `tests/integration/features/`, each bound by a
+`test_*_bdd.py` module that names it in a single `scenarios(...)` call at the
+end. Give every step a wording of its own. A `parsers.parse` pattern matches a
+step name with `fullmatch`, and a `{placeholder}` matches any run of
+characters, so a pattern that leaves a phrase optional also accepts the text of
+the step that spells it out, capturing the extra words as part of the
+placeholder instead of failing to match. Two steps that both accept one line of
+Gherkin therefore do not split it tidily and the collision is silent: the
+scenario runs the wrong step with a plausible-looking argument. When two steps
+differ only in what is absent, word them apart — "naming no base" rather than a
+shared pattern with the base omitted.
 
 `tests/observability_helpers.py` holds the recording recorder used to assert
 bounded workflow records, plus `declared_attribute_values()`, which derives the
@@ -671,19 +812,93 @@ creates temporary `git` and `copier` executables that append their command-line
 arguments to a log file. Scaffold workflow tests should use this fixture
 instead of writing per-test command stubs.
 
-The same module provides the `github_api_cassette` fixture, which loads an
-empty cassette (`interactions: []`) from `tests/integration/cassettes/` through
-`vcrpy` in its `none` record mode: because no interaction is recorded, any HTTP
-request raises inside the code under test instead of reaching the network. The
-worktree commands reach their remote over the Git protocol, which the temporary
-bare repositories stand in for, so a scenario run under the fixture proves that
-`git donkey` never consults the GitHub REST API, and that `git plonk` does not
-reach it either: its GitHub tier runs the `gh` CLI, which the suite stubs
-separately. `git plonk` consults that tier only when the principal remote is
-GitHub, `gh` is installed, and `--no-github` is not set; local-remote plonk
-scenarios record the stub and assert it was never invoked. Record a real
+The same module provides three cassette fixtures. `github_api_cassette` loads
+an empty cassette (`interactions: []`) from `tests/integration/cassettes/`
+through `vcrpy` in its `none` record mode: because no interaction is recorded,
+any HTTP request raises inside the code under test instead of reaching the
+network. The worktree commands reach their remote over the Git protocol, which
+the temporary bare repositories stand in for, so a scenario run under the
+fixture proves that `git donkey` never consults the GitHub REST API, and that
+`git plonk` does not reach it either: its GitHub tier runs the `gh` CLI, which
+the suite stubs separately. `git plonk` consults that tier only when the
+principal remote is GitHub, `gh` is installed, and `--no-github` is not set;
+local-remote plonk scenarios record the stub and assert it was never invoked.
+`wheresat_parent_metadata_cassette` and `wheresat_rate_limited_cassette` replay
+the traffic `git wheresat` reads its parent evidence from. Record a real
 cassette only for a command that is meant to call the API, and never edit a
 recording by hand.
+
+Every cassette is played through one `_recorder()` helper, which filters the
+credential out of each request before the interaction is written, so no
+recording can carry what the traffic was recorded with: the filtered set is the
+`authorization` header itself. `vcrpy`'s `filter_headers` reaches a request and
+nothing else, so the three headers GitHub's API sends in its answers are
+dropped from each response instead, by a `before_record_response` hook. They
+name the client and the access it was granted — `x-oauth-client-id`,
+`x-oauth-scopes`, and `x-accepted-oauth-scopes` — and none of them is read by
+any test. Replay does not miss either kind: `vcrpy` matches an interaction on
+the request's method and URL rather than on what it carried, so a run holding a
+token and a run holding none replay the same recording, and a response header
+cannot make an interaction unfindable.
+
+A recording made before the response hook existed may still carry those OAuth
+headers on disk, and a recording that does is left as it was recorded: the rule
+above holds for every recording, and a file that needs to say less is
+re-recorded rather than repaired by hand. Nothing reads them there: the hook
+drops them as a recording is loaded, which is what
+`tests/integration/test_wheresat_github.py` asserts, and a re-recording pass
+that writes a file strips them from it, because the file is written from the
+interactions the recorder holds rather than from the bytes it read.
+
+`vcrpy` 7.0.0 ships no pytest plugin, so the root `conftest.py` declares the
+`--record-mode` option itself — `none`, `once`, or `new_episodes`, defaulting to
+`none` — rather than relying on one a future release might provide. The
+default is what the suite runs in, and it is the guarantee rather than a
+convenience: an unrecorded request raises inside the code under test instead of
+leaving the machine. Recording is a deliberate pass against live traffic:
+
+```shell
+env -u GH_TOKEN GITHUB_TOKEN="$(env -u GH_TOKEN gh auth token)" \
+  uv run pytest tests/integration/test_wheresat_github.py \
+  --record-mode=once -q
+grep -c -i '^ *authorization:' tests/integration/cassettes/wheresat_*.yaml
+```
+
+`GH_TOKEN` is unset twice on purpose. An injected `GH_TOKEN` shadows the stored
+`gh` session, so `gh auth token` prints the shadowing value and not the
+session's; unsetting it only for the test process would leave the substitution
+reading the wrong token. The `grep` must print `0` for every file: a recording
+that carries a credential is a committed secret.
+
+A recording cannot be shown to have been replayed by counting. `play_count` is
+`0` while a cassette is being written, and `Cassette.requests` returns the
+interactions the recording holds rather than the requests a run made.
+Provenance is therefore the record mode plus an assertion: `_asked()` in
+`tests/integration/test_wheresat_github.py` names the request each answer was
+read from, so a test that starts asking a different question fails as the
+change it is rather than replaying a stale answer.
+
+Re-recording the rate-limit cassette is a deliberate act with a cost. GitHub
+refuses a request whose endpoint allowance the credential has spent with a
+`403` and `X-RateLimit-Remaining: 0`, and that header is how a spent allowance
+is told from a missing scope, which an operator answers in the opposite way.
+The only honest way to record it is to spend a real allowance and ask, so it is
+kept in a cassette of its own and a pass over the other recordings does not
+touch it. Spend `/search/code`'s ten-request-per-minute allowance to reproduce
+it: that costs a minute and affects nobody else, where the core allowance and
+the anonymous one are shared with every other caller of the API.
+
+The parent-metadata cassette carries a dependency the rate-limit one does not.
+Its stack question is put to the Stacks API, which GitHub serves as a public
+preview, and the reader also takes the `stack` field of the pull request
+payload; either may change or be withdrawn. What the recording holds is
+`microsoft/vscode` pull requests 335346 and 335345, the second and first
+entries of one four-deep stack, so re-recording it needs both pull requests to
+still exist, still be in that stack, and still be readable with the credential
+in use. No test depends on that being true today: the suite replays the
+committed cassette in the default `none` record mode, so the cases keep passing
+once the live stack moves on or the preview ends, and they fail only when the
+reader starts asking a question the recording cannot answer.
 
 The `github_cli_stub` autouse fixture in `tests/integration/conftest.py`
 installs a recording `gh` executable first on `PATH` for every
@@ -789,9 +1004,18 @@ invoking worktree. `tests/integration/plonk_helpers.py` holds the repository
 builders both suites compose: `PlonkScenario`, `commit_completion_marker()`,
 `commit_ignore_rule()`, `create_git_donkey_worktree()`, `edit_tracked_file()`,
 `stage_tracked_change()`, and the `TRACKED_FILE`, `MODIFIED_CONTENT`, and
-`STAGED_CONTENT` constants. On the unit side, `tests/unit/test_plonk.py` keeps
-summary rendering, `tests/unit/test_plonk_selection.py` covers selection,
-`tests/unit/test_plonk_cleanup.py` the completed cleanup workflow, and
+`STAGED_CONTENT` constants. The stack-record shapes the cleanup policy's
+boundary rules are pinned against — `PlonkStackScenario`,
+`stacked_completed_worktree()`, `trunk_completed_worktree()`, the two orphan
+routes, and `aged_tombstone()` — live apart in
+`tests/integration/plonk_stack_helpers.py`, which imports the generic seeders
+and adds only what a record and a tombstone need. On the unit side,
+`tests/unit/test_plonk.py` keeps summary rendering,
+`tests/unit/test_plonk_selection.py` covers selection,
+`tests/unit/test_plonk_cleanup.py` the completed cleanup workflow,
+`tests/unit/test_plonk_record_lifecycle.py` the record lifecycle each finished
+branch leaves behind, `tests/unit/test_plonk_record_sweep.py` the sweep's
+orphan and tombstone housekeeping, and
 `tests/unit/test_plonk_worktree_adapter.py` the worktree adapter against real
 Git; `tests/unit/test_plonk_soft_mode.py` covers the soft pass and
 `tests/unit/test_cli_plonk.py` the CLI flags. The split exists because it runs

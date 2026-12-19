@@ -7,6 +7,12 @@ markers committed on trunk, and the dirt that decides whether a sweep may remove
 a worktree. Keeping that vocabulary in one place means a change to how a
 scenario is seeded cannot leave the suites asserting against differently built
 repositories.
+
+The stack-record scenarios in ``test_git_plonk_stack_bdd.py`` compose shapes
+that live in :mod:`tests.integration.plonk_stack_helpers`, which imports the
+generic seeders from here: a branch stacked on another branch, a record whose
+ref or branch was deleted, and a tombstone aged past every window. The split is
+the seam between building a repository and describing what survived in it.
 """
 
 from __future__ import annotations
@@ -18,7 +24,7 @@ from pathlib import Path
 
 from git import Repo
 
-from git_donkey import donkey, plonk_policy
+from git_donkey import donkey, plonk_policy, stack_record_git, stack_records
 from tests.git_repo_helpers import configure_repo
 from tests.output_assertions import require_stream
 
@@ -85,6 +91,72 @@ class PlonkScenario:
     def worktree_path(self, branch_name: str) -> Path:
         """Return the expected worktree path for ``branch_name``."""
         return self.worktree_root / branch_name
+
+
+@dataclasses.dataclass(slots=True)
+class PlonkStackScenario:
+    """Repository state shared by the stack-record cleanup scenarios.
+
+    It is a record of its own rather than a :class:`PlonkScenario` subclass:
+    the mutable run-tracking fields that base carries are never set here, and a
+    frozen dataclass cannot inherit from a mutable one.
+
+    Attributes
+    ----------
+    local_path : Path
+        Working checkout the scenario runs in.
+    completed_branch : str
+        Completed branch whose worktree the scenario builds.
+    parent : str | None
+        Branch a stacked branch was cut from, when the scenario has one.
+    tip : str | None
+        Commit the completed branch named before the run. It is captured by the
+        builder because the run is what deletes the branch naming it, and a
+        tombstone can only be checked against a tip read while it still existed.
+    orphan : str | None
+        Branch whose record outlived it, when the scenario starts from a record
+        rather than from a worktree.
+    record : stack_records.RecordResult | None
+        What the completed branch's record reconciled to before the run, so a
+        scenario can assert that a run left it alone.
+
+    """
+
+    local_path: Path
+    completed_branch: str
+    parent: str | None = None
+    tip: str | None = None
+    orphan: str | None = None
+    record: stack_records.RecordResult | None = None
+
+    @property
+    def worktree_root(self) -> Path:
+        """The git-donkey worktree root for the scenario repository."""
+        return self.local_path.parent / f"{self.local_path.name}.worktrees"
+
+    def worktree_path(self, branch_name: str) -> Path:
+        """Return the expected worktree path for ``branch_name``."""
+        return self.worktree_root / branch_name
+
+    @property
+    def repo(self) -> Repo:
+        """The primary working checkout of the scenario repository."""
+        return Repo(self.local_path)
+
+    def ref_commit(self, ref: str) -> str | None:
+        """Return the commit ``ref`` names, or ``None`` when it does not exist."""
+        value = self.repo.git.rev_parse(
+            "--verify", "--quiet", ref, with_exceptions=False
+        )
+        return str(value).strip() or None
+
+    def tombstone(self, branch_name: str) -> str | None:
+        """Return the commit the tombstone for ``branch_name`` names, if any."""
+        return self.ref_commit(stack_record_git.tombstone_ref_path(branch_name))
+
+    def anchor(self, branch_name: str) -> str | None:
+        """Return the commit the stack-base anchor for ``branch_name`` names."""
+        return self.ref_commit(stack_record_git.base_ref_path(branch_name))
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -359,6 +431,12 @@ def commit_completion_marker(local_path: Path, marker: str) -> None:
     repo.remote("origin").push("main")
 
 
+def _issue_marker(branch_name: str) -> str:
+    """Return the completion marker trunk history carries for ``branch_name``."""
+    number = branch_name.removeprefix("issue-").split("-", 1)[0]
+    return f"(#{number})"
+
+
 def commit_ignore_rule(local_path: Path, rule: str) -> None:
     """Commit ``rule`` to the repository's ``.gitignore`` on ``main``.
 
@@ -404,6 +482,70 @@ def create_git_donkey_worktree(local_path: Path, branch_name: str) -> None:
     if exit_code != 0:
         msg = f"expected git donkey to create {branch_name}"
         raise AssertionError(msg)
+
+
+def create_stacked_git_donkey_worktree(
+    local_path: Path, branch_name: str, base: str
+) -> None:
+    """Create a git-donkey worktree for ``branch_name`` stacked on ``base``.
+
+    Naming a base other than the trunk is what makes the branch stacked: the
+    boundary the worktree is cut at is recorded, because it is a commit the
+    trunk does not already name (INV-11).
+
+    Parameters
+    ----------
+    local_path : Path
+        Working repository to create the worktree in.
+    branch_name : str
+        Issue branch, and worktree directory name, to create.
+    base : str
+        Branch to cut the new branch from.
+
+    Raises
+    ------
+    AssertionError
+        If ``git donkey`` fails to create the worktree.
+
+    """
+    repo = Repo(local_path)
+    repo.git.checkout("main")
+    exit_code = donkey.run_git_donkey(branch_name, base, no_pull=True)
+    if exit_code != 0:
+        msg = f"expected git donkey to create {branch_name} from {base}"
+        raise AssertionError(msg)
+
+
+def branch_ahead_of_trunk(local_path: Path, branch_name: str) -> str:
+    """Create ``branch_name`` one commit ahead of ``main``; return its tip.
+
+    The commit is what a scenario about a stacked branch turns on: a branch
+    created at the trunk commit is not stacked, however it is named, so its
+    tip differs from the trunk's only once it has moved.
+
+    Parameters
+    ----------
+    local_path : Path
+        Working repository to create the branch in.
+    branch_name : str
+        Branch to create off ``main`` and commit to.
+
+    Returns
+    -------
+    str
+        The commit the branch was left at.
+
+    """
+    from tests.integration.donkey_helpers import seed_repo
+
+    repo = Repo(local_path)
+    repo.git.checkout("main")
+    repo.git.branch(branch_name, "main")
+    repo.git.checkout(branch_name)
+    seed_repo(repo, f"{branch_name}.txt", f"work on {branch_name}")
+    tip = repo.head.commit.hexsha
+    repo.git.checkout("main")
+    return tip
 
 
 def edit_tracked_file(
@@ -591,7 +733,7 @@ def push_marker_from_clone(
 
 
 def commit_in_worktree(
-    scenario: PlonkScenario,
+    scenario: PlonkScenario | PlonkStackScenario,
     branch_name: str,
     message: str,
 ) -> None:
@@ -602,7 +744,7 @@ def commit_in_worktree(
 
     Parameters
     ----------
-    scenario : PlonkScenario
+    scenario : PlonkScenario | PlonkStackScenario
         Scenario whose worktree receives the commit.
     branch_name : str
         Branch whose worktree to commit in.

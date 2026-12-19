@@ -332,6 +332,8 @@ def git_plonk_previews_removing_clean_worktree(scenario: PlonkScenario) -> None:
         lines.extend((
             "Planned branch deletions:",
             f"- {scenario.completed_branch}",
+            "Planned branch entombments:",
+            f"- {scenario.completed_branch}",
         ))
     lines.extend((
         "Skipped worktrees:",
@@ -366,6 +368,8 @@ def git_plonk_reports_failed_branch_deletion(scenario: PlonkScenario) -> None:
         ),
         "Failed branch deletions:",
         f"- {scenario.completed_branch} (branch deletion failed)",
+        "Entombed branches:",
+        f"- {scenario.completed_branch}",
     )
 
 
