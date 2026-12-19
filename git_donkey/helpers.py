@@ -18,7 +18,13 @@ import sys
 import typing as typ
 from pathlib import Path
 
-from git import GitCommandError, InvalidGitRepositoryError, NoSuchPathError, Repo
+from git import (
+    GitCommandError,
+    InvalidGitRepositoryError,
+    NoSuchPathError,
+    Remote,
+    Repo,
+)
 
 from git_donkey import fetch_refspec, incoming_outgoing_policy
 
@@ -321,12 +327,17 @@ def _ensure_local_tracking_branch(
     repo.git.branch("--track", branch, f"{remote}/{branch}")
 
 
+def _first_remote(repo: Repo) -> Remote | None:
+    """Select the same configured remote for fetches and bare layout naming."""
+    return next(iter(repo.remotes), None)
+
+
 def _first_remote_name(repo: Repo, prefix: str) -> str:
     """Return the first configured remote name."""
-    try:
-        return repo.remotes[0].name
-    except IndexError:
+    remote = _first_remote(repo)
+    if remote is None:
         _die(prefix, "no remotes configured", 2)
+    return remote.name
 
 
 def _read_fetch_refspecs(repo: Repo, remote: str) -> list[str]:

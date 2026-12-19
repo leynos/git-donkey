@@ -437,6 +437,9 @@ def test_first_remote_names_bare_root(collection: _CollectionFactory) -> None:
     repo, _session = collection()
     repo.remote().rename("upstream")
     repo.create_remote("origin", "https://example.org/other.git")
+    assert helpers._first_remote(repo) == repo.remote("upstream"), (
+        "Select the original remote"
+    )
     assert _resolve(repo).worktrees_root.name == "remote.worktrees", (
         "Use the first remote"
     )
@@ -446,6 +449,7 @@ def test_missing_remote_uses_container(collection: _CollectionFactory) -> None:
     """An offline collection still has a stable local root."""
     repo, _session = collection()
     repo.delete_remote(repo.remote("origin"))
+    assert helpers._first_remote(repo) is None, "No principal remote is configured"
     assert _resolve(repo).worktrees_root.name == "container.worktrees", (
         "Fall back to the container"
     )

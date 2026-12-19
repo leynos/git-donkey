@@ -328,10 +328,14 @@ configuration may omit the default branch, and a stale local `remote/HEAD`
 alias is not trusted.
 
 For a bare repository without a remote, `git donkey` skips that discovery and
-uses the local `HEAD` ref as the implicit base. If `HEAD` is detached, it uses
-the commit ID. An explicit base is resolved locally. With no remote, the trunk
-is unknown and represented by an empty string, so stack birth recording is
-disabled.
+uses the local `HEAD` ref as the implicit base. The calling checkout must be on
+a branch. A detached caller exits with status 2 in both the bare directory and
+a linked worktree. From an attached linked worktree, the command can use the
+commit ID of a detached bare `HEAD`. If that commit cannot be resolved, the
+command exits with status 2 and asks for an explicit base.
+
+An explicit base is resolved locally. With no remote, the trunk is unknown and
+represented by an empty string, so stack birth recording is disabled.
 
 For the bare default, `bare_layout._remote_name()` extracts `remote_name` from
 the first fetch URL. The adapter passes the expanded `bare_root`

@@ -115,3 +115,45 @@ def test_detached_anchor(
     assert recording_recorder.base_kinds("base_update") == ["implicit_local_default"], (
         "Report the local default"
     )
+
+
+def test_unresolved_detached_anchor(
+    local_bare: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An unresolved anchor leaves all branches and worktrees intact."""
+    caller = Path(local_bare.git_dir).parent / "caller"
+    local_bare.git.worktree("add", "-b", "caller", str(caller), "HEAD")
+    local_bare.git.update_ref("--no-deref", "HEAD", local_bare.head.commit.hexsha)
+    monkeypatch.chdir(caller)
+    monkeypatch.setattr(donkey.helpers, "_resolve_commit", lambda *_args: None)
+    before = local_bare.git.worktree("list", "--porcelain")
+    with pytest.raises(SystemExit) as failure:
+        donkey.run_git_donkey("child")
+    assert failure.value.code == _USAGE_ERROR_EXIT_CODE, "Reject the unresolved anchor"
+    assert (
+        capsys.readouterr().err
+        == "git-donkey: 💀 cannot resolve bare HEAD; specify a base\n"
+    ), "Explain how to supply a base"
+    assert "child" not in local_bare.heads, "Do not create a branch"
+    assert local_bare.git.worktree("list", "--porcelain") == before, (
+        "Preserve all worktree registrations"
+    )
+
+
+def test_explicit_no_pull(local_bare: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Explicit no-pull creates the branch locally without fetching."""
+
+    def unexpected_fetch(*_args: object) -> None:
+        """Fail if the local-only path attempts a remote fetch."""
+        pytest.fail("No remote is available to fetch")
+
+    monkeypatch.setattr(donkey.helpers, "_fetch_remote", unexpected_fetch)
+    tip = local_bare.head.commit
+    assert donkey.run_git_donkey("offline", no_pull=True) == 0, "Allow explicit no-pull"
+    path = (
+        Path.home() / ".local/state/git-donkey/worktrees/collection.worktrees/offline"
+    )
+    with Repo(path) as linked:
+        assert linked.head.commit == tip, "Use the original bare tip"

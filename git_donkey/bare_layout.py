@@ -15,6 +15,8 @@ import typing as typ
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
+from git_donkey import helpers
+
 if typ.TYPE_CHECKING:
     from git import Repo
 
@@ -42,7 +44,7 @@ def _remote_name(url: str) -> str:
 
 def _first_fetch_url(repo: Repo) -> str:
     """Use the principal fetch remote, even when another remote is named origin."""
-    remotes = repo.remotes
-    if not remotes:
+    remote = helpers._first_remote(repo)
+    if remote is None:
         return ""
-    return remotes[0].config_reader.get("url", fallback="")
+    return remote.config_reader.get("url", fallback="")
