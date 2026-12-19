@@ -12,15 +12,14 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from git_donkey.scratch_blockers import BlockerKind, git_blocker
 from git_donkey.scratch_manifest import apply, retention, validate_manifest
 from git_donkey.scratch_policy import (
-    BlockerKind,
     Category,
     Metadata,
     Retention,
     Source,
     decide,
-    git_blocker,
     validate_source,
     validate_task,
 )

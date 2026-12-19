@@ -15,6 +15,7 @@ from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from git_donkey import scratch_inspect as scan
+from git_donkey import scratch_render
 from tests import git_repo_helpers
 
 
@@ -164,6 +165,7 @@ def test_rendered_observations(tmp_path: Path) -> None:
     link = tmp_path / "link"
     link.symlink_to(tmp_path)
     result = scan.inspect_source(tmp_path, procfs=Path("/proc"), uid=-1)
-    assert scan.explain(tmp_path, result.hazards) == [
+    assert not hasattr(scan, "explain"), "Inspection must export only observations"
+    assert scratch_render.explain(tmp_path, result.hazards) == [
         f"Unsafe entry or mount at {link}"
     ], "Give operators the complete location"

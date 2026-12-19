@@ -224,7 +224,7 @@ the canonical source for responsibilities and contract ownership:
   Callers can inject an observation time, process table, owner, user ID and
   directory listing query. Flat inventory and help need no checkout.
 - `git_donkey.scratch_render` shapes JSON reports and maps exceptions to
-  diagnostics, including recovery authorization guidance.
+  diagnostics. It owns blocker wording and recovery authorization guidance.
 - `git_donkey.scratch_observability` records bounded outcomes and measures
   inspection and withdrawal duration.
 - `git_donkey.scratch_token` binds a confirmation to one physical task
@@ -232,8 +232,9 @@ the canonical source for responsibilities and contract ownership:
 - `git_donkey.scratch_manifest` maps TOML records to the typed `Manifest`
   schema, validates schema shape, and preserves unknown fields during edits.
 - `git_donkey.scratch_policy` owns category and typed `Retention` values,
-  metadata edits, expiry and promotion rules, plus pure migration blocker
-  policy. It does not own manifest schema validation or authorize removal.
+  metadata edits, expiry and promotion rules.
+- `git_donkey.scratch_blockers` classifies Git dependencies and defines the
+  typed reasons that prevent migration or withdrawal.
 - `git_donkey.scratch_persistence` supplies exclusive creation, validated
   reads and atomic replacement of TOML manifests.
 - `git_donkey.scratch_store` reads and writes task manifests, validates task
@@ -244,7 +245,7 @@ the canonical source for responsibilities and contract ownership:
   entries with classified task records. It also classifies immediate children
   for the flat inventory command.
 - `git_donkey.scratch_inspect` classifies and fingerprints trees and records
-  Git state without removing files.
+  Git state. It returns typed observations for review and rendering.
 - `git_donkey.scratch_process` checks Linux process directories, descriptors,
   file-backed mappings and inotify watches. It reports inaccessible same-user
   processes as blockers unless their PIDs were manually reviewed.

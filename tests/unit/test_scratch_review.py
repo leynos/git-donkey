@@ -26,12 +26,12 @@ from git_donkey import (
     scratch_leases,
     scratch_observability,
     scratch_remove,
+    scratch_render,
 )
+from git_donkey.scratch_blockers import Blocker, BlockerKind
 from git_donkey.scratch_inspect import Inspection
 from git_donkey.scratch_inventory import scan
 from git_donkey.scratch_policy import (
-    Blocker,
-    BlockerKind,
     Category,
     Metadata,
     Retention,
@@ -117,7 +117,7 @@ def test_recovery_receipt(tmp_path: Path, review: Review[Path, Inspection]) -> N
     with pytest.raises(RecoveryAuthorizationError):
         review.remove(task, token, authorize_recovery=False)
     receipt = review.remove(task, token, authorize_recovery=True)
-    assert not task.resolve_path().exists(), "Remove exactly the authorized task"
+    assert not task.verify_path().exists(), "Remove exactly the authorized task"
     assert [entry.identifier for entry in receipt.retained.tasks] == [
         other.identifier
     ], "Report retained tasks"
@@ -131,14 +131,18 @@ def test_late_write_survives(tmp_path: Path, review: Review[Path, Inspection]) -
     def race(path: Path) -> Inspection:
         """Simulate a writer just after the last inspection in place."""
         result = _observe(path)
-        if path == task.resolve_path():
+        if path == task.verify_path():
             (path / "late").write_bytes(b"valuable")
         return result
 
     review = dataclasses.replace(review, inspect=race)
-    with pytest.raises(ValueError, match="changed"):
+    with pytest.raises(scratch_remove.WithdrawalChangedError) as failure:
         review.remove(task, token, authorize_recovery=False)
-    assert (task.resolve_path() / "late").exists(), "Restore unreviewed data"
+    assert (
+        scratch_render._diagnostic(failure.value)["error"]
+        == "Task changed during withdrawal"
+    ), "Render a digest change without an empty list"
+    assert (task.verify_path() / "late").exists(), "Restore unreviewed data"
 
 
 @settings(max_examples=12, deadline=None)
@@ -160,12 +164,12 @@ def test_retirement_requires_current_token(payloads: list[bytes]) -> None:
         task = _task(Path(directory))
         for index, content in enumerate(payloads):
             stale = str(service.preview(task).token)
-            (task.resolve_path() / "data").write_bytes(bytes([index]) + content)
+            (task.verify_path() / "data").write_bytes(bytes([index]) + content)
             with pytest.raises(ValueError, match="changed"):
                 service.remove(task, stale, authorize_recovery=False)
         valid = str(service.preview(task).token)
         service.remove(task, valid, authorize_recovery=False)
-        assert not task.resolve_path().exists(), "The latest token should succeed"
+        assert not task.verify_path().exists(), "The latest token should succeed"
 
 
 def test_in_place_change_after_isolation(
@@ -173,14 +177,14 @@ def test_in_place_change_after_isolation(
 ) -> None:
     """Preserve even a same-size edit after the quarantine inspection."""
     task = _task(tmp_path)
-    payload = task.resolve_path() / "data"
+    payload = task.verify_path() / "data"
     payload.write_bytes(b"old")
     token = str(review.preview(task).token)
 
     def overwrite(path: Path) -> Inspection:
         """Change the same inode after the detached scan."""
         result = _observe(path)
-        if path != task.resolve_path():
+        if path != task.verify_path():
             (path / "data").write_bytes(b"new")
         return result
 
@@ -238,7 +242,7 @@ def test_expired_lease(
     monkeypatch.setattr(scratch_remove, "check_lease", expire)
     review.remove(task, token, authorize_recovery=False)
     assert expired, "Exercise lease loss before unlink"
-    assert not task.resolve_path().exists(), "Complete the reviewed withdrawal"
+    assert not task.verify_path().exists(), "Complete the reviewed withdrawal"
 
 
 def test_lost_lease(tmp_path: Path) -> None:
@@ -253,7 +257,7 @@ def test_lost_lease(tmp_path: Path) -> None:
 def test_linked_payload(tmp_path: Path, review: Review[Path, Inspection]) -> None:
     """A hard link must not expose permission changes outside the task."""
     task = _task(tmp_path)
-    path = task.resolve_path() / "data"
+    path = task.verify_path() / "data"
     path.touch()
     (path.parent / "alias").hardlink_to(path)
     token = str(review.preview(task).token)
@@ -270,7 +274,7 @@ def test_rollback_events(
 ) -> None:
     """Failure leaves the task writable and records only bounded outcomes."""
     task = _task(tmp_path)
-    manifest = task.resolve_path() / "scratch.toml"
+    manifest = task.verify_path() / "scratch.toml"
     before = manifest.stat().st_mode
     token = str(review.preview(task).token)
     caplog.set_level(logging.INFO)
@@ -333,13 +337,13 @@ def test_inventory_read_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
 def test_substitution(tmp_path: Path, review: Review[Path, Inspection]) -> None:
     """An identical replacement after inspection must survive withdrawal."""
     task = _task(tmp_path)
-    (task.resolve_path() / "data").touch()
+    (task.verify_path() / "data").touch()
     token = str(review.preview(task).token)
 
     def swap(path: Path) -> Inspection:
         """Keep the original inode alive while installing a new file."""
         observed = _observe(path)
-        if path != task.resolve_path():
+        if path != task.verify_path():
             (path / "data").rename(path / "saved")
             (path / "data").touch()
         return observed
@@ -347,7 +351,7 @@ def test_substitution(tmp_path: Path, review: Review[Path, Inspection]) -> None:
     service = dataclasses.replace(review, inspect=swap)
     with pytest.raises(ValueError, match="changed"):
         service.remove(task, token, authorize_recovery=False)
-    assert (task.resolve_path() / "data").exists(), "Keep the replacement"
+    assert (task.verify_path() / "data").exists(), "Keep the replacement"
 
 
 @pytest.mark.parametrize("flag", [stat.S_ISUID, stat.S_ISGID])
@@ -356,7 +360,7 @@ def test_privileged_payload(
 ) -> None:
     """Never modify or remove a privileged payload."""
     task = _task(tmp_path)
-    payload = task.resolve_path() / "data"
+    payload = task.verify_path() / "data"
     payload.touch()
     payload.chmod(0o750 | flag)
     token = str(review.preview(task).token)
@@ -385,7 +389,7 @@ def test_memory_review() -> None:
             """Return an expired experiment."""
             return Retention(self.category, "session", _NOW, reproducible=False)
 
-        def resolve_path(self) -> str:
+        def verify_path(self) -> str:
             """Supply a logical address for the observation port."""
             return f"{self.root}:entry"
 
@@ -517,3 +521,16 @@ def test_withdraw_lost_lease(
     with pytest.raises(ValueError, match="writer"):
         review.remove(task, token, authorize_recovery=False)
     assert task.read()["purpose"] == "test", "Retain the task"
+
+
+def test_withdrawal_blocker(tmp_path: Path) -> None:
+    """A new dependency after isolation must reach the user through the renderer."""
+    current = Inspection(hazards=[Blocker(BlockerKind.PROCESS, "321")])
+    with pytest.raises(scratch_remove.WithdrawalChangedError) as failure:
+        scratch_remove._verify(tmp_path, current, Inspection(), lambda _: None)
+    assert failure.value.isolated == tmp_path, "Retain the isolated location"
+    assert failure.value.blockers == current.blockers, "Keep blocker details"
+    error = scratch_render._diagnostic(failure.value)
+    assert (
+        error["error"] == f"Task changed during withdrawal: Process 321 uses {tmp_path}"
+    ), "Report the observed process"

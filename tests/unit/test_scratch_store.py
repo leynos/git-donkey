@@ -22,9 +22,10 @@ from syrupy.assertion import SnapshotAssertion
 
 from git_donkey import scratch_persistence as persistence
 from git_donkey import scratch_store as store
+from git_donkey.scratch_blockers import Blocker, BlockerKind
 from git_donkey.scratch_inspect import Inspection
 from git_donkey.scratch_inventory import scan
-from git_donkey.scratch_policy import Blocker, BlockerKind, Category, Metadata
+from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_render import _diagnostic
 from git_donkey.scratch_token import confirmation
 
@@ -62,7 +63,7 @@ def test_redirected_category(task: store.Task) -> None:
     task.root.mkdir()
     (task.root / task.category.value).symlink_to(task.root.parent)
     with pytest.raises(ValueError, match="redirected"):
-        task.resolve_path()
+        task.verify_path()
 
 
 @pytest.mark.parametrize("relative", ["scratch.toml", "sidecar/child", "project", "."])
@@ -91,7 +92,7 @@ def test_migration_blockers(task: store.Task) -> None:
     assert failure.value.reasons == result.hazards, "Retain the typed observation"
     result.hazards.pop()
     store.create(candidate, _DETAILS, task.root.parent / "checkout", source)
-    assert (task.resolve_path() / source.name).is_dir(), "Move intact Git data"
+    assert (task.verify_path() / source.name).is_dir(), "Move intact Git data"
 
 
 def test_failed_promotion(task: store.Task) -> None:
@@ -200,11 +201,11 @@ def test_confirmation_identity(task: store.Task) -> None:
     """A matching digest alone cannot authorize a different sidecar."""
     twin = dataclasses.replace(task, root=task.root.parent / "another")
     assert task.identifier == twin.identifier, "Both have the same logical name"
-    assert confirmation(task.resolve_path(), "same") != confirmation(
-        twin.resolve_path(), "same"
+    assert confirmation(task.verify_path(), "same") != confirmation(
+        twin.verify_path(), "same"
     ), "Bind location"
-    assert confirmation(task.resolve_path(), "before") != confirmation(
-        task.resolve_path(), "after"
+    assert confirmation(task.verify_path(), "before") != confirmation(
+        task.verify_path(), "after"
     ), "Bind content"
 
 
@@ -251,7 +252,7 @@ def test_write_ports(task: store.Task) -> None:
     payload.touch()
     store.create(task, _DETAILS, task.root.parent / "repo", payload)
     store.update(task, _DETAILS, Category.EVIDENCE)
-    destination = dataclasses.replace(task, category=Category.EVIDENCE).resolve_path()
+    destination = dataclasses.replace(task, category=Category.EVIDENCE).verify_path()
     before = (destination / "scratch.toml").stat()
     scan(task.root, _NOW, functools.partial(store.Task, runtime=runtime))
     assert (destination / "scratch.toml").stat().st_mtime_ns == before.st_mtime_ns, (
@@ -259,8 +260,8 @@ def test_write_ports(task: store.Task) -> None:
     )
     assert locks == [task.root, task.root], "Lock only the two writes"
     assert moves == [
-        (payload, task.resolve_path() / payload.name),
-        (task.resolve_path(), destination),
+        (payload, task.verify_path() / payload.name),
+        (task.verify_path(), destination),
     ], "Move only the migration source and promoted directory"
 
 
@@ -277,7 +278,7 @@ def test_initial_manifest_port(task: store.Task) -> None:
         task, io=dataclasses.replace(task.io, install=install)
     )
     created = store.create(candidate, _DETAILS, task.root.parent)
-    assert writes == [candidate.resolve_path()], "Install once in the new directory"
+    assert writes == [candidate.verify_path()], "Install once in the new directory"
     assert candidate.read() == created, "Persist the reported manifest"
 
 
@@ -294,7 +295,7 @@ def test_exclusive_install_collision(task: store.Task) -> None:
     )
     with pytest.raises(FileExistsError):
         store.create(candidate, _DETAILS, task.root.parent)
-    assert (task.resolve_path() / "scratch.toml").read_text() == "competing writer", (
+    assert (task.verify_path() / "scratch.toml").read_text() == "competing writer", (
         "Preserve the other writer's file"
     )
 
@@ -314,13 +315,13 @@ def test_failed_migration(task: store.Task) -> None:
     with pytest.raises(PermissionError):
         store.create(candidate, _DETAILS, task.root.parent / "repo", source)
     assert source.exists(), "Keep the original payload"
-    assert not task.resolve_path().exists(), "Remove the incomplete task"
+    assert not task.verify_path().exists(), "Remove the incomplete task"
 
 
 def test_redirected_manifest(task: store.Task) -> None:
     """Reject an external manifest even when its contents are valid."""
     store.create(task, _DETAILS, task.root.parent)
-    manifest = task.resolve_path() / "scratch.toml"
+    manifest = task.verify_path() / "scratch.toml"
     outside = manifest.rename(task.root.parent / "external.toml")
     manifest.symlink_to(outside)
     with pytest.raises(ValueError, match="Refusing redirected path"):
@@ -338,7 +339,7 @@ def test_redirected_manifest(task: store.Task) -> None:
 def test_failed_replacement_cleanup(task: store.Task) -> None:
     """A failed write preserves the original and discards the temporary file."""
     store.create(task, _DETAILS, task.root.parent)
-    path = task.resolve_path()
+    path = task.verify_path()
     manifest = path / "scratch.toml"
     before = manifest.read_bytes()
     with (
@@ -361,7 +362,7 @@ def test_failed_exclusive_cleanup(task: store.Task) -> None:
         pytest.raises(OSError, match="write failed"),
     ):
         store.create(task, _DETAILS, task.root.parent)
-    assert not task.resolve_path().exists(), "Remove the partial manifest and directory"
+    assert not task.verify_path().exists(), "Remove the partial manifest and directory"
 
 
 @pytest.mark.parametrize("dangling", [True, False])

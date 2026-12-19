@@ -12,7 +12,7 @@ import os
 import re
 from pathlib import Path
 
-from git_donkey.scratch_policy import Blocker, BlockerKind
+from git_donkey.scratch_blockers import Blocker, BlockerKind
 
 _WATCH = re.compile(rb"inotify wd:\w+ ino:(\w+) sdev:(\w+) ")
 

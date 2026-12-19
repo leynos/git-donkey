@@ -14,17 +14,15 @@ import typing as typ
 from contextlib import contextmanager
 from pathlib import Path
 
+from git_donkey.scratch_blockers import Blocker, MoveBlockedError, check_blockers
 from git_donkey.scratch_manifest import Manifest, apply, retention
 from git_donkey.scratch_persistence import _MANIFEST, ManifestIO, _direct
 from git_donkey.scratch_policy import (
-    Blocker,
     Category,
     Metadata,
-    MoveBlockedError,
     Retention,
     Source,
     TaskId,
-    check_blockers,
     check_promotion,
     validate_source,
     validate_task,
@@ -155,7 +153,7 @@ class Task:
         """
         return TaskId(f"{self.category.value}/{self.name}")
 
-    def resolve_path(self) -> Path:
+    def verify_path(self) -> Path:
         """Check the task identifier and every path component.
 
         Returns
@@ -189,7 +187,7 @@ class Task:
         OSError
             If the manifest cannot be read.
         """
-        return self.io.read(self.resolve_path(), self.category)
+        return self.io.read(self.verify_path(), self.category)
 
     def retention(self) -> Retention:
         """Read the typed review facts for this item.
@@ -311,7 +309,7 @@ def update(
         )
         if task != target:
             check_promotion(task.category)
-        check_move(task.resolve_path(), task.runtime.inspect)
+        check_move(task.verify_path(), task.runtime.inspect)
         _promote(task, target, data)
         return data
 
@@ -327,7 +325,7 @@ def _prepare(destination: Path) -> Path:
 
 def _install(task: Task, data: Manifest, source: Path | None) -> None:
     """Roll back an incomplete task if its initial payload cannot move."""
-    path = _prepare(task.resolve_path())
+    path = _prepare(task.verify_path())
     path.mkdir(mode=0o700)
     try:
         task.io.install(path, data)
@@ -346,8 +344,8 @@ def _install(task: Task, data: Manifest, source: Path | None) -> None:
 
 def _promote(task: Task, target: Task, data: Manifest) -> None:
     """Restore the directory on any pre-installation failure."""
-    source = task.resolve_path()
-    destination = target.resolve_path()
+    source = task.verify_path()
+    destination = target.verify_path()
     if task != target:
         task.runtime.rename(source, _prepare(destination))
     try:

@@ -11,7 +11,7 @@ from unittest import mock
 import pytest
 
 from git_donkey import scratch_process as processes
-from git_donkey.scratch_policy import Blocker, BlockerKind
+from git_donkey.scratch_blockers import Blocker, BlockerKind
 
 
 def test_inotify_watch_matches_device_and_inode(tmp_path: Path) -> None:

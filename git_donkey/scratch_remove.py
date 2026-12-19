@@ -14,7 +14,6 @@ import typing as typ
 from os import unlink
 from pathlib import Path
 
-from git_donkey.scratch_inspect import explain
 from git_donkey.scratch_leases import (
     check_identity,
     check_lease,
@@ -24,7 +23,26 @@ from git_donkey.scratch_leases import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from git_donkey.scratch_blockers import Blocker
     from git_donkey.scratch_inspect import Inspection
+
+
+class WithdrawalChangedError(ValueError):
+    """Preserve evidence of a mismatch during the withdrawal recheck.
+
+    Attributes
+    ----------
+    isolated : Path
+        Quarantine path at the time of inspection.
+    blockers : list of Blocker
+        Observed dependencies, empty for a fingerprint change alone.
+    """
+
+    def __init__(self, isolated: Path, blockers: list[Blocker]) -> None:
+        """Keep the observation independent of subsequent rollback."""
+        super().__init__()
+        self.isolated = isolated
+        self.blockers = blockers.copy()
 
 
 def _unlink_reviewed(path: Path, current: Inspection, leases: dict[Path, int]) -> None:
@@ -66,6 +84,8 @@ def withdraw(
 
     Raises
     ------
+    WithdrawalChangedError
+        If inspection after isolation invalidates the review.
     ValueError
         If ownership, contents or identity changed.
     OSError
@@ -102,5 +122,4 @@ def _verify(
     """Require the isolated task to match the confirmed review."""
     if current.blockers or current.digest != reviewed.digest:
         event("mismatch")
-        msg = f"Task changed during withdrawal: {explain(isolated, current.blockers)}"
-        raise ValueError(msg)
+        raise WithdrawalChangedError(isolated, current.blockers)

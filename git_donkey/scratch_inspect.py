@@ -14,7 +14,7 @@ import stat
 from pathlib import Path
 
 from git_donkey import scratch_process
-from git_donkey.scratch_policy import Blocker, BlockerKind, git_blocker
+from git_donkey.scratch_blockers import Blocker, BlockerKind, git_blocker
 from git_donkey.scratch_review import Observation
 
 
@@ -230,38 +230,3 @@ def inspect_tree(root: Path, procfs: Path) -> tuple[Inspection, list[_GitEntry]]
 def _no_links(name: Path, flags: int) -> int:
     """Reject a symlink substituted between enumeration and opening a file."""
     return os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
-
-
-_MESSAGES = {
-    BlockerKind.WORKTREE: "Git worktree registration at {path}",
-    BlockerKind.PUBLICATION: "git: {path} needs publication and working-state review",
-    BlockerKind.UNSAFE: "Unsafe entry or mount at {path}",
-    BlockerKind.PROCFS: "Process inspection requires procfs",
-    BlockerKind.PROCESS: "Process {ref} uses {root}",
-    BlockerKind.INCOMPLETE: "Process inspection incomplete for PID {ref}",
-    BlockerKind.RETENTION: "{ref}",
-    BlockerKind.UNCLASSIFIED: "Unclassified paths in sidecar",
-}
-
-
-def explain(root: Path, reasons: list[Blocker]) -> list[str]:
-    """Render review evidence relative to the inspected location.
-
-    Parameters
-    ----------
-    root : Path
-        Inspected source or task directory.
-    reasons : list of Blocker
-        Observed dependencies and retention decisions.
-
-    Returns
-    -------
-    list of str
-        CLI diagnostics in observation order.
-    """
-    return [
-        _MESSAGES[item.kind].format(
-            root=root, ref=item.reference, path=root / item.reference
-        )
-        for item in reasons
-    ]

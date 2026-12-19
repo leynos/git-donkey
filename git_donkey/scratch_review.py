@@ -11,9 +11,8 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
+from git_donkey.scratch_blockers import Blocker, BlockerKind
 from git_donkey.scratch_policy import (
-    Blocker,
-    BlockerKind,
     Category,
     RetentionReason,
     TaskId,
@@ -84,7 +83,7 @@ class TaskReader[Location](typ.Protocol):
         """
         ...
 
-    def resolve_path(self) -> Location:
+    def verify_path(self) -> Location:
         """Return the verified task handle.
 
         Raises
@@ -254,7 +253,7 @@ class Review[Location, T: Observation]:
         """Collect read-only observations separately from authorization."""
         item = describe(task, self.now)
         inventory = self.inventory(task.root)
-        path = task.resolve_path()
+        path = task.verify_path()
         observation = self.inspect(path)
         report = _preview(
             item, inventory, observation, lambda digest: self.confirmation(path, digest)
@@ -318,7 +317,7 @@ class Review[Location, T: Observation]:
             self._authorize(
                 task, report, confirm, authorize_recovery=authorize_recovery
             )
-            self.withdraw(task.resolve_path(), observation, self.inspect)
+            self.withdraw(task.verify_path(), observation, self.inspect)
             remaining = self.inventory(task.root)
         self.event(task.category, "removed")
         return Receipt(report.identifier, report.size, report, remaining)

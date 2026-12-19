@@ -21,12 +21,12 @@ from pathlib import Path
 from cyclopts import App, Parameter
 from git import GitError, Repo
 
-from git_donkey.scratch_inspect import Inspection, explain
+from git_donkey.scratch_inspect import Inspection
 from git_donkey.scratch_inventory import Reader, list_entries
 from git_donkey.scratch_inventory import scan as _scan
 from git_donkey.scratch_observability import _event, _inspect, _withdraw
 from git_donkey.scratch_policy import Category, Metadata
-from git_donkey.scratch_render import _diagnostic, _project, _report
+from git_donkey.scratch_render import _diagnostic, _project, _refusal, _report
 from git_donkey.scratch_review import ConfirmationError, Inventory, Review
 from git_donkey.scratch_store import (
     Runtime,
@@ -214,7 +214,7 @@ class _Commands:
         """Create a task with --purpose and report expiry (default 48 hours)."""
         item = Task(_root(root, self.locate), category, task, _runtime(self.inputs()))
         manifest = create(item, options.edits(), self.locate())
-        print(json.dumps(_report(item, item.resolve_path(), manifest)))
+        print(json.dumps(_report(item, item.verify_path(), manifest)))
 
     def _migrate(
         self,
@@ -232,7 +232,7 @@ class _Commands:
             _runtime(self.inputs(), options.reviewed_pid),
         )
         manifest = create(item, options.edits(), self.locate(), source.absolute())
-        print(json.dumps(_report(item, item.resolve_path(), manifest)))
+        print(json.dumps(_report(item, item.verify_path(), manifest)))
 
     def _update(
         self,
@@ -250,7 +250,7 @@ class _Commands:
         )
         manifest = update(item, options.edits(), options.to)
         target = dataclasses.replace(item, category=options.to or category)
-        print(json.dumps(_report(target, target.resolve_path(), manifest)))
+        print(json.dumps(_report(target, target.verify_path(), manifest)))
 
     def _audit(self, *, root: Path | None = None) -> None:
         """Inventory task retention and report all unclassified items."""
@@ -288,7 +288,7 @@ class _Commands:
                     item, options.confirm, authorize_recovery=options.authorize_recovery
                 )
             except ConfirmationError as exc:
-                msg = ": ".join([str(exc), *explain(item.resolve_path(), exc.blockers)])
+                msg = _refusal(item.verify_path(), exc)
                 raise ValueError(msg) from exc
         print(
             json.dumps(

@@ -10,10 +10,55 @@ from pathlib import Path
 
 from git import GitError
 
-from git_donkey.scratch_inspect import explain
+from git_donkey.scratch_blockers import Blocker, BlockerKind
 from git_donkey.scratch_manifest import Manifest
-from git_donkey.scratch_review import RecoveryAuthorizationError
+from git_donkey.scratch_remove import WithdrawalChangedError
+from git_donkey.scratch_review import ConfirmationError, RecoveryAuthorizationError
 from git_donkey.scratch_store import MoveRefusedError, Task
+
+_MESSAGES = {
+    BlockerKind.WORKTREE: "Git worktree registration at {path}",
+    BlockerKind.PUBLICATION: "git: {path} needs publication and working-state review",
+    BlockerKind.UNSAFE: "Unsafe entry or mount at {path}",
+    BlockerKind.PROCFS: "Process inspection requires procfs",
+    BlockerKind.PROCESS: "Process {ref} uses {root}",
+    BlockerKind.INCOMPLETE: "Process inspection incomplete for PID {ref}",
+    BlockerKind.RETENTION: "{ref}",
+    BlockerKind.UNCLASSIFIED: "Unclassified paths in sidecar",
+}
+
+
+def explain(root: Path, reasons: list[Blocker]) -> list[str]:
+    """Render review evidence relative to the inspected location.
+
+    Parameters
+    ----------
+    root : Path
+        Inspected source or task directory.
+    reasons : list of Blocker
+        Observed dependencies and retention decisions.
+
+    Returns
+    -------
+    list of str
+        CLI diagnostics in observation order.
+    """
+    return [
+        _MESSAGES[item.kind].format(
+            root=root, ref=item.reference, path=root / item.reference
+        )
+        for item in reasons
+    ]
+
+
+def _refusal(location: Path, error: ConfirmationError | WithdrawalChangedError) -> str:
+    """Append observed causes only when a refusal includes evidence."""
+    label = (
+        "Task changed during withdrawal"
+        if isinstance(error, WithdrawalChangedError)
+        else str(error)
+    )
+    return ": ".join([label, *explain(location, error.blockers)])
 
 
 def _report(item: Task, path: Path, data: Manifest) -> dict[str, object]:
@@ -72,6 +117,8 @@ def _diagnostic(exc: Exception) -> dict[str, str]:
     match exc:
         case RecoveryAuthorizationError():
             message = "Recovery removal requires --authorize-recovery"
+        case WithdrawalChangedError():
+            message = _refusal(exc.isolated, exc)
         case MoveRefusedError():
             message = ", ".join(explain(exc.source, exc.reasons))
         case _:
