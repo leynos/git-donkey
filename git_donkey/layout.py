@@ -41,7 +41,7 @@ from __future__ import annotations
 import dataclasses
 import enum
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 from git import GitCommandError, Repo
@@ -99,8 +99,12 @@ def _remote_name(url: str) -> str:
         path = urlsplit(url).path if "://" in url else re.sub(r"^[^/:]+:", "", url)
     except ValueError:
         return ""
-    name = path.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
-    if name in {".", ".."} or re.search(r"[\\\x00-\x1f]", name):
+    # PurePosixPath normalises a terminal dot to its parent.
+    if re.search(r"(?:^|/)\./*$", path):
+        return ""
+    component = PurePosixPath(path)
+    name = component.stem if component.suffix == ".git" else component.name
+    if name in {".", "..", ".git"} or re.search(r"[\\\x00-\x1f]", name):
         return ""
     return name
 

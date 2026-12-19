@@ -40,7 +40,8 @@ When a remote is configured, the command fetches the first configured remote
 before resolving an explicit base; a ref belonging to another configured
 remote is resolved as that fetch left it. A bare repository without remotes
 uses its local ``HEAD`` as the default base, or the supplied explicit base,
-without fetching. Pull options have no effect without a remote.
+without fetching. Without a remote, ``--pull-rebase`` and ``--pull-ff``
+exit with status 2 before creating a worktree. ``--no-pull`` still succeeds.
 Reuse an existing local or remote branch rather than create it again.
 
 An explicit base is interpreted in this order: a fully qualified ``refs/``

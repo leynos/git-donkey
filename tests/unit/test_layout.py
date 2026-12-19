@@ -394,7 +394,16 @@ def test_bare_remote_name(url: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "url", ["", "https://user@host", "ssh://host/..", "git@host:", "https://[broken"]
+    "url",
+    [
+        "",
+        "https://user@host",
+        "ssh://host/..",
+        "ssh://host/group/.git",
+        "ssh://host/group/.",
+        "git@host:",
+        "https://[broken",
+    ],
 )
 def test_unavailable_remote_name(url: str) -> None:
     """An unusable URL cannot contribute a host or parent traversal."""

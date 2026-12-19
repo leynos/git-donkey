@@ -458,7 +458,9 @@ def _choose_base(
     if context.remote:
         trunk, base = _fetch_remote_default_ref(context)
         return trunk, base, "implicit_remote_default"
-    return "", context.repo_home.head.reference.path, "implicit_local_default"
+    head = context.repo_home.head
+    base = head.commit.hexsha if head.is_detached else head.reference.path
+    return "", base, "implicit_local_default"
 
 
 def run_git_donkey(

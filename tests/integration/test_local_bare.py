@@ -43,3 +43,18 @@ def test_reject_remote_pull(local_bare: Repo) -> None:
     with pytest.raises(SystemExit, match="2"):
         donkey.run_git_donkey("topic", options=donkey._PullOptions(pull_ff=True))
     assert "topic" not in local_bare.heads, "Fail before creating a branch"
+
+
+def test_detached_anchor(local_bare: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A linked caller can branch from the detached anchor's own commit."""
+    caller = Path(local_bare.git_dir).parent / "caller"
+    local_bare.git.worktree("add", "-b", "caller", str(caller), "HEAD")
+    tip = local_bare.head.commit.hexsha
+    local_bare.git.update_ref("--no-deref", "HEAD", tip)
+    with Repo(caller) as worktree:
+        other = worktree.index.commit("Advance only the caller")
+        assert other.hexsha != tip, "Distinguish the caller from the anchor"
+    monkeypatch.chdir(caller)
+    assert local_bare.head.is_detached, "Exercise the detached anchor"
+    assert donkey.run_git_donkey("child") == 0, "Branch from the anchor"
+    assert local_bare.heads.child.commit.hexsha == tip, "Use the detached commit"

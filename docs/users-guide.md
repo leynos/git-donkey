@@ -198,7 +198,10 @@ directories a session manager maintains.
 
 A bare repository with no remotes can still create a worktree from its local
 `HEAD`, or from an explicit base. In that case `git donkey` does not fetch or
-offer pulls. Bare repositories with a remote keep the fetch-refspec check below.
+offer pulls. Explicit pull requests via `--pull-ff` or `--pull-rebase` exit
+with status 2. A linked checkout can use the bare repository's detached `HEAD`
+commit as its default base. Bare repositories with a remote keep the
+fetch-refspec check below.
 
 Set `donkey.worktreesRoot` to choose a different directory in either kind of
 repository. A relative value is resolved against the main worktree, or against
