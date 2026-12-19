@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 import tomli_w
-from git import Repo
+from git import GitError, Repo
 
 from git_donkey import scratch
 from git_donkey.scratch import main
@@ -40,24 +40,24 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _run(capsys: pytest.CaptureFixture[str], *args: str) -> dict[str, typ.Any]:
     """Parse the single machine-readable result."""
     main(list(args))
-    return json.loads(capsys.readouterr().out)
+    streams = capsys.readouterr()
+    assert not streams.err, "No error stream on success"
+    result = json.loads(streams.out)
+    assert streams.out == json.dumps(result) + "\n", "Emit exactly one JSON line"
+    return result
 
 
-def _refuse(capsys: pytest.CaptureFixture[str], reason: str, *args: str) -> None:
+def _refuse(
+    capsys: pytest.CaptureFixture[str], reason: str, *args: str, kind: str = "refusal"
+) -> None:
     """Distinguish workflow refusals from parser failures and missing arguments."""
     with pytest.raises(SystemExit) as failure:
         main(list(args))
     assert failure.value.code == 1, "The workflow must reject the request"
     result = capsys.readouterr()
     assert not result.out, "No success report should accompany an error"
-    assert json.loads(result.err)["error_kind"] in {
-        "refusal",
-        "io",
-        "git",
-        "overflow",
-    }, "Bounded error category"
-    error = json.loads(result.err)["error"]
-    assert reason in error.casefold(), f"Expected a {reason} error, got {error}"
+    expected = {"error": reason, "error_kind": kind}
+    assert result.err == json.dumps(expected) + "\n", "Complete failure diagnostic"
 
 
 def test_creation_and_promotion(
@@ -69,6 +69,17 @@ def test_creation_and_promotion(
     )
     path = checkout / "experiments/demo"
     data = tomllib.loads((path / "scratch.toml").read_text())
+    expected = {
+        "sidecar": str(checkout),
+        "category": "experiments",
+        "path": str(path),
+        "manifest": str(path / "scratch.toml"),
+        "retention": "experiment",
+        "expires_at": data["expires_at"],
+    }
+    assert result == expected, (
+        "Report the installed manifest and absolute task location"
+    )
     expiry = dt.datetime.fromisoformat(result["expires_at"])
     assert expiry - dt.datetime.fromisoformat(data["created_at"]) == dt.timedelta(
         days=2
@@ -91,7 +102,7 @@ def test_creation_and_promotion(
     review = _run(capsys, "clean", "recovery", "demo")
     _refuse(
         capsys,
-        "--authorize-recovery",
+        "Recovery removal requires --authorize-recovery",
         "clean",
         "recovery",
         "demo",
@@ -130,7 +141,9 @@ def test_preview_is_bound_to_contents(
     preview = _run(capsys, *args)
     task = checkout / "cache/demo"
     (task / "extra").touch()
-    _refuse(capsys, "changed", *args, "--confirm", preview["token"])
+    _refuse(
+        capsys, "Blocked or changed candidate: []", *args, "--confirm", preview["token"]
+    )
     (checkout / "loose").touch()
     assert _run(capsys, "audit")["unclassified"], "loose data must be visible"
     assert not _run(capsys, *args)["token"], "loose data blocks authorization"
@@ -157,7 +170,15 @@ def test_refuse_redirected_category(
     """Do not write a manifest through a symlink."""
     checkout.mkdir()
     (checkout / "active").symlink_to(checkout.parent)
-    _refuse(capsys, "redirected", "create", "active", "escape", "--purpose", "test")
+    _refuse(
+        capsys,
+        f"Refusing redirected path {checkout / 'active/escape'}",
+        "create",
+        "active",
+        "escape",
+        "--purpose",
+        "test",
+    )
     assert not (checkout.parent / "escape").exists(), (
         "category must stay inside the sidecar"
     )
@@ -172,14 +193,20 @@ def test_unexpired_experiment(
     review = _run(capsys, *args)
     assert review["token"] is None, "A live experiment cannot be released"
     assert "unexpired" in review["blockers"], "The preview must explain retention"
-    _refuse(capsys, "unexpired", *args, "--confirm", "unreviewed")
+    _refuse(
+        capsys,
+        "Blocked or changed candidate: ['unexpired']",
+        *args,
+        "--confirm",
+        "unreviewed",
+    )
     assert (checkout / "experiments/live").is_dir(), "Keep the live experiment"
 
 
 def test_unique_cache_data(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Even immediately expired caches require reproducibility at creation."""
     args = ["create", "cache", "unique", "--purpose", "test", "--hours", "0"]
-    _refuse(capsys, "reproducible", *args, "--no-reproducible")
+    _refuse(capsys, "Cache data must be reproducible", *args, "--no-reproducible")
     task = checkout / "cache/unique"
     assert not task.exists(), "Invalid cache creation must fail before writing"
     _run(capsys, *args, "--reproducible")
@@ -189,7 +216,7 @@ def test_unique_cache_data(checkout: Path, capsys: pytest.CaptureFixture[str]) -
     manifest.write_text(tomli_w.dumps(data))
     audit = _run(capsys, "audit")
     assert str(task) in audit["unclassified"], "Reject externally corrupted caches"
-    _refuse(capsys, "reproducible", "clean", "cache", "unique")
+    _refuse(capsys, "Cache data must be reproducible", "clean", "cache", "unique")
     assert manifest.exists(), "Do not remove the invalid cache"
 
 
@@ -205,7 +232,15 @@ def test_recovery_downgrade(checkout: Path, capsys: pytest.CaptureFixture[str]) 
         "--verification",
         "verified refs",
     )
-    _refuse(capsys, "recovery", "update", "recovery", "bundle", "--to", "experiments")
+    _refuse(
+        capsys,
+        "Cannot downgrade recovery retention",
+        "update",
+        "recovery",
+        "bundle",
+        "--to",
+        "experiments",
+    )
     assert (checkout / "recovery/bundle/scratch.toml").is_file(), (
         "Keep recovery retention"
     )
@@ -221,7 +256,14 @@ def test_migration_with_symlink(
     link = source / "link"
     link.symlink_to(checkout.parent)
     _refuse(
-        capsys, "link", "migrate", "evidence", "gate", str(source), "--purpose", "test"
+        capsys,
+        str([f"Unsafe entry or mount at {link}"]),
+        "migrate",
+        "evidence",
+        "gate",
+        str(source),
+        "--purpose",
+        "test",
     )
     assert link.is_symlink(), "Keep the blocked source intact"
     assert not (checkout / "evidence/gate").exists(), "Do not create a partial task"
@@ -245,7 +287,11 @@ def test_protected_migration_sources(
     }[reason]
     _refuse(
         capsys,
-        reason,
+        {
+            "checkout": "Cannot migrate the checkout or a parent",
+            "manifest": "Cannot migrate an existing manifest",
+            "sidecar": "Cannot migrate from or around the sidecar",
+        }[reason],
         "migrate",
         "evidence",
         "gate",
@@ -263,7 +309,7 @@ def test_negative_lifetime(checkout: Path, capsys: pytest.CaptureFixture[str]) -
     """Reject negative lifetimes before allocating the task."""
     _refuse(
         capsys,
-        "negative",
+        "Lifetime cannot be negative",
         "create",
         "active",
         "demo",
@@ -290,19 +336,17 @@ def test_edit_preserves_expiry(
 
 def test_overflow(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Distinguish an out-of-range lifetime from malformed input."""
-    with pytest.raises(SystemExit) as failure:
-        main([
-            "create",
-            "experiments",
-            "overflow",
-            "--purpose",
-            "test",
-            "--hours",
-            str(10**15),
-        ])
-    assert failure.value.code == 1, "Report a command failure"
-    assert json.loads(capsys.readouterr().err)["error_kind"] == "overflow", (
-        "Identify overflow"
+    _refuse(
+        capsys,
+        "Python int too large to convert to C int",
+        "create",
+        "experiments",
+        "overflow",
+        "--purpose",
+        "test",
+        "--hours",
+        str(10**15),
+        kind="overflow",
     )
     assert not checkout.exists(), "Fail before creating the sidecar"
 
@@ -368,7 +412,7 @@ def test_identity_projection(
     )
     _refuse(
         capsys,
-        "changed",
+        "Blocked or changed candidate: []",
         "clean",
         *args,
         "--root",
@@ -378,3 +422,32 @@ def test_identity_projection(
     )
     result = _run(capsys, "clean", *args, "--confirm", preview["token"])
     assert result["removed"] == preview["path"], "Identify the confirmed deletion"
+
+
+@pytest.mark.parametrize(
+    ("failure", "kind"),
+    [(PermissionError("read denied"), "io"), (GitError("checkout unavailable"), "git")],
+)
+def test_failure_stream(
+    failure: Exception,
+    kind: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Classify operational errors separately from policy refusals."""
+
+    def fail() -> typ.Never:
+        """Fail at checkout discovery before any side effects."""
+        raise failure
+
+    monkeypatch.setattr(scratch, "_checkout", fail)
+    _refuse(capsys, str(failure), "audit", kind=kind)
+
+
+def test_missing_procfs(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Fail closed when the process table is unavailable."""
+    (checkout.parent / "proc/self/fd").rmdir()
+    _run(capsys, "create", "experiments", "test", "--purpose", "test", "--hours", "0")
+    review = _run(capsys, "clean", "experiments", "test")
+    assert review["token"] is None, "A missing probe cannot authorise cleanup"
+    assert review["blockers"] == ["Process inspection requires procfs"], review

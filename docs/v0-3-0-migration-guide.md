@@ -43,7 +43,8 @@ After confirming that the owner has finished, no unique work remains, and no
 active process or review depends on the data, repeat the command with
 `--confirm TOKEN`. Recovery data additionally requires `--authorize-recovery`.
 Git repositories are retained for manual review, and process inspection is
-best-effort. The tool does not stop processes.
+best-effort. The tool does not stop processes. Stop all writers before running
+`migrate` or `clean`, and keep them stopped until each command finishes.
 
 A permission error while inspecting a same-user process blocks `migrate`,
 `update` and `clean`. After manually checking that an inaccessible process is

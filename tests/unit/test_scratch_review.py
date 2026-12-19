@@ -193,6 +193,9 @@ def test_expired_lease(
 
     def expire(path: Path, leases: dict[Path, int]) -> None:
         """Simulate a delayed unlink after the kernel released the lease."""
+        assert fcntl.fcntl(leases[path], fcntl.F_GETLEASE) == fcntl.F_RDLCK, (
+            "Lease held at final guard"
+        )
         original(path, leases)
         fcntl.fcntl(leases[path], fcntl.F_SETLEASE, fcntl.F_UNLCK)
         assert not path.stat().st_mode & 0o222, "Writers must remain excluded"
@@ -401,3 +404,66 @@ def test_mode_restore(tmp_path: Path) -> None:
         assert payload in leases, "Hold the descriptor until exit"
         assert not payload.stat().st_mode & 0o222, "Prevent writes"
     assert stat.S_IMODE(payload.stat().st_mode) == original, "Restore retained file"
+
+
+def test_lease_identity_mismatch(tmp_path: Path) -> None:
+    """A replacement with identical bytes cannot borrow the reviewed identity."""
+    path = tmp_path / "data"
+    path.touch()
+    observed = _observe(tmp_path)
+    path.rename(tmp_path / "original")
+    path.touch()
+    with (
+        pytest.raises(ValueError, match="changed during removal"),
+        scratch_leases.make_read_only_and_lease(observed),
+    ):
+        pytest.fail("A replacement inode cannot acquire the reviewed lease")
+
+
+def test_digest_checked_under_lease(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Detect a stale digest during the leased verification step."""
+    path = tmp_path / "data"
+    path.touch()
+    observed = _observe(tmp_path)
+    acquire = scratch_leases._acquire_read_lease
+    path.write_bytes(b"edited")
+    leased = []
+
+    def change(fd: int) -> None:
+        """Observe the lease immediately before digest verification."""
+        acquire(fd)
+        assert fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_RDLCK, "Hold read lease"
+        leased.append(fd)
+
+    monkeypatch.setattr(scratch_leases, "_acquire_read_lease", change)
+    with (
+        pytest.raises(ValueError, match="changed after isolation"),
+        scratch_leases.make_read_only_and_lease(observed),
+    ):
+        pytest.fail("Recheck under lease")
+    assert leased, "Acquire the lease before checking contents"
+
+
+def test_withdraw_lost_lease(
+    tmp_path: Path, review: Review[Inspection], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refuse removal if a lease is lost before the final guard."""
+    task = _task(tmp_path)
+    token = str(review.preview(task).token)
+    original = scratch_remove.check_lease
+
+    def release(path: Path, leases: dict[Path, int]) -> None:
+        """Force the kernel lease to drop before testing it."""
+        fd = leases[path]
+        assert fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_RDLCK, (
+            "Acquire before unlink"
+        )
+        fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_UNLCK)
+        original(path, leases)
+
+    monkeypatch.setattr(scratch_remove, "check_lease", release)
+    with pytest.raises(ValueError, match="writer"):
+        review.remove(task, token, authorize_recovery=False)
+    assert task.read()["purpose"] == "test", "Retain the task"

@@ -88,3 +88,24 @@ def test_permission_gap(
     assert not list(processes.users(*args, processes.Scope(os.getuid(), (321,)))), (
         target
     )
+
+
+def test_external_hard_link(tmp_path: Path) -> None:
+    """Find a source opened under another name without a memory mapping."""
+    source = tmp_path / "source"
+    source.touch()
+    alias = tmp_path / "alias"
+    alias.hardlink_to(source)
+    info = source.stat()
+    identities = {(info.st_dev, info.st_ino)}
+    with alias.open("rb"):
+        users = processes.users(
+            source, identities, Path("/proc"), processes.Scope(os.getuid())
+        )
+        assert f"Process {os.getpid()} uses {source}" in users, "Match file identity"
+
+
+def test_no_procfs(tmp_path: Path) -> None:
+    """Absence of the process table blocks confirmation."""
+    users = processes.users(tmp_path, set(), tmp_path, processes.Scope(os.getuid()))
+    assert list(users) == ["Process inspection requires procfs"], "Require procfs"
