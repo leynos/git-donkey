@@ -9,6 +9,7 @@ import contextlib
 import dataclasses
 import datetime as dt
 import fcntl
+import functools
 import os
 import tempfile
 from pathlib import Path
@@ -244,7 +245,7 @@ def test_write_ports(task: store.Task) -> None:
     store.update(task, _DETAILS, Category.EVIDENCE)
     destination = dataclasses.replace(task, category=Category.EVIDENCE).resolve_path()
     before = (destination / "scratch.toml").stat()
-    scan(task.root, runtime)
+    scan(task.root, _NOW, functools.partial(store.Task, runtime=runtime))
     assert (destination / "scratch.toml").stat().st_mtime_ns == before.st_mtime_ns, (
         "Scan preserves the manifest"
     )
@@ -253,3 +254,56 @@ def test_write_ports(task: store.Task) -> None:
         (payload, task.resolve_path() / payload.name),
         (task.resolve_path(), destination),
     ], "Move only the migration source and promoted directory"
+
+
+def test_initial_manifest_port(task: store.Task) -> None:
+    """Only the exclusive installation port receives a new manifest."""
+    writes: list[Path] = []
+
+    def install(path: Path, data: store.Manifest) -> None:
+        """Record the directory and persist the supplied manifest."""
+        writes.append(path)
+        task.io.install(path, data)
+
+    candidate = dataclasses.replace(
+        task, io=dataclasses.replace(task.io, install=install)
+    )
+    created = store.create(candidate, _DETAILS, task.root.parent)
+    assert writes == [candidate.resolve_path()], "Install once in the new directory"
+    assert candidate.read() == created, "Persist the reported manifest"
+
+
+def test_exclusive_install_collision(task: store.Task) -> None:
+    """A competing manifest is never overwritten or removed during rollback."""
+
+    def compete(path: Path, data: store.Manifest) -> None:
+        """Create a file between directory creation and exclusive installation."""
+        (path / "scratch.toml").write_text("competing writer")
+        task.io.install(path, data)
+
+    candidate = dataclasses.replace(
+        task, io=dataclasses.replace(task.io, install=compete)
+    )
+    with pytest.raises(FileExistsError):
+        store.create(candidate, _DETAILS, task.root.parent)
+    assert (task.resolve_path() / "scratch.toml").read_text() == "competing writer", (
+        "Preserve the other writer's file"
+    )
+
+
+def test_failed_migration(task: store.Task) -> None:
+    """An unavailable rename leaves only the original source."""
+
+    def refuse(_source: Path, _destination: Path) -> None:
+        """Refuse the move after the manifest has been installed."""
+        raise PermissionError
+
+    source = task.root.parent / "payload"
+    source.touch()
+    candidate = dataclasses.replace(
+        task, runtime=dataclasses.replace(task.runtime, rename=refuse)
+    )
+    with pytest.raises(PermissionError):
+        store.create(candidate, _DETAILS, task.root.parent / "repo", source)
+    assert source.exists(), "Keep the original payload"
+    assert not task.resolve_path().exists(), "Remove the incomplete task"

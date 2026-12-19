@@ -4,23 +4,29 @@ Unknown or malformed entries block removal. Filesystem failures propagate
 to the command boundary so they cannot be mistaken for an empty inventory.
 """
 
+import collections.abc as cabc
+import datetime as dt
 from pathlib import Path
 
 from git_donkey.scratch_inspect import classify
 from git_donkey.scratch_policy import Category, UnknownEntry
-from git_donkey.scratch_review import Inventory, describe
-from git_donkey.scratch_store import Runtime, Task, validated_root
+from git_donkey.scratch_review import Inventory, TaskReader, describe
+from git_donkey.scratch_store import validated_root
+
+type Reader = cabc.Callable[[Path, Category, str], TaskReader[Path]]
 
 
-def scan(root: Path, runtime: Runtime) -> Inventory:
+def scan(root: Path, now: dt.datetime, reader: Reader) -> Inventory:
     """Inventory the direct children of each real category directory.
 
     Parameters
     ----------
     root : Path
         Absolute sidecar directory.
-    runtime : Runtime
-        Observation time and task dependencies.
+    now : datetime.datetime
+        Observation time in UTC.
+    reader : Reader
+        Open a read-only task handle for a root, category and name.
 
     Returns
     -------
@@ -39,18 +45,18 @@ def scan(root: Path, runtime: Runtime) -> Inventory:
         if path.name == "README.md" and path.is_file(follow_symlinks=False):
             continue
         if path.name in Category and path.is_dir(follow_symlinks=False):
-            _category(result, path, runtime)
+            _category(result, path, now, reader)
         else:
             result.unclassified.append(UnknownEntry(path.name))
     return result
 
 
-def _category(result: Inventory, path: Path, runtime: Runtime) -> None:
+def _category(result: Inventory, path: Path, now: dt.datetime, reader: Reader) -> None:
     """Treat every malformed child as unclassified."""
     for child in sorted(path.iterdir()):
         try:
-            task = Task(path.parent, Category(path.name), child.name, runtime)
-            result.tasks.append(describe(task, runtime.now))
+            task = reader(path.parent, Category(path.name), child.name)
+            result.tasks.append(describe(task, now))
         except ValueError:
             result.unclassified.append(UnknownEntry(f"{path.name}/{child.name}"))
 
