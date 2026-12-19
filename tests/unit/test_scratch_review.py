@@ -8,6 +8,7 @@ import contextlib
 import dataclasses
 import datetime as dt
 import fcntl
+import functools
 import hashlib
 import logging
 import os
@@ -78,7 +79,9 @@ def _task(root: Path, category: Category = Category.EXPERIMENTS) -> Task:
 def review() -> Review[Path, Inspection]:
     """Use production inventory, locking and withdrawal."""
     return Review(
-        lambda path: scan(path, Runtime(_NOW, "test", _observe)),
+        lambda path: scan(
+            path, _NOW, functools.partial(Task, runtime=Runtime(_NOW, "test", _observe))
+        ),
         _NOW,
         _observe,
         locked,
@@ -98,7 +101,7 @@ def test_scan_and_preview_preserve_loose_items(
     (tmp_path / "alias").symlink_to(tmp_path / "unknown")
     (tmp_path / "active/broken").mkdir(parents=True)
     before = _observe(tmp_path)
-    inventory = scan(tmp_path, task.runtime)
+    inventory = scan(tmp_path, _NOW, functools.partial(Task, runtime=task.runtime))
     assert set(inventory.unclassified) == {
         UnknownEntry(name) for name in ("unknown", "alias", "active/broken")
     }, "Reject redirected, unknown and malformed items"
@@ -143,7 +146,9 @@ def test_late_write_survives(tmp_path: Path, review: Review[Path, Inspection]) -
 def test_retirement_requires_current_token(payloads: list[bytes]) -> None:
     """Every mutation invalidates the previous review, including same-size edits."""
     service = Review(
-        lambda path: scan(path, Runtime(_NOW, "test", _observe)),
+        lambda path: scan(
+            path, _NOW, functools.partial(Task, runtime=Runtime(_NOW, "test", _observe))
+        ),
         _NOW,
         _observe,
         locked,
@@ -322,7 +327,7 @@ def test_inventory_read_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr(Task, "read", fail)
     with pytest.raises(PermissionError):
-        scan(tmp_path, task.runtime)
+        scan(tmp_path, _NOW, functools.partial(Task, runtime=task.runtime))
 
 
 def test_substitution(tmp_path: Path, review: Review[Path, Inspection]) -> None:

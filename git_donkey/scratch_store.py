@@ -132,6 +132,18 @@ def _read(path: Path, category: Category) -> Manifest:
     return validate_manifest(data, category)
 
 
+def _exclusive(path: Path, data: Manifest) -> None:
+    """Remove only a partial manifest that this call created."""
+    manifest = path / _MANIFEST
+    stream = manifest.open("xb")
+    try:
+        with stream:
+            tomli_w.dump(data, stream)
+    except (OSError, ValueError):
+        manifest.unlink(missing_ok=True)
+        raise
+
+
 def _replace(path: Path, data: Manifest) -> None:
     """Make the atomic replacement the last fallible installation step."""
     pending = None
@@ -156,10 +168,13 @@ class ManifestIO:
         Load and validate a task by directory and category.
     replace : callable
         Atomically install an updated manifest at a task directory.
+    install : callable
+        Create a new manifest exclusively and remove partial writes.
     """
 
     read: cabc.Callable[[Path, Category], Manifest] = _read
     replace: cabc.Callable[[Path, Manifest], None] = _replace
+    install: cabc.Callable[[Path, Manifest], None] = _exclusive
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -369,16 +384,19 @@ def _install(task: Task, data: Manifest, source: Path | None) -> None:
     """Roll back an incomplete task if its initial payload cannot move."""
     path = _prepare(task.resolve_path())
     path.mkdir(mode=0o700)
-    manifest = path / _MANIFEST
     try:
-        with manifest.open("xb") as stream:
-            tomli_w.dump(data, stream)
-        if source is not None:
-            task.runtime.rename(source, path / source.name)
+        task.io.install(path, data)
     except (OSError, ValueError):
-        manifest.unlink(missing_ok=True)
-        path.rmdir()
+        if not any(path.iterdir()):
+            path.rmdir()
         raise
+    if source is not None:
+        try:
+            task.runtime.rename(source, path / source.name)
+        except (OSError, ValueError):
+            (path / _MANIFEST).unlink(missing_ok=True)
+            path.rmdir()
+            raise
 
 
 def _promote(task: Task, target: Task, data: Manifest) -> None:
@@ -409,6 +427,8 @@ def check_move(source: Path, inspect: cabc.Callable[[Path], Inspection]) -> None
     ------
     ValueError
         If the request or task is unsafe or invalid.
+    OSError
+        If the source cannot be inspected.
     """
     _direct(source)
     hazards = inspect(source).hazards

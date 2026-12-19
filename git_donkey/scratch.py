@@ -217,7 +217,8 @@ class _Commands:
     def _audit(self, *, root: Path | None = None) -> None:
         """Inventory task retention and report all unclassified items."""
         sidecar = _root(root, self.locate)
-        inventory = scan(sidecar, _runtime(self.inputs()))
+        runtime = _runtime(self.inputs())
+        inventory = scan(sidecar, runtime.now, functools.partial(Task, runtime=runtime))
         print(
             json.dumps(
                 dataclasses.asdict(
@@ -241,7 +242,11 @@ class _Commands:
             _runtime(self.inputs(), options.reviewed_pid),
         )
         service = Review(
-            functools.partial(scan, runtime=item.runtime),
+            functools.partial(
+                scan,
+                now=item.runtime.now,
+                reader=functools.partial(Task, runtime=item.runtime),
+            ),
             item.runtime.now,
             item.runtime.inspect,
             item.runtime.lock,

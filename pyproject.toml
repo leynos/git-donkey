@@ -435,6 +435,12 @@ name = "GitWheresatCheckout.configured_remotes"
 full_name = "git_donkey.wheresat_checkout.GitWheresatCheckout.configured_remotes"
 reason = "Reached through the WheresatCheckout port that wheresat_request._principal_remote calls through the checkout injected at wheresat._session"
 
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+name = "Task.retention"
+full_name = "git_donkey.scratch_store.Task.retention"
+reason = "Called by scratch_review.describe through TaskReader for inventory and cleanup previews"
+
 [tool.skylos.gate]
 strict = true
 
