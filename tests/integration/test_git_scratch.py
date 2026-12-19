@@ -20,13 +20,17 @@ from git import GitError, Repo
 from syrupy.assertion import SnapshotAssertion
 
 from git_donkey import scratch
+from git_donkey.plonk_adapters import _REPOSITORY_LOCATION_ENV
 from git_donkey.scratch import main
+
+_USAGE_ERROR = 2
 
 
 @pytest.fixture
 def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Start in a subdirectory so placement must use Git discovery."""
-    monkeypatch.delenv("WORKTREE_PATH", raising=False)
+    for key in ("WORKTREE_PATH", *_REPOSITORY_LOCATION_ENV):
+        monkeypatch.delenv(key, raising=False)
     procfs = tmp_path / "proc"
     (procfs / "self/fd").mkdir(parents=True)
     (procfs / "self/mountinfo").touch()
@@ -466,3 +470,33 @@ def test_missing_procfs(checkout: Path, run_scratch: _Run) -> None:
     review = run_scratch("clean", "experiments", "test")
     assert review["token"] is None, "A missing probe cannot authorise cleanup"
     assert review["blockers"] == ["Process inspection requires procfs"], review
+
+
+def test_parent_root(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Normalize a relative root in both the creation report and storage."""
+    main(
+        [
+            "create",
+            "evidence",
+            "gate",
+            "--root",
+            "../../project.scratch",
+            "--purpose",
+            "test",
+        ],
+        inputs=_inputs(checkout.parent / "proc"),
+    )
+    record = json.loads(capsys.readouterr().out)
+    expected = checkout.parent / "project.scratch"
+    assert record["sidecar"] == str(expected), "Report a normalized path"
+    assert (expected / "evidence/gate/scratch.toml").is_file(), (
+        "Write to the reported directory"
+    )
+
+
+def test_parser_failure(capsys: pytest.CaptureFixture[str]) -> None:
+    """Cyclopts retains its own diagnostic and usage exit status."""
+    with pytest.raises(SystemExit) as failure:
+        main(["create", "experiments", "demo", "--unknown"])
+    assert failure.value.code == _USAGE_ERROR, "Report invalid usage"
+    assert "--unknown" in capsys.readouterr().err, "Identify the unsupported option"

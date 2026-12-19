@@ -110,7 +110,7 @@ def _checkout() -> Path:
 
 def _root(root: Path | None, locate: _Locator) -> Path:
     """Default to a sibling of the checkout and never traverse a linked root."""
-    path = root.absolute() if root else Path(f"{locate()}.scratch")
+    path = root if root is not None else Path(f"{locate()}.scratch")
     return validated_root(path)
 
 

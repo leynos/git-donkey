@@ -6,6 +6,7 @@ and inotify records. These tests need no live watcher or privileged user.
 
 import os
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -61,9 +62,7 @@ def test_inotify_owner(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("target", ["cwd", "fd", "fdinfo", "maps"])
-def test_permission_gap(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
-) -> None:
+def test_permission_gap(tmp_path: Path, target: str) -> None:
     """Report each denied observation unless that PID has been reviewed."""
     proc = tmp_path / "321"
     (proc / "fd").mkdir(parents=True)
@@ -81,15 +80,15 @@ def test_permission_gap(
             raise PermissionError
         return original(path)
 
-    monkeypatch.setattr(Path, method, limited)
-    args = (tmp_path / "task", set(), tmp_path)
-    assert any(
-        note == Blocker(BlockerKind.INCOMPLETE, "321")
-        for note in processes.users(*args, processes.Scope(os.getuid()))
-    ), target
-    assert not list(processes.users(*args, processes.Scope(os.getuid(), (321,)))), (
-        target
-    )
+    with mock.patch.object(Path, method, limited):
+        args = (tmp_path / "task", set(), tmp_path)
+        assert any(
+            note == Blocker(BlockerKind.INCOMPLETE, "321")
+            for note in processes.users(*args, processes.Scope(os.getuid()))
+        ), target
+        assert not list(processes.users(*args, processes.Scope(os.getuid(), (321,)))), (
+            target
+        )
 
 
 def test_external_hard_link(tmp_path: Path) -> None:
