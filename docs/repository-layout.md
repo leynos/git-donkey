@@ -206,6 +206,8 @@ the canonical source for responsibilities and contract ownership:
 
 - `git_donkey.scratch` defines the Cyclopts commands and binds a lazy checkout
   locator per invocation. Placement and provenance share the same checkout.
+  Callers can inject an observation time, process table, owner, user ID and
+  directory listing query. Flat inventory and help need no checkout.
 - `git_donkey.scratch_render` shapes JSON reports and maps exceptions to
   diagnostics, including recovery authorization guidance.
 - `git_donkey.scratch_observability` records bounded outcomes and measures
@@ -221,7 +223,8 @@ the canonical source for responsibilities and contract ownership:
   paths, performs migrations, and serializes sidecar mutations under a root
   lock.
 - `git_donkey.scratch_inventory` scans sidecar paths and combines filesystem
-  entries with classified task records.
+  entries with classified task records. It also classifies immediate children
+  for the flat inventory command.
 - `git_donkey.scratch_inspect` classifies and fingerprints trees and records
   Git state without removing files.
 - `git_donkey.scratch_process` checks Linux process directories, descriptors,

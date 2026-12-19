@@ -6,6 +6,7 @@ to the command boundary so they cannot be mistaken for an empty inventory.
 
 from pathlib import Path
 
+from git_donkey.scratch_inspect import classify
 from git_donkey.scratch_policy import Category
 from git_donkey.scratch_review import Inventory, describe
 from git_donkey.scratch_store import Runtime, Task, validated_root
@@ -52,3 +53,24 @@ def _category(result: Inventory, path: Path, runtime: Runtime) -> None:
             result.tasks.append(describe(task, runtime.now))
         except ValueError:
             result.unclassified.append(str(child))
+
+
+def list_entries(directory: Path) -> dict[str, str]:
+    """Classify immediate children before a migration decision.
+
+    Parameters
+    ----------
+    directory : Path
+        Directory whose children should be inspected.
+
+    Returns
+    -------
+    dict of str to str
+        Absolute entry names in sorted order and their classifications.
+
+    Raises
+    ------
+    OSError
+        If the directory or a child cannot be inspected.
+    """
+    return {str(p): classify(p) for p in sorted(directory.absolute().iterdir())}

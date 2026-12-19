@@ -125,8 +125,8 @@ def _walk(root: Path, procfs: Path) -> cabc.Iterator[tuple[Path, str]]:
 def inspect_tree(
     path: Path,
     *,
-    procfs: Path = Path("/proc"),
-    uid: int | None = None,
+    procfs: Path,
+    uid: int,
     reviewed_pids: tuple[int, ...] = (),
 ) -> Inspection:
     """Inspect one task or migration source without modifying it.
@@ -135,10 +135,10 @@ def inspect_tree(
     ----------
     path : Path
         Existing task directory or individual artefact.
-    procfs : Path, optional
+    procfs : Path
         Process filesystem for user and watcher checks.
-    uid : int, optional
-        User to inspect. Defaults to the current user.
+    uid : int
+        User to inspect.
     reviewed_pids : tuple of int
         Permission gaps the operator has checked independently.
 
@@ -157,10 +157,9 @@ def inspect_tree(
     root = path.absolute()
     report = _tree(root, procfs)
     identities = set(report.entries.values())
-    owner = os.getuid() if uid is None else uid
     report.hazards.extend(
         scratch_process.users(
-            root, identities, procfs, scratch_process.Scope(owner, reviewed_pids)
+            root, identities, procfs, scratch_process.Scope(uid, reviewed_pids)
         )
     )
     return report
