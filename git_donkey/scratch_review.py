@@ -11,7 +11,15 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-from git_donkey.scratch_policy import Category, RetentionReason, TaskId, decide
+from git_donkey.scratch_policy import (
+    Blocker,
+    BlockerKind,
+    Category,
+    RetentionReason,
+    TaskId,
+    UnknownEntry,
+    decide,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -27,12 +35,12 @@ class Observation:
 
     size: int = 0
     digest: str = ""
-    git_state: list[str] = dataclasses.field(default_factory=list)
-    hazards: list[str] = dataclasses.field(default_factory=list)
-    publication: list[str] = dataclasses.field(default_factory=list)
+    git_state: list[Blocker] = dataclasses.field(default_factory=list)
+    hazards: list[Blocker] = dataclasses.field(default_factory=list)
+    publication: list[Blocker] = dataclasses.field(default_factory=list)
 
     @property
-    def blockers(self) -> list[str]:
+    def blockers(self) -> list[Blocker]:
         """All reasons for retaining this tree during cleanup."""
         return self.hazards + self.publication
 
@@ -136,12 +144,12 @@ class Inventory:
     ----------
     tasks : list of Summary
         Review fields for validated tasks.
-    unclassified : list of str
-        Absolute paths whose ownership or retention is unknown.
+    unclassified : list of UnknownEntry
+        Sidecar-relative identifiers requiring classification.
     """
 
     tasks: list[Summary] = dataclasses.field(default_factory=list)
-    unclassified: list[str] = dataclasses.field(default_factory=list)
+    unclassified: list[UnknownEntry] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -149,9 +157,9 @@ class Preview(Summary):
     """Bind a candidate to its exact inspection and outstanding blockers."""
 
     size: int
-    git_state: list[str]
-    blockers: list[str]
-    unclassified: list[str]
+    git_state: list[Blocker]
+    blockers: list[Blocker]
+    unclassified: list[UnknownEntry]
     token: str | None
 
 
@@ -165,6 +173,15 @@ class Receipt:
     retained: Inventory
 
 
+class ConfirmationError(ValueError):
+    """Report a stale confirmation and the current reasons to retain the task."""
+
+    def __init__(self, blockers: list[Blocker]) -> None:
+        """Keep review evidence available to the command boundary."""
+        super().__init__("Blocked or changed candidate")
+        self.blockers = blockers
+
+
 def _preview(
     item: Summary,
     inventory: Inventory,
@@ -174,9 +191,9 @@ def _preview(
     """Issue a receipt token only for an unblocked expired item."""
     blockers = [*observation.blockers]
     if inventory.unclassified:
-        blockers.append("Unclassified paths in sidecar")
+        blockers.append(Blocker(BlockerKind.UNCLASSIFIED))
     if item.reason is not RetentionReason.EXPIRED:
-        blockers.append(item.reason.value)
+        blockers.append(Blocker(BlockerKind.RETENTION, item.reason.value))
     token = None if blockers else confirm(observation.digest)
     return Preview(
         identifier=item.identifier,
@@ -309,8 +326,7 @@ class Review[Location, T: Observation]:
         """Require an unchanged review and separate consent for recovery items."""
         if confirm != report.token:
             self.event(task.category, "token_mismatch")
-            msg = f"Blocked or changed candidate: {report.blockers}"
-            raise ValueError(msg)
+            raise ConfirmationError(report.blockers)
         if task.category is Category.RECOVERY and not authorize_recovery:
             self.event(task.category, "recovery_refused")
             raise RecoveryAuthorizationError

@@ -52,6 +52,13 @@ promote its retention category. Audit reports unclassified paths as well as
 manifested tasks. Read the audit and resolve unknown ownership before changing
 or removing data.
 
+Promotion renames the task directory before atomically replacing its manifest.
+If interrupted between these steps, stop other writers and check the manifest's
+retention category against both locations. If it still names the original
+category and that location is vacant, move the whole directory back there
+before retrying. If ownership or either location is uncertain, preserve both
+and investigate before making changes.
+
 Cleanup is a reviewed operation. `git scratch clean CATEGORY TASK` prints a
 preview and confirmation token. Inspect the task and its ownership, recovery
 value and dependencies, then repeat with `--confirm TOKEN`. Recovery data also

@@ -18,10 +18,12 @@ from pathlib import Path
 
 import tomli_w
 
+from git_donkey.scratch_inspect import explain
 from git_donkey.scratch_manifest import Manifest, apply, retention, validate_manifest
 from git_donkey.scratch_policy import (
     Category,
     Metadata,
+    MoveBlockedError,
     Retention,
     Source,
     TaskId,
@@ -276,11 +278,17 @@ class Task:
         """
         data: Record = {
             "schema_version": 1,
+            "created_at": self.runtime.now.isoformat(),
             "source_repository": str(repo),
             "owner": self.runtime.owner,
             "reproducible": False,
         }
-        manifest = apply(metadata, data, self.category, self.runtime.now)
+        manifest = apply(
+            metadata,
+            data,
+            self.category,
+            expiry=metadata.deadline(self.runtime.now, creating=True),
+        )
         root = validated_root(self.root)
         if source is not None:
             source = source.absolute()
@@ -319,7 +327,11 @@ class Task:
         metadata: Metadata,
         to: Category | None,
     ) -> Manifest:
-        """Replace metadata atomically and optionally promote a whole task.
+        """Atomically replace the manifest after any separate promotion rename.
+
+        If interrupted between the rename and replacement, stop writers,
+        verify the original category in the manifest and move the intact task
+        back to its vacant original location before retrying.
 
         Parameters
         ----------
@@ -342,7 +354,12 @@ class Task:
         """
         target = dataclasses.replace(self, category=to or self.category)
         with locked(self.root):
-            data = apply(metadata, dict(self.read()), target.category, self.runtime.now)
+            data = apply(
+                metadata,
+                dict(self.read()),
+                target.category,
+                expiry=metadata.deadline(self.runtime.now, creating=False),
+            )
             self._promote(target, data)
             return data
 
@@ -379,4 +396,8 @@ def check_move(source: Path, inspect: cabc.Callable[[Path], Inspection]) -> None
         If the request or task is unsafe or invalid.
     """
     _direct(source)
-    check_blockers(inspect(source).hazards)
+    hazards = inspect(source).hazards
+    try:
+        check_blockers(hazards)
+    except MoveBlockedError as exc:
+        raise ValueError(explain(source, hazards)) from exc

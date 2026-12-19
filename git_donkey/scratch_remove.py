@@ -14,6 +14,7 @@ import typing as typ
 from os import unlink
 from pathlib import Path
 
+from git_donkey.scratch_inspect import explain
 from git_donkey.scratch_leases import (
     check_identity,
     check_lease,
@@ -77,7 +78,7 @@ def withdraw(
         event("quarantine")
         path.rename(isolated)
         current = inspect(isolated)
-        _verify(current, reviewed, event)
+        _verify(isolated, current, reviewed, event)
         with make_read_only_and_lease(current) as leases:
             event("verified")
             _unlink_reviewed(isolated, current, leases)
@@ -93,10 +94,13 @@ def withdraw(
 
 
 def _verify(
-    current: Inspection, reviewed: Inspection, event: cabc.Callable[[str], None]
+    isolated: Path,
+    current: Inspection,
+    reviewed: Inspection,
+    event: cabc.Callable[[str], None],
 ) -> None:
     """Require the isolated task to match the confirmed review."""
     if current.blockers or current.digest != reviewed.digest:
         event("mismatch")
-        msg = f"Task changed during withdrawal: {current.blockers}"
+        msg = f"Task changed during withdrawal: {explain(isolated, current.blockers)}"
         raise ValueError(msg)

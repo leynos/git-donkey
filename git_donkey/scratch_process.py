@@ -12,6 +12,8 @@ import os
 import re
 from pathlib import Path
 
+from git_donkey.scratch_policy import Blocker, BlockerKind
+
 _WATCH = re.compile(rb"inotify wd:\w+ ino:(\w+) sdev:(\w+) ")
 
 
@@ -116,7 +118,7 @@ def users(
     identities: set[tuple[int, int]],
     procfs: Path,
     scope: Scope,
-) -> cabc.Iterator[str]:
+) -> cabc.Iterator[Blocker]:
     """Report observable users of a task at the time of inspection.
 
     Parameters
@@ -132,7 +134,7 @@ def users(
 
     Yields
     ------
-    str
+    Blocker
         Activity and unreviewed permission gaps. Exited processes and
         vanished descriptors are ignored.
     """
@@ -140,7 +142,7 @@ def users(
         identities, {_watch_identity(identity) for identity in identities}
     )
     if not (procfs / "self/fd").is_dir():
-        yield "Process inspection requires procfs"
+        yield Blocker(BlockerKind.PROCFS)
         return
     for proc in _owned_processes(procfs, scope.uid):
         gaps: set[str] = set()
@@ -148,6 +150,6 @@ def users(
         with _probe(gaps, proc.name):
             busy = busy or _mapped(proc, identities)
         if busy:
-            yield f"Process {proc.name} uses {root}"
+            yield Blocker(BlockerKind.PROCESS, proc.name)
         elif gaps and int(proc.name) not in scope.reviewed_pids:
-            yield f"Process inspection incomplete for PID {proc.name}"
+            yield Blocker(BlockerKind.INCOMPLETE, proc.name)

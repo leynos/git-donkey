@@ -21,11 +21,12 @@ from pathlib import Path
 from cyclopts import App, Parameter
 from git import GitError, Repo
 
+from git_donkey.scratch_inspect import explain
 from git_donkey.scratch_inventory import list_entries, scan
 from git_donkey.scratch_observability import _event, _inspect, _withdraw
 from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_render import _diagnostic, _project, _report
-from git_donkey.scratch_review import Review
+from git_donkey.scratch_review import ConfirmationError, Review
 from git_donkey.scratch_store import Runtime, Task, locked, validated_root
 from git_donkey.scratch_token import confirmation
 
@@ -242,9 +243,13 @@ class _Commands:
         if options.confirm is None:
             result = service.preview(item)
         else:
-            result = service.remove(
-                item, options.confirm, authorize_recovery=options.authorize_recovery
-            )
+            try:
+                result = service.remove(
+                    item, options.confirm, authorize_recovery=options.authorize_recovery
+                )
+            except ConfirmationError as exc:
+                msg = f"{exc}: {explain(item.resolve_path(), exc.blockers)}"
+                raise ValueError(msg) from exc
         print(
             json.dumps(
                 dataclasses.asdict(

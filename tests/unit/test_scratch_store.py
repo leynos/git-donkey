@@ -18,7 +18,7 @@ from hypothesis import strategies as st
 
 from git_donkey import scratch_store as store
 from git_donkey.scratch_inspect import Inspection
-from git_donkey.scratch_policy import Category, Metadata
+from git_donkey.scratch_policy import Blocker, BlockerKind, Category, Metadata
 from git_donkey.scratch_token import confirmation
 
 _NOW = dt.datetime(2026, 12, 19, tzinfo=dt.UTC)
@@ -73,10 +73,13 @@ def test_migration_blockers(task: store.Task) -> None:
     """Only standalone Git warnings permit moving a tree intact."""
     source = task.root.parent / "clone"
     source.mkdir()
-    result = Inspection(publication=["unpublished"], hazards=["busy"])
+    result = Inspection(
+        publication=[Blocker(BlockerKind.PUBLICATION)],
+        hazards=[Blocker(BlockerKind.PROCESS, "123")],
+    )
     runtime = dataclasses.replace(_RUNTIME, inspect=lambda _: result)
     candidate = dataclasses.replace(task, runtime=runtime)
-    with pytest.raises(ValueError, match="busy"):
+    with pytest.raises(ValueError, match="Process 123 uses"):
         candidate.create(_DETAILS, task.root.parent / "checkout", source)
     result.hazards.pop()
     candidate.create(_DETAILS, task.root.parent / "checkout", source)
@@ -201,9 +204,10 @@ def test_metadata_only_gap(task: store.Task) -> None:
     task.create(_DETAILS, task.root.parent)
     original = task.read()
     runtime = dataclasses.replace(
-        _RUNTIME, inspect=lambda _: Inspection(hazards=["unreadable"])
+        _RUNTIME,
+        inspect=lambda _: Inspection(hazards=[Blocker(BlockerKind.INCOMPLETE, "123")]),
     )
-    with pytest.raises(ValueError, match="unreadable"):
+    with pytest.raises(ValueError, match="incomplete for PID 123"):
         dataclasses.replace(task, runtime=runtime).update(
             Metadata(purpose="changed"), None
         )

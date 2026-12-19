@@ -8,7 +8,13 @@ import datetime as dt
 import re
 import typing as typ
 
-from git_donkey.scratch_policy import Category, Metadata, Retention, check_retention
+from git_donkey.scratch_policy import (
+    Category,
+    Metadata,
+    Retention,
+    UnverifiedRecoveryError,
+    check_retention,
+)
 
 type Record = dict[str, object]
 _TIMESTAMP = re.compile(
@@ -62,9 +68,14 @@ class ManifestError(ValueError):
     """An invalid manifest value prevents classification of the task."""
 
 
+def _has_text(value: object) -> bool:
+    """Apply the same whitespace rule to required fields and verification."""
+    return isinstance(value, str) and bool(value.strip())
+
+
 def _require_text(value: object, key: str) -> None:
     """Reject missing and whitespace-only metadata."""
-    if not isinstance(value, str) or not value.strip():
+    if not _has_text(value):
         msg = f"{key} must be a non-empty string"
         raise ManifestError(msg)
 
@@ -101,6 +112,15 @@ def _validate_references(data: dict[str, object]) -> None:
         _require(msg, condition=all(map(_positive_number, numbers)))
 
 
+def _has_verification(data: dict[str, object]) -> bool:
+    """Translate the optional provenance table into a policy input."""
+    provenance = data.get("provenance", {})
+    if not isinstance(provenance, dict):
+        msg = "provenance must be a table"
+        raise ManifestError(msg)
+    return _has_text(provenance.get("verification"))
+
+
 def _validate_retention(data: dict[str, object], category: Category) -> None:
     """Check directory agreement and category-specific retention safeguards."""
     _require(
@@ -111,16 +131,16 @@ def _validate_retention(data: dict[str, object], category: Category) -> None:
         "reproducible must be a boolean",
         condition=isinstance(data.get("reproducible"), bool),
     )
-    provenance = data.get("provenance", {})
-    if not isinstance(provenance, dict):
-        msg = "provenance must be a table"
-        raise ManifestError(msg)
+    verified = _has_verification(data)
     try:
         check_retention(
             category,
             reproducible=data["reproducible"] is True,
-            verification=provenance.get("verification"),
+            verified=verified,
         )
+    except UnverifiedRecoveryError as exc:
+        msg = "provenance.verification must be a non-empty string"
+        raise ManifestError(msg) from exc
     except ValueError as exc:
         raise ManifestError(str(exc)) from exc
 
@@ -182,7 +202,7 @@ def retention(data: Manifest, category: Category) -> Retention:
 
 
 def apply(
-    edit: Metadata, data: Record, category: Category, now: dt.datetime
+    edit: Metadata, data: Record, category: Category, *, expiry: dt.datetime | None
 ) -> Manifest:
     """Apply explicit edits and validate the resulting record.
 
@@ -194,8 +214,8 @@ def apply(
         Working copy of the manifest.
     category : Category
         Intended destination.
-    now : datetime.datetime
-        UTC origin for the requested lifetime.
+    expiry : datetime.datetime | None
+        Explicit deadline, or None to leave the existing expiry unchanged.
 
     Returns
     -------
@@ -217,10 +237,8 @@ def apply(
         data["related_issues"] = [edit.issue]
     if edit.pr is not None:
         data["related_pull_requests"] = [edit.pr]
-    expiry = edit.deadline(now, creating="created_at" not in data)
     if expiry is not None:
         data["expires_at"] = expiry.isoformat()
-    data.setdefault("created_at", now.isoformat())
     _provenance(edit, data)
     return validate_manifest(data, category)
 

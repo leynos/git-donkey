@@ -10,6 +10,7 @@ from pathlib import Path
 
 from git import GitError
 
+from git_donkey.scratch_inspect import explain
 from git_donkey.scratch_manifest import Manifest
 from git_donkey.scratch_review import RecoveryAuthorizationError
 from git_donkey.scratch_store import Task
@@ -33,11 +34,24 @@ def _project(root: Path, fields: list[tuple[str, object]]) -> dict[str, object]:
     expiry = result.get("expires_at")
     if isinstance(expiry, dt.datetime):
         result["expires_at"] = expiry.isoformat()
+    unknown = result.get("unclassified")
+    if isinstance(unknown, list):
+        result["unclassified"] = [str(root / name) for name in unknown]
     if "identifier" in result:
-        result["path"] = str(root / str(result.pop("identifier")))
+        location = root / str(result.pop("identifier"))
+        result["path"] = str(location)
+        _render_evidence(location, result)
     if "removed" in result:
         result["removed"] = str(root / str(result["removed"]))
     return result
+
+
+def _render_evidence(location: Path, fields: dict[str, object]) -> None:
+    """Expand relative references only while rendering a task preview."""
+    for key in ("blockers", "git_state"):
+        reasons = fields.get(key)
+        if isinstance(reasons, list):
+            fields[key] = explain(location, reasons)
 
 
 def _error_kind(exc: Exception) -> str:
