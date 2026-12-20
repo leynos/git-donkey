@@ -152,19 +152,26 @@ class GitStackRecordReader:
 
         Raises
         ------
+        stack_record_ports.StackRecordError
+            If Git cannot read a ref or configuration needed by the record.
         ValueError
             If the branch name would be unsafe in a ref path.
 
         """
-        anchor = self._ref_value(stack_record_git.base_ref_path(branch))
-        with self._one_configuration_listing():
-            fields = stack_record_git.record_fields(self._branch_config(branch))
-            return stack_records.reconcile(
-                branch,
-                fields,
-                anchor,
-                branch_exists=self._branch_exists(branch),
-            )
+        try:
+            anchor = self._ref_value(stack_record_git.base_ref_path(branch))
+            with self._one_configuration_listing():
+                fields = stack_record_git.record_fields(self._branch_config(branch))
+                return stack_records.reconcile(
+                    branch,
+                    fields,
+                    anchor,
+                    branch_exists=self._branch_exists(branch),
+                )
+        except GitCommandError as exc:
+            detail = stack_record_faults.git_failure(exc)
+            message = f"cannot read the stack record for {branch!r}: {detail}"
+            raise stack_record_ports.StackRecordError(message) from exc
 
     @staticmethod
     def anchor_ref(branch: str) -> stack_record_ports.RefName:

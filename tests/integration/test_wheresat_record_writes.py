@@ -17,7 +17,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
-from git import GitCommandError
+from git import Git, GitCommandError
 
 from git_donkey import (
     stack_record_git,
@@ -195,9 +195,12 @@ def test_the_refusal_reaches_the_machine_readable_envelope(
     assert not before.differences(reading(scenario)), "and nothing was written"
 
 
+@pytest.mark.parametrize("git_error", [False, True])
 def test_a_record_read_failure_during_refresh_reaches_the_error_envelope(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    *,
+    git_error: bool,
 ) -> None:
     """A store read failure is a usage error, not an escaping exception.
 
@@ -237,6 +240,10 @@ def test_a_record_read_failure_during_refresh_reaches_the_error_envelope(
         """Fail the record read only when the refresh asks for it."""
         if during_refresh:
             msg = "the anchor disagrees"
+            if git_error:
+                error = GitCommandError(["git", "config"], 128, stderr=msg)
+                with mock.patch.object(Git, "config", side_effect=error, create=True):
+                    return original_read(self, branch)
             raise stack_record_ports.StackRecordError(msg)
         return original_read(self, branch)
 
@@ -565,7 +572,9 @@ def test_observation_read_failure_prevents_refresh(
         if reads == 1:
             message = "initial record observation unavailable"
             if git_error:
-                raise GitCommandError(["git", "for-each-ref"], 128, stderr=message)
+                error = GitCommandError(["git", "config"], 128, stderr=message)
+                with mock.patch.object(Git, "config", side_effect=error, create=True):
+                    return original(reader, branch)
             raise stack_record_ports.StackRecordError(message)
         return original(reader, branch)
 

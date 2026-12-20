@@ -77,10 +77,7 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
-from git import GitCommandError
-
 from git_donkey import (
-    stack_record_faults,
     stack_record_ports,
     stack_records,
     stack_store,
@@ -412,9 +409,6 @@ def _observe_record(
     """Capture a record or its read fault before any assessment."""
     try:
         return records.read(branch)
-    except GitCommandError as exc:
-        detail = stack_record_faults.git_failure(exc)
-        return stack_records.RecordMalformed(f"the record could not be read: {detail}")
     except stack_record_ports.StackRecordError as exc:
         return stack_records.RecordMalformed(f"the record could not be read: {exc}")
 

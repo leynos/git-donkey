@@ -97,7 +97,7 @@ class StackRecordReader(typ.Protocol):
     """Read-only access to stack records and tombstones."""
 
     def read(self, branch: str) -> stack_records.RecordResult:
-        """Return the reconciled record for one branch."""
+        """Return a reconciled record, raising StackRecordError if reading fails."""
 
     def anchor_ref(self, branch: str) -> RefName:
         """Return the opaque ref identifier of ``branch``'s anchor."""

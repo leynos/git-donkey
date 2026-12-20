@@ -26,10 +26,12 @@ suite shares live in ``stack_store_helpers``.
 from __future__ import annotations
 
 import typing as typ
+from unittest import mock
 
 import pytest
+from git import Git, GitCommandError
 
-from git_donkey import stack_record_git, stack_records, stack_store
+from git_donkey import stack_record_git, stack_record_ports, stack_records, stack_store
 from tests.unit.stack_store_helpers import (
     CHILD,
     EXPIRE,
@@ -584,3 +586,19 @@ def test_orphans_finds_a_record_stored_under_a_dotted_branch_name(
     assert store.orphans() == ("release-1.2.3",), (
         "a dotted branch name is recognized in the configuration"
     )
+
+
+@pytest.mark.parametrize("command", ["for_each_ref", "config"])
+def test_record_read_translates_git_failures(tmp_path: Path, command: str) -> None:
+    """Readers expose a failed ref or configuration query through the domain port."""
+    repo = make_repo(tmp_path)
+    error = GitCommandError(["git", command], 128, stderr="record database unavailable")
+    with (
+        mock.patch.object(Git, command, side_effect=error, create=True),
+        pytest.raises(
+            stack_record_ports.StackRecordError, match="record database unavailable"
+        ) as caught,
+    ):
+        stack_store.GitStackRecordReader(repo).read(CHILD)
+
+    assert caught.value.__cause__ is error, "the adapter preserves the diagnostic cause"
