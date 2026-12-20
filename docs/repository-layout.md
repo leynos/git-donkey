@@ -618,6 +618,10 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   parent head pays for no question about one. A merge-listing fault is tagged
   with the strongest evidence tier among the commits it breaks, so a failure
   that touches only inferred evidence cannot demote an attested boundary.
+  `_ReplayEvidence` groups the existing range, ancestry, landing and prefix
+  answers. `_TreeComparison` combines tree comparisons with path returns,
+  importing the pure `_ambiguous_matches` comparison from `wheresat_patches`.
+  Its `_landing_comparison` reads first-parent changes through the graph port.
 - `git_donkey.wheresat_patches` collects the patch and path answers gate 7
   compares: the cumulative identifier of each candidate range, the one the
   integration commit introduces, the identifier and per-path before-and-after
@@ -628,6 +632,9 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   whole-range and landing patch identifiers are still computed for an
   over-window range, while the prefix scan is omitted and the range records no
   prefix key, which is how the gate tells an unscanned range from a clear one.
+  It also owns the pure restoration comparison. `_ambiguous_matches` closes
+  each landed path's interval independently of whole-tree matches, and
+  `_ambiguous_restoration` classifies resets or multiple intermediate states.
   It takes `range_key` from `wheresat_records`.
 - `git_donkey.wheresat_faults` (called by `wheresat`, `wheresat_collect` and
   the parent-walk modules) is the typed fault values a collection rung reports
@@ -651,8 +658,10 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
 - `git_donkey.wheresat_landed` (called by `wheresat_gates`) owns gate 7 and its
   four clauses, combined by the worse answer: the range's reach of the parent's
   history, its cumulative patch identifier against the landing's, the landed
-  tree, and the prefix scan by patch identifier and per-path state. The prefix
-  clauses are model-checked by `scripts/verify_wheresat_prefix.py`.
+  content (including ambiguous path returns), and the prefix scan by patch
+  identifier and per-path state. It consumes the collected restoration
+  decisions without issuing Git reads. The prefix clauses are model-checked by
+  `scripts/verify_wheresat_prefix.py`.
 - `git_donkey.wheresat_gates` owns the eight named gates, each with a
   specified decision procedure and three answers. `ancestry_outcome()` decides
   the "cannot tell is not no" rule once: an ancestry question Git could not

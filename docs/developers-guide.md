@@ -537,13 +537,14 @@ supply a token directly without mutating the environment.
 ## Gate 7 restoration comparisons
 
 Gate 7 distinguishes a temporary edit followed by restoration from replayed
-parent work. `wheresat_patches` owns collection of the cumulative patch and
-per-path changes for each replay prefix. The scan is bounded by the run's
-heuristic window. `wheresat_facts` compares those prefixes with the landing
-changes and uses the path history to identify ambiguous reapplications. If
-prefix evidence is missing or incomplete, the comparison returns a fault so the
-range is not treated as clear. Keep Git reads in the patch adapter and the
-restoration decision in the facts layer.
+parent work. `wheresat_patches` collects cumulative patch identifiers and
+per-path changes for each replay prefix within the heuristic window. Its pure
+`_ambiguous_matches` comparison tracks each landed path's restoration
+intervals, and `_ambiguous_restoration` classifies those intervals.
+`wheresat_facts` assembles that evidence and issues graph reads through
+`_landing_comparison` and `_tree_of` for matching commits and boundary trees.
+The graph adapter implements those reads. Missing or incomplete evidence
+remains unanswered. The prefix clause also independently checks replay safety.
 
 ## Shared stack-record internal API
 
