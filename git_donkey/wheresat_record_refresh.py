@@ -133,6 +133,13 @@ def _recorded(
     match record:
         case stack_records.StackRecord() as found:
             return found
+        case stack_records.RecordMalformed(reason=detail):
+            observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_malformed")
+            reason = (
+                f"the stack record for {branch!r} cannot be read, so it "
+                f"cannot be refreshed: {detail}"
+            )
+            raise WheresatUsageError(reason)
         case stack_records.RecordAbsent():
             reason = (
                 f"the branch {branch!r} has no stack record to refresh; a "

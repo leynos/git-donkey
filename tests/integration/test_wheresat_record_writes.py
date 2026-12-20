@@ -17,6 +17,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from git import GitCommandError
 
 from git_donkey import (
     stack_record_git,
@@ -545,8 +546,9 @@ def test_configuration_changed_during_command_is_preserved(
     assert run.stderr == snapshot, "the refusal stays actionable"
 
 
+@pytest.mark.parametrize("git_error", [False, True])
 def test_observation_read_failure_prevents_refresh(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], *, git_error: bool
 ) -> None:
     """An unreadable observation remains unavailable even if a retry would work."""
     scenario = stacked_child(tmp_path)
@@ -562,6 +564,8 @@ def test_observation_read_failure_prevents_refresh(
         reads += 1
         if reads == 1:
             message = "initial record observation unavailable"
+            if git_error:
+                raise GitCommandError(["git", "for-each-ref"], 128, stderr=message)
             raise stack_record_ports.StackRecordError(message)
         return original(reader, branch)
 

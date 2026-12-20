@@ -1,4 +1,16 @@
-"""Interleaved record updates at the command and store boundaries."""
+"""Protect complete stack-record observations across concurrent refreshes.
+
+These real-Git tests pin the contract in docs/stack-records.md. A stale
+expectation must refuse without changing the winning record, even when only
+configuration changed and the anchor stayed put. The cases cover admission to
+the mutation lock, anchor comparison, successful writes and equality of decoded
+configuration with repeated values.
+
+The broader lifecycle lives in test_stack_store.py. Writer-port wiring lives in
+test_wheresat_command_writes.py, and tests/integration/test_wheresat_record_writes.py
+covers changes during assessment, command refusal output and failed initial
+observations.
+"""
 
 from __future__ import annotations
 
