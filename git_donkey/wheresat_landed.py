@@ -27,6 +27,7 @@ from git_donkey.wheresat_records import (
     GateOutcome,
     GateResult,
     GraphFacts,
+    OrderingUncertainty,
     PathChange,
     range_key,
 )
@@ -54,6 +55,7 @@ class _Clause:
 
     outcome: GateOutcome
     detail: str
+    ordering_uncertainty: OrderingUncertainty | None = None
 
 
 def _deciding(first: _Clause, second: _Clause, *rest: _Clause) -> _Clause:

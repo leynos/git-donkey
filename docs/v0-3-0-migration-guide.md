@@ -127,8 +127,10 @@ and new writers are unsupported. Released bare evidence kinds need no
 migration. Unreleased delimiter-only extended forms are rejected. A pending
 marker from an interrupted pre-commit write is malformed and requires
 inspection and repair. Clock or annotation failure after commit preserves
-primary success and adds a safe warning about the missing completion bound.
-Cancellation after commit propagates without rollback. See
+primary success and warns that completion metadata could not be confirmed. The
+annotation may already have applied before Git reported failure, so the warning
+does not assert that the bound is absent. Cancellation after commit propagates
+without rollback. See
 [publication](stack-records.md#concurrent-refresh-publication).
 
 A reported final-write error is checked against the stored primary. Confirmed

@@ -35,6 +35,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from tests.integration.wheresat_scenarios import Journey
+    from tests.observability_helpers import RecordingRecorder
 
 
 def _prepare_journey(tmp_path: Path) -> tuple[Journey, stack_records.StackRecord]:
@@ -300,6 +301,7 @@ def _record_with_clock(
 def test_completion_warning_reaches_the_command_without_exception_details(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    recording_recorder: RecordingRecorder,
 ) -> None:
     """A committed record and safe warning survive a failing completion clock."""
     journey, prior = _prepare_journey(tmp_path)
@@ -325,6 +327,16 @@ def test_completion_warning_reaches_the_command_without_exception_details(
     )
     assert stored_record(journey.scenario).recorded_until is None, (
         "the primary remains committed without annotation"
+    )
+    assert recording_recorder.outcomes("stack_record_write")[-1] == "unavailable", (
+        "degraded publication is distinct from plain success"
+    )
+    assert "stack_record_completion_unavailable" in recording_recorder.error_kinds(
+        "stack_record_write"
+    ), "the missing annotation has a bounded diagnostic"
+    assert not recording_recorder.unbounded_values(), "all labels are bounded"
+    assert "evidence_collection" in recording_recorder.span_operations(), (
+        "collection timing includes the optional ordering query"
     )
 
 
@@ -352,6 +364,7 @@ def test_command_distinguishes_confirmed_and_unknown_primary_publication(
     capsys: pytest.CaptureFixture[str],
     *,
     verified: bool,
+    recording_recorder: RecordingRecorder,
 ) -> None:
     """Command output distinguishes committed writes from uncertain publication."""
     journey, prior = _prepare_journey(tmp_path)
@@ -375,4 +388,44 @@ def test_command_distinguishes_confirmed_and_unknown_primary_publication(
     )
     assert stored_record(journey.scenario).recorded_until is None, (
         "no committed record was rolled back"
+    )
+
+    if not verified:
+        assert "stack_record_publication_unverified" in recording_recorder.error_kinds(
+            "stack_record_write"
+        ), "unknown publication has a bounded diagnostic"
+    assert not recording_recorder.unbounded_values(), "publication labels are bounded"
+
+
+def test_lost_annotation_acknowledgement_preserves_stored_completion(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unconfirmed annotation can already be durable when Git reports failure."""
+    journey, prior = _prepare_journey(tmp_path)
+    write = stack_writes.GitStackRecordWriter._write_configuration
+    observed = dt.datetime(2026, 9, 1, 10, tzinfo=dt.UTC)
+
+    def apply_then_fail(
+        writer: stack_writes.GitStackRecordWriter,
+        record: stack_records.StackRecord,
+        values: cabc.Mapping[stack_record_git.RecordKey, str],
+    ) -> None:
+        """Lose the acknowledgement only after the actual metadata write."""
+        write(writer, record, values)
+        if record.recorded_until is not None:
+            message = "private annotation diagnostic"
+            raise stack_record_ports.StackRecordError(message)
+
+    with mock.patch.object(
+        stack_writes.GitStackRecordWriter, "_write_configuration", apply_then_fail
+    ):
+        result = _record_with_clock(journey, prior, capsys, lambda: observed)
+    assert result.exit_code == Status.ESTABLISHED, result.envelope
+    assert stored_record(journey.scenario).recorded_until == observed, (
+        "a lost acknowledgement must not undo the annotation"
+    )
+    warnings = typ.cast("list[str]", result.envelope["warnings"])
+    assert any("could not be confirmed" in warning for warning in warnings), warnings
+    assert "private annotation diagnostic" not in result.stdout + result.stderr, (
+        "the warning must not expose the adapter failure"
     )

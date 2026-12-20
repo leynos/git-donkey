@@ -129,6 +129,10 @@ GATE_NAMES: typ.Final[tuple[GateName, ...]] = tuple(GateName)
 """Every gate, in the order the procedure lists them and reports them."""
 
 
+type OrderingUncertainty = typ.Literal["incomplete", "overlapping"]
+"""Pure reason a refresh interval cannot order the forge integration."""
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class CommitRange:
     """Commits one question returned, and whether the answer was cut short.
@@ -380,12 +384,16 @@ class GateResult:
     nothing, and the flag is what tells the report to render it as not
     applicable rather than as a question that went unanswered. Applicability is
     decided from the run's inputs, so a fault cannot shrink the gate set.
+    ``ordering_uncertainty`` names a typed Gate 8 diagnostic for the outer
+    observation adapter. It contains no report text or provider values and does
+    not change eligibility, verdicts or the report wire shape.
     """
 
     name: GateName
     outcome: GateOutcome
     detail: str
     applicable: bool = True
+    ordering_uncertainty: OrderingUncertainty | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

@@ -13,6 +13,12 @@ pays for no question about one, and a pair the gates never read is never asked
 about. Each question is put once per distinct operand pair, because the same
 pair recurs across candidates and across gates.
 
+The ordering question planner reuses the pure chronology decision shared with
+Gate 8 only to omit irrelevant ancestry reads. It takes completed values,
+returns questions without mutating answers and never decides a candidate's
+verdict. The separate answer executor performs the repository reads, and Gate
+8 applies the same chronology rule to the assembled facts.
+
 A question the repository cannot answer becomes a fault and not a negative
 answer, and a failed listing of the child's own history is fatal to the whole
 set: every reported boundary is a partition of that history, and a partition
@@ -282,7 +288,7 @@ def _ordering_questions(
     evidence: CollectedEvidence,
     answers: cabc.Mapping[tuple[str, str], Ancestry],
 ) -> tuple[_AncestryQuestion, ...]:
-    """Plan refresh ordering from the completed initial answers without mutation."""
+    """Select questions with the shared pure chronology rule, without judging gates."""
     merged = context.parent.merge_instant if context.parent else None
     if (
         integration_time_outcome(evidence.recorded_at, evidence.recorded_until, merged)

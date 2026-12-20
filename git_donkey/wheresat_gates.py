@@ -42,7 +42,10 @@ import dataclasses
 import typing as typ
 
 from git_donkey import stack_records
-from git_donkey.wheresat_ordering import integration_time_outcome
+from git_donkey.wheresat_ordering import (
+    integration_time_outcome,
+    integration_time_uncertainty,
+)
 from git_donkey.wheresat_records import (
     GATE_NAMES,
     Ancestry,
@@ -394,7 +397,12 @@ def _record_superseded_gate(inputs: _GateInputs) -> GateResult:
             inputs.facts, commit, inputs.parent.merge_instant if inputs.parent else None
         ),
     )
-    return GateResult(name, clause.outcome, clause.detail)
+    return GateResult(
+        name,
+        clause.outcome,
+        clause.detail,
+        ordering_uncertainty=clause.ordering_uncertainty,
+    )
 
 
 def _recorded_from_clause(
@@ -472,6 +480,9 @@ def _integration_order(
     return _Clause(
         GateOutcome.INDETERMINATE,
         "the integration order relative to the refresh target is unknown",
+        ordering_uncertainty=integration_time_uncertainty(
+            facts.recorded_at, facts.recorded_until, merged_at
+        ),
     )
 
 

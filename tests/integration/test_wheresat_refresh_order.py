@@ -151,11 +151,11 @@ def test_unreadable_refresh_target_preserves_independent_agreement(
     }, result.envelope
 
 
-@pytest.mark.parametrize("second", [29, 30, 31])
+@pytest.mark.parametrize("minute", [29, 30, 31])
 def test_forge_time_orders_refresh_without_commit_dates(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    second: int,
+    minute: int,
 ) -> None:
     """Strictly ordered UTC observations differ from a same-second unknown."""
     journey = squashed(tmp_path)
@@ -167,7 +167,7 @@ def test_forge_time_orders_refresh_without_commit_dates(
             record=True, onto=target, expected_old=journey.inherited_head
         ),
         capsys,
-        dt.datetime(2026, 9, 1, 9, second, tzinfo=dt.UTC),
+        dt.datetime(2026, 9, 1, 9, minute, tzinfo=dt.UTC),
     )
     assert refreshed.exit_code == Status.ESTABLISHED, refreshed.stderr
     result = _run(
@@ -177,9 +177,9 @@ def test_forge_time_orders_refresh_without_commit_dates(
     support = typ.cast("list[dict[str, object]]", result.envelope["support"])
     recorded = [one for one in support if one["kind"] == "stack-record-refreshed"]
     merge_minute = 30
-    assert bool(recorded) is (second != merge_minute), result.envelope
+    assert bool(recorded) is (minute != merge_minute), result.envelope
     if recorded:
-        expected = "derived" if second < merge_minute else "attested"
+        expected = "derived" if minute < merge_minute else "attested"
         assert recorded[0]["tier"] == expected, recorded
 
 

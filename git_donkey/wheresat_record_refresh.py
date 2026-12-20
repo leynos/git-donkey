@@ -195,7 +195,11 @@ def _write_record(
         try:
             warning = records.refresh(record, expected_old, expected_record=existing)
         except stack_record_ports.StackRecordPublicationUncertainError as exc:
-            observe(_RECORD_OPERATION, "failure")
+            observe(
+                _RECORD_OPERATION,
+                "failure",
+                error_kind="stack_record_publication_unverified",
+            )
             message = (
                 "the refresh publication outcome could not be verified. "
                 "Inspect the record before retrying"
@@ -209,7 +213,13 @@ def _write_record(
             observe(_RECORD_OPERATION, "failure")
             msg = f"the record for {record.branch!r} could not be written: {exc}"
             raise WheresatUsageError(msg) from exc
-    observe(_RECORD_OPERATION, "success")
+    observe(
+        _RECORD_OPERATION,
+        "unavailable" if warning is not None else "success",
+        error_kind="stack_record_completion_unavailable"
+        if warning is not None
+        else None,
+    )
     return warning
 
 

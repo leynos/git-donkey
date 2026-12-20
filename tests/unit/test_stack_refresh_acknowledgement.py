@@ -25,6 +25,8 @@ if typ.TYPE_CHECKING:
 
     from git import Repo
 
+    from tests.observability_helpers import RecordingRecorder
+
 
 @dataclasses.dataclass(slots=True)
 class _AppliedFailure:
@@ -142,4 +144,86 @@ def test_applied_evidence_survives_failed_acknowledgement(
     assert injected.applied, "the failure followed the real evidence write"
     assert make_writer(repo).read(CHILD) == update, (
         "the committed primary is never rolled back"
+    )
+
+
+def test_probe_cancellation_propagates_after_failed_primary(tmp_path: Path) -> None:
+    """Cancelling the recovery read leaves possible publication untouched."""
+    repo, old, update = _new_case(tmp_path)
+    injected = _AppliedFailure("error", unavailable=False)
+    original_probe = _AppliedFailure._check_probe
+
+    def probe(current: _AppliedFailure) -> None:
+        """Cancel only the probe following physical publication."""
+        if current.applied:
+            message = "cancelled recovery read"
+            raise KeyboardInterrupt(message)
+        original_probe(current)
+
+    with (
+        injected.install(),
+        mock.patch.object(_AppliedFailure, "_check_probe", probe),
+        pytest.raises(KeyboardInterrupt, match="cancelled recovery read"),
+    ):
+        _refresh(repo, old, update)
+    assert make_writer(repo).read(CHILD) == update, (
+        "probe cancellation cannot justify rolling back a possible commit"
+    )
+
+
+def test_recovery_uses_the_substituted_writer_reader(tmp_path: Path) -> None:
+    """Recovery shares the writer's reader port and discards stale listings."""
+    repo, old, update = _new_case(tmp_path)
+    writer = stack_writes.GitStackRecordWriter(repo, refresh_clock=lambda: _END)
+    stale = tuple(
+        tuple(entry.partition("\n")[::2])
+        for entry in repo.git.config("--local", "--list", "-z").split("\0")
+        if entry
+    )
+    reads: list[stack_records.RecordResult] = []
+    original_read = stack_writes.GitStackRecordWriter.read
+
+    def read(
+        current: stack_writes.GitStackRecordWriter, branch: str
+    ) -> stack_records.RecordResult:
+        """Substitute the reader while seeding an obsolete held listing."""
+        assert current is writer, "the composed reader belongs to the writer"
+        object.__setattr__(current, "_configuration", stale)
+        found = original_read(current, branch)
+        reads.append(found)
+        return found
+
+    with (
+        _AppliedFailure("error", unavailable=False).install(),
+        mock.patch.object(stack_writes.GitStackRecordWriter, "read", read),
+    ):
+        writer.refresh(update, old.base, expected_record=old)
+    assert reads == [old, update], "initial and recovery reads use the substituted port"
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_recovery_state_is_bounded_and_timed(
+    tmp_path: Path,
+    recording_recorder: RecordingRecorder,
+    *,
+    unavailable: bool,
+) -> None:
+    """The acknowledgement probe reports a safe state and its latency."""
+    repo, old, update = _new_case(tmp_path)
+    with _AppliedFailure("error", unavailable=unavailable).install():
+        if unavailable:
+            with pytest.raises(stack_record_ports.StackRecordPublicationUncertainError):
+                _refresh(repo, old, update)
+        else:
+            _refresh(repo, old, update)
+    expected_outcome = "unverified" if unavailable else "success"
+    assert recording_recorder.outcomes("stack_record_recovery") == [expected_outcome], (
+        "recovery state has a bounded observation"
+    )
+    assert "stack_record_recovery" in recording_recorder.span_operations(), (
+        "the lock-held reread is timed"
+    )
+    assert not recording_recorder.unbounded_values(), "all recovery labels are bounded"
+    assert not recording_recorder.leaked_details(("private", CHILD, update.base)), (
+        "recovery observations disclose no repository or exception details"
     )

@@ -1040,11 +1040,12 @@ applicable rather than answering them.
 Before using refresh records from this release, stop older processes that write
 stack records. Concurrent old and new writers are unsupported. Existing
 released records remain readable. A refresh commits when its primary evidence
-is published. Completion metadata is optional. Failure to add it leaves a
-successful record without an upper bound and prints a warning without changing
-the success status. An interruption before commit may leave a malformed marker
-that requires inspection and repair. An interruption after commit preserves the
-successful record. Inspect the record before retrying. See the
+is published. Completion metadata is optional. Failure to confirm it preserves
+success and prints a warning without changing the success status. Git may have
+applied the annotation before reporting failure, so the warning does not assert
+that the bound is absent. An interruption before commit may leave a malformed
+marker that requires inspection and repair. An interruption after commit
+preserves the successful record. Inspect the record before retrying. See the
 [publication contract](stack-records.md#concurrent-refresh-publication).
 
 A failed acknowledgement after primary publication may still have committed the

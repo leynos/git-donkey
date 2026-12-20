@@ -1313,9 +1313,10 @@ transaction writes fields under an invalid marker, then publishes bound
 start-only evidence as the successful primary commit. A caller-supplied upper
 bound is discarded. Completion is sampled only after publication and annotated
 under the same lock, outside the rollback boundary. Normal clock and annotation
-failures return a safe warning while preserving the success status.
-Cancellation before a known incomplete commit attempts rollback, while
-cancellation after commit propagates without undoing the successful primary.
+failures return a safe warning while preserving the success status. Known
+incomplete publication attempts rollback, while cancellation after commit
+propagates without undoing the successful primary. Cancellation of the recovery
+probe leaves possible publication untouched.
 
 `wheresat_facts` uses the pure `integration_time_outcome()` from
 `wheresat_ordering` to decide whether an extra target ancestry question is
@@ -1333,15 +1334,46 @@ repair cannot write configuration; failed annotation leaves a valid successful
 primary record.
 
 `StackRecordRefresher.refresh` preserves `None` for ordinary success and may
-return a static warning for a committed primary whose completion annotation is
-unavailable. `refresh_record` appends it to the existing warnings tuple. The
-return type permits existing writer implementations that return `None`.
-Warnings include no exception details. `stack_record_publication` probes a
-failed primary acknowledgement, preserving observed or unknown publication and
-rolling back only a known pending marker.
+return a static warning for a committed primary whose completion annotation
+could not be confirmed. Git may have applied the annotation before reporting
+failure, so the warning does not assert that the bound is absent.
+`refresh_record` appends it to the existing warnings tuple. The return type
+permits existing writer implementations that return `None`. Warnings include no
+exception details. `stack_record_publication` probes a failed primary
+acknowledgement, preserving observed or unknown publication and rolling back
+only a known pending marker.
 
 The command composition root binds `utc_clock.utc_now` when the public clock
 dependency is omitted. `_PortFactories.clock` and the transaction's completion
 clock are explicit callables. Standalone Git writers bind that same named
 adapter when composing their transaction. Lower write helpers read only these
 ports and contain no wall-clock fallback.
+
+### Refresh observability and query planning
+
+`stack_record_recovery` records `success` for a confirmed primary, `rejected`
+for known incomplete publication and `unverified` for an unknown or cancelled
+probe. Its span measures the lock-held re-read through the writer's bound
+`read` method. That reader must discard stale configuration listings, as the
+Git implementation does on both entry and exit. A probe interruption propagates
+without rollback.
+
+The command records uncertain publication as `stack_record_write` failure with
+`stack_record_publication_unverified`. A committed primary with unconfirmed
+completion metadata uses outcome `unavailable` and
+`stack_record_completion_unavailable`, while the command remains successful.
+`GateResult.ordering_uncertainty` carries only `incomplete` or `overlapping`
+from the pure chronology decision. `observe_assessment` maps these to
+`refresh_order_incomplete` or `refresh_order_overlapping` error kinds. When
+both occur across candidate gates, incomplete takes precedence. Provider times
+rejected by a decoder are missing observations, never a new unbounded label.
+The error kinds describe diagnostic availability, not command status.
+
+The pure `_ordering_questions` planner reuses `integration_time_outcome` only
+to omit an irrelevant target-ancestry query. Completed initial answers are
+inputs, not mutable state; the planner performs no I/O and emits no verdict.
+The separate executor asks the questions, and Gate 8 uses the same decision to
+judge the assembled facts. The command's `evidence_collection` span covers all
+collection, including this optional query. Recovery and collection spans carry
+only fixed operation names and durations. No branch names, paths, commit
+identities, timestamps or exception messages become observation labels.

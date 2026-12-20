@@ -306,8 +306,8 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             Optional clock or annotation failure preserves primary success
             and returns a safe warning.
         KeyboardInterrupt
-            Before primary commit, after attempting rollback. After commit,
-            cancellation propagates while preserving the successful record.
+            Known incomplete publication attempts rollback. Cancellation after
+            commit or during recovery preserves possible publication and propagates.
         ValueError
             If the record is not one this package's reader reads back, or the
             branch name would be unsafe in a ref path. Nothing has been
@@ -342,9 +342,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             restore=lambda previous: self._undo_write(
                 record, expected_old=expected_old, previous=previous
             ),
-            read_current=functools.partial(
-                stack_store.GitStackRecordReader(self.repo).read, record.branch
-            ),
+            read_current=functools.partial(self.read, record.branch),
             completion_clock=self.refresh_clock
             if self.refresh_clock is not None
             else utc_clock.utc_now,

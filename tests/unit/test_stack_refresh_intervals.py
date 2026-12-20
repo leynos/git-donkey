@@ -32,6 +32,8 @@ if typ.TYPE_CHECKING:
 
     from git import Repo
 
+    from tests.observability_helpers import RecordingRecorder
+
 _START = dt.datetime(2026, 9, 1, 9, 29, tzinfo=dt.UTC)
 _END = dt.datetime(2026, 9, 1, 9, 31, tzinfo=dt.UTC)
 _COMPLETION_WRITE = 3
@@ -147,6 +149,7 @@ def test_interrupt_preserves_the_publication_commit_point(
     tmp_path: Path,
     *,
     before_commit: bool,
+    recording_recorder: RecordingRecorder,
 ) -> None:
     """Cancellation rolls back only if primary evidence has not been published."""
     repo, old, update = _new_case(tmp_path)
@@ -163,6 +166,10 @@ def test_interrupt_preserves_the_publication_commit_point(
         "cancellation honours the point of no return"
     )
     assert anchor(repo, CHILD) == expected.base, "the record and anchor agree"
+    if before_commit:
+        assert recording_recorder.outcomes("stack_record_recovery") == ["rejected"], (
+            "known incomplete publication is distinguished from unknown recovery"
+        )
 
 
 def test_rollback_keeps_partial_restoration_visibly_malformed(tmp_path: Path) -> None:

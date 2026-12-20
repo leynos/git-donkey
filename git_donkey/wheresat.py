@@ -79,6 +79,7 @@ import functools
 import typing as typ
 
 from git_donkey import (
+    observability,
     stack_record_ports,
     stack_records,
     stack_store,
@@ -626,9 +627,10 @@ def _assess(
         warns about the reach of its own evidence.
 
     """
-    evidence = wheresat_collect.collect_evidence(session.context)
-    wheresat_observation.observe_collection(evidence.rung_outcomes)
-    facts = wheresat_facts.assemble_facts(session.context, evidence)
+    with observability.get_recorder().span("evidence_collection"):
+        evidence = wheresat_collect.collect_evidence(session.context)
+        wheresat_observation.observe_collection(evidence.rung_outcomes)
+        facts = wheresat_facts.assemble_facts(session.context, evidence)
     assessment = wheresat_policy.assess(
         session.context.request,
         evidence.candidates,

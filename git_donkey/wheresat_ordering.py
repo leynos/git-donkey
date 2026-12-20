@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import typing as typ
 
-from git_donkey.wheresat_records import GateOutcome
+from git_donkey.wheresat_records import GateOutcome, OrderingUncertainty
 
 if typ.TYPE_CHECKING:
     import datetime as dt
@@ -56,3 +56,35 @@ def integration_time_outcome(
         return GateOutcome.INDETERMINATE
     upper = end.replace(microsecond=0)
     return GateOutcome.FAILED if observed > upper else GateOutcome.INDETERMINATE
+
+
+def integration_time_uncertainty(
+    start: dt.datetime | None,
+    end: dt.datetime | None,
+    merged: dt.datetime | None,
+) -> OrderingUncertainty | None:
+    """Name the bounded cause when typed observations cannot establish order.
+
+    Parameters
+    ----------
+    start : datetime.datetime | None
+        Validated refresh start observation.
+    end : datetime.datetime | None
+        Validated optional completion observation.
+    merged : datetime.datetime | None
+        Validated optional forge observation.
+
+    Returns
+    -------
+    OrderingUncertainty | None
+        Incomplete for missing or reversed bounds, overlapping for observations
+        within the same interval or second, or none for an established order.
+
+    """
+    if integration_time_outcome(start, end, merged) is not GateOutcome.INDETERMINATE:
+        return None
+    if start is None or end is None:
+        return "incomplete"
+    if merged is None or end < start:
+        return "incomplete"
+    return "overlapping"

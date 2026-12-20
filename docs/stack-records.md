@@ -100,12 +100,13 @@ publication.
 
 The writer samples completion only after this commit point, then attempts to
 annotate the bound while retaining the lock. The annotation is optional
-ordering metadata. A normal clock or annotation failure leaves the successful
-start-only record intact and returns a safe warning through the command's
-existing warnings path. Missing completion cannot prove that integration
-followed the refresh. Keyboard interruption after commit propagates without
-rollback. Malformed metadata, invalid UTC timestamps and mismatched identities
-make a record malformed.
+ordering metadata. A normal clock or annotation failure preserves primary
+success and warns that completion metadata could not be confirmed through the
+command's existing warnings path. The annotation may already have applied
+before Git reported failure, so this warning does not assert its absence.
+Missing completion cannot prove that integration followed the refresh. Keyboard
+interruption after commit propagates without rollback. Malformed metadata,
+invalid UTC timestamps and mismatched identities make a record malformed.
 
 Released bare birth, refreshed and unclassified kinds remain readable without
 migration and supply no target or interval. Delimiter-only extended spellings
@@ -450,11 +451,12 @@ configuration edits stop while preserving the attempted anchor restoration. An
 unrepaired pre-commit publication remains malformed.
 
 After commit there is no rollback. Ordinary completion-clock or annotation
-failures leave the successful start-only record and return a warning without
-changing the success status. Keyboard interruption propagates while preserving
-that record. Operators should inspect the stored record before retrying an
-interrupted refresh. Creation retains its existing publication order and
-recovery behaviour.
+failures preserve the successful primary and return an unconfirmed-metadata
+warning without changing the success status. A failed clock leaves start-only
+evidence; an annotation may have applied before its acknowledgement failed.
+Keyboard interruption propagates while preserving that record. Operators should
+inspect the stored record before retrying an interrupted refresh. Creation
+retains its existing publication order and recovery behaviour.
 
 ### Uncertain publication acknowledgement
 
@@ -467,6 +469,16 @@ another observed state leaves publication unknown, so no rollback occurs.
 A confirmed commit after a reported Git error returns success with a static
 warning and retains the start-only record. An unknown error outcome raises
 `StackRecordPublicationUncertainError` and requires inspection before retrying.
-The original `KeyboardInterrupt` always propagates, with a static note naming
-confirmed or unknown publication. Probe and annotation diagnostics are never
-interpolated into warnings or those notes.
+An original write `KeyboardInterrupt` propagates with a static note naming
+confirmed or unknown publication when the probe completes. Cancellation during
+the probe propagates directly and leaves its unknown outcome untouched. Probe
+and annotation diagnostics are never interpolated into warnings or those notes.
+
+The recovery probe uses the writer's bound `read` method, which discards cached
+configuration listings on entry and exit. Substituted readers retain this
+freshness obligation. A `KeyboardInterrupt` during the probe propagates and
+leaves possible publication untouched. Recovery outcomes use the bounded
+`stack_record_recovery` operation, with `success` for a confirmed primary,
+`rejected` for a pending marker and `unverified` for an unreadable or cancelled
+probe. Its span times the lock-held read without exposing branch names, object
+identities, paths or diagnostics.

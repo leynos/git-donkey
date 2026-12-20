@@ -96,8 +96,8 @@ def refresh_locked(
     StackRecordConflictError
         If the anchor changed before the primary write.
     KeyboardInterrupt
-        Before commit, after attempting rollback. After commit, the successful
-        primary is preserved and cancellation propagates without rollback.
+        Known incomplete publication attempts rollback. Cancellation after
+        commit or during recovery preserves possible publication and propagates.
 
     """
     try:

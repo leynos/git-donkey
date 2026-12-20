@@ -495,11 +495,13 @@ for the storage and rollback contract.
 
 The invalid marker remains published until the primary evidence write succeeds.
 That write is the successful commit point. Completion is sampled afterwards. An
-optional annotation or clock failure leaves a successful start-only record and
-returns a safe warning without changing the success status or rolling back.
-Such a record cannot prove that integration followed refresh. Target inclusion
-remains independent evidence that integration already existed. Cancellation
-before commit attempts rollback. Cancellation afterwards preserves the
-successful record. See the
-[publication contract](stack-records.md#concurrent-refresh-publication) for
+optional annotation or clock failure preserves primary success and warns that
+completion metadata could not be confirmed, without changing the success status
+or rolling back. The annotation may already have applied before Git reported
+failure. A missing bound leaves start-only evidence. Such a record cannot prove
+that integration followed refresh. Target inclusion remains independent
+evidence that integration already existed. Known incomplete primary publication
+attempts rollback. Cancellation after commit preserves the successful record;
+cancellation of the recovery probe leaves possible publication untouched. See
+the [publication contract](stack-records.md#concurrent-refresh-publication) for
 writer restrictions and reader identity validation.
