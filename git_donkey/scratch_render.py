@@ -58,6 +58,25 @@ def explain(root: Path, reasons: list[Blocker]) -> list[str]:
     ]
 
 
+class _ConfirmationRefusalError(ValueError):
+    """Attach the pre-review location without further storage access."""
+
+    def __init__(self, location: Path, error: ConfirmationError) -> None:
+        """Keep the original refusal and the location used for review."""
+        super().__init__(error)
+        self.location = location
+        self.error = error
+
+
+def _review_events(
+    error: ConfirmationError | RecoveryAuthorizationError,
+) -> tuple[str, str]:
+    """Translate a typed refusal into bounded review labels."""
+    if isinstance(error, RecoveryAuthorizationError):
+        return "eligible", "recovery_refused"
+    return ("blocked" if error.blockers else "eligible"), "token_mismatch"
+
+
 def _refusal(location: Path, error: ConfirmationError | WithdrawalChangedError) -> str:
     """Append observed causes only when a refusal includes evidence."""
     label = (
@@ -170,6 +189,8 @@ def _error_kind(exc: Exception) -> str:
 def _diagnostic(exc: Exception) -> dict[str, str]:
     """Explain a domain refusal using the command's option spelling."""
     match exc:
+        case _ConfirmationRefusalError():
+            message = _refusal(exc.location, exc.error)
         case RecoveryAuthorizationError():
             message = "Recovery removal requires --authorize-recovery"
         case WithdrawalChangedError():

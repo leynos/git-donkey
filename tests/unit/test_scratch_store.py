@@ -12,6 +12,7 @@ import fcntl
 import functools
 import os
 import tempfile
+import typing as typ
 from pathlib import Path
 from unittest import mock
 
@@ -27,6 +28,7 @@ from git_donkey.scratch_inspect import Inspection
 from git_donkey.scratch_inventory import scan
 from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_render import _diagnostic
+from git_donkey.scratch_review import describe
 from git_donkey.scratch_token import confirmation
 
 _NOW = dt.datetime(2026, 12, 19, tzinfo=dt.UTC)
@@ -488,3 +490,31 @@ def test_substitution_during_promotion(task: store.Task, stage: str) -> None:
     assert (retained / "replacement").exists(), "Leave the substitute in place"
     assert not vacant.exists(), "Do not move an uninspected task"
     assert (saved / "scratch.toml").read_bytes() == original, "Keep original metadata"
+
+
+def test_inventory_queries_need_no_commands(task: store.Task) -> None:
+    """Describe and scan can share a reader stripped of every command port."""
+    store.create(task, _DETAILS, task.root.parent)
+
+    def forbidden(*_args: object) -> typ.Never:
+        """Reject every attempted mutation."""
+        pytest.fail("A query invoked a command port")
+
+    runtime = dataclasses.replace(task.runtime, lock=forbidden, rename=forbidden)
+    io = dataclasses.replace(task.io, install=forbidden, replace=forbidden)
+    reader = functools.partial(store.Task, runtime=runtime, io=io)
+    summary = describe(reader(task.root, task.category, task.name), _NOW)
+    assert scan(task.root, _NOW, reader).tasks == [summary], "Both read the same task"
+
+
+def test_plan_promotion(task: store.Task) -> None:
+    """A promotion plan preserves its input until the caller commits it."""
+    store.create(task, _DETAILS, task.root.parent)
+    current = task.read()
+    edited, moving = store._plan_update(
+        current, Metadata(owner="next"), (task.category, Category.EVIDENCE), _NOW
+    )
+    assert moving, "Require a move across categories"
+    assert edited["owner"] == "next", "Plan the owner edit"
+    assert current == task.read(), "Keep the original intact"
+    assert current != edited, "Prepare a distinct manifest"

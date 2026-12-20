@@ -14,6 +14,7 @@ from git_donkey import observability
 from git_donkey.scratch_inspect import Inspection, inspect_source
 from git_donkey.scratch_policy import Category
 from git_donkey.scratch_remove import Withdrawal
+from git_donkey.scratch_render import _review_events
 from git_donkey.scratch_review import (
     ConfirmationError,
     Observation,
@@ -64,10 +65,16 @@ def _withdraw_event(result: str) -> None:
 
 
 def _withdraw(
-    path: Path, reviewed: Inspection, inspect: cabc.Callable[[Path], Inspection]
+    path: Path,
+    reviewed: Inspection,
+    inspect: cabc.Callable[[Path], Inspection],
+    *,
+    recorder: observability.Recorder | None = None,
 ) -> None:
     """Time the filesystem command at the composition boundary."""
-    with observability.get_recorder().span("scratch_withdraw"):
+    if recorder is None:
+        recorder = observability.get_recorder()
+    with recorder.span("scratch_withdraw"):
         Withdrawal(_withdraw_event).withdraw(path, reviewed, inspect)
 
 
@@ -103,13 +110,9 @@ class _ObservedRemoval[Location, T: Observation]:
             receipt = Review.remove(
                 service, task, confirm, authorize_recovery=authorize_recovery
             )
-        except ConfirmationError as exc:
-            self.event(task.category, "blocked" if exc.blockers else "eligible")
-            self.event(task.category, "token_mismatch")
-            raise
-        except RecoveryAuthorizationError:
-            self.event(task.category, "eligible")
-            self.event(task.category, "recovery_refused")
+        except (ConfirmationError, RecoveryAuthorizationError) as exc:
+            for label in _review_events(exc):
+                self.event(task.category, label)
             raise
         self.event(task.category, "removed")
         return receipt

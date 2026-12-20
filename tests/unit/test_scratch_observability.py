@@ -8,7 +8,6 @@ import datetime as dt
 import os
 import typing as typ
 from pathlib import Path
-from unittest import mock
 
 import pytest
 
@@ -56,12 +55,16 @@ def test_scratch_storage_spans(
 
 def test_lock_failure(tmp_path: Path, recording_recorder: RecordingRecorder) -> None:
     """A refused lock reports a bounded failure without emitting the exception text."""
+
+    def refuse(_fd: int, _flags: int) -> typ.Never:
+        """Refuse the injected acquisition without touching other locks."""
+        raise PermissionError(str(tmp_path))
+
     with (
-        mock.patch.object(
-            scratch_store.fcntl, "flock", side_effect=PermissionError(str(tmp_path))
-        ),
         pytest.raises(PermissionError),
-        scratch_store.locked(tmp_path),
+        scratch_store.locked(
+            tmp_path, acquire=lambda fd: scratch._acquire(fd, flock=refuse)
+        ),
     ):
         pytest.fail("A failed lock must never admit a writer")
     assert recording_recorder.outcomes("scratch_lock_wait") == ["failure"], (

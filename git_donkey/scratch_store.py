@@ -17,7 +17,6 @@ from pathlib import Path
 
 from git_donkey.scratch_blockers import Blocker, MoveBlockedError, check_blockers
 from git_donkey.scratch_manifest import Manifest, apply, retention
-from git_donkey.scratch_observability import _transaction
 from git_donkey.scratch_persistence import _MANIFEST, ManifestIO, _direct
 from git_donkey.scratch_policy import (
     Category,
@@ -68,14 +67,24 @@ def validated_root(root: Path) -> Path:
     return normalized
 
 
+def _exclusive(fd: int) -> None:
+    """Acquire the writer lock without telemetry."""
+    fcntl.flock(fd, fcntl.LOCK_EX)
+
+
 @contextmanager
-def locked(root: Path) -> cabc.Generator[int]:
+def locked(
+    root: Path, *, acquire: cabc.Callable[[int], None] = _exclusive
+) -> cabc.Generator[int]:
     """Serialize writers across tasks, including moves between categories.
 
     Parameters
     ----------
     root : Path
         Existing sidecar directory shared by all writers.
+
+    acquire : callable, optional
+        Acquire the exclusive lock, optionally recording the wait.
 
     Yields
     ------
@@ -84,8 +93,7 @@ def locked(root: Path) -> cabc.Generator[int]:
     """
     fd = os.open(validated_root(root), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        with _transaction("scratch_lock_wait"):
-            fcntl.flock(fd, fcntl.LOCK_EX)
+        acquire(fd)
         yield fd
     finally:
         os.close(fd)
@@ -269,6 +277,22 @@ def create(
     return manifest
 
 
+def _plan_update(
+    current: Manifest,
+    metadata: Metadata,
+    categories: tuple[Category, Category],
+    now: dt.datetime,
+) -> tuple[Manifest, bool]:
+    """Validate the edits and decide whether the transaction requires a move."""
+    source, target = categories
+    data = apply(
+        metadata, dict(current), target, expiry=metadata.deadline(now, creating=False)
+    )
+    if source != target:
+        check_promotion(source)
+    return data, source != target
+
+
 def update(
     task: Task,
     metadata: Metadata,
@@ -308,18 +332,13 @@ def update(
         _directory(parent, task.name) as item,
     ):
         _verify_item(task.verify_path(), item)
-        data = apply(
-            metadata,
-            dict(task.read()),
-            target.category,
-            expiry=metadata.deadline(task.runtime.now, creating=False),
+        data, moving = _plan_update(
+            task.read(), metadata, (task.category, target.category), task.runtime.now
         )
-        if task != target:
-            check_promotion(task.category)
         check_move(task.verify_path(), task.runtime.inspect)
         _verify_item(task.verify_path(), item)
         path = _descriptor_path(item)
-        if task == target:
+        if not moving:
             task.io.replace(path, data)
         else:
             target.verify_path()

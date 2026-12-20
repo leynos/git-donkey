@@ -10,6 +10,7 @@ on standard output and reports operational errors on standard error.
 import collections.abc as cabc
 import dataclasses
 import datetime as dt
+import fcntl
 import functools
 import getpass
 import json
@@ -34,9 +35,9 @@ from git_donkey.scratch_observability import (
 from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_render import (
     _cleanup_report,
+    _ConfirmationRefusalError,
     _diagnostic,
     _inventory_report,
-    _refusal,
     _report,
 )
 from git_donkey.scratch_review import ConfirmationError, Inventory, Review
@@ -126,6 +127,12 @@ def _root(root: Path | None, locate: _Locator) -> Path:
     return validated_root(path)
 
 
+def _acquire(fd: int, *, flock: cabc.Callable[[int, int], None] = fcntl.flock) -> None:
+    """Measure only the wait for exclusive access."""
+    with _transaction("scratch_lock_wait"):
+        flock(fd, fcntl.LOCK_EX)
+
+
 def _runtime(inputs: Inputs, reviewed_pids: tuple[int, ...] = ()) -> Runtime:
     """Capture one observation time and user for each command."""
     return Runtime(
@@ -134,7 +141,7 @@ def _runtime(inputs: Inputs, reviewed_pids: tuple[int, ...] = ()) -> Runtime:
         functools.partial(
             _inspect, procfs=inputs.procfs, uid=inputs.uid, reviewed_pids=reviewed_pids
         ),
-        lock=locked,
+        lock=functools.partial(locked, acquire=_acquire),
     )
 
 
@@ -287,14 +294,14 @@ class _Commands:
         if options.confirm is None:
             result = service.preview(item)
         else:
+            location = item.verify_path()
             try:
                 observed = _ObservedRemoval(service, self.ports.event)
                 result = observed.remove(
                     item, options.confirm, authorize_recovery=options.authorize_recovery
                 )
             except ConfirmationError as exc:
-                msg = _refusal(item.verify_path(), exc)
-                raise ValueError(msg) from exc
+                raise _ConfirmationRefusalError(location, exc) from exc
         print(json.dumps(_cleanup_report(item.root, result)))
 
 

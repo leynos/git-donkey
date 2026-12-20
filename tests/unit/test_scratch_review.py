@@ -268,7 +268,6 @@ def test_linked_payload(tmp_path: Path, review: Review[Path, Inspection]) -> Non
 def test_rollback_events(
     tmp_path: Path,
     review: Review[Path, Inspection],
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Failure leaves the task writable and records only bounded outcomes."""
@@ -278,7 +277,10 @@ def test_rollback_events(
     token = str(review.preview(task).token)
     caplog.set_level(logging.INFO)
     recorder = observability.LoggingRecorder(logging.getLogger(__name__))
-    monkeypatch.setattr(observability, "get_recorder", lambda: recorder)
+    review = dataclasses.replace(
+        review,
+        withdraw=functools.partial(scratch_observability._withdraw, recorder=recorder),
+    )
 
     def fail(_file: str, dir_fd: int) -> None:
         """Verify that removal owns the sidecar lock at unlink."""
@@ -325,17 +327,17 @@ def test_preview_never_mutates(
     assert service.preview(_task(tmp_path)).token, "Preview issues a review token"
 
 
-def test_inventory_read_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_inventory_read_error(tmp_path: Path) -> None:
     """Distinguish unavailable storage from malformed manifests."""
     task = _task(tmp_path)
 
-    def fail(_task: Task) -> typ.Never:
+    def fail(_path: Path, _category: Category) -> typ.Never:
         """Simulate a filesystem read failure."""
         raise PermissionError
 
-    monkeypatch.setattr(Task, "read", fail)
+    io = dataclasses.replace(task.io, read=fail)
     with pytest.raises(PermissionError):
-        scan(tmp_path, _NOW, functools.partial(Task, runtime=task.runtime))
+        scan(tmp_path, _NOW, functools.partial(Task, runtime=task.runtime, io=io))
 
 
 def test_substitution(tmp_path: Path, review: Review[Path, Inspection]) -> None:

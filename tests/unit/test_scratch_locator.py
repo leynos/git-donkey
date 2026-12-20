@@ -130,3 +130,35 @@ def test_clean_composition(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     assert json.loads(capsys.readouterr().out)["removed"] == str(removed[0]), (
         "Print the receipt"
     )
+
+
+def test_preserve_confirmation_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A changed path after review cannot mask a stale confirmation."""
+    proc = tmp_path / "proc"
+    (proc / "self/fd").mkdir(parents=True)
+    (proc / "self/mountinfo").touch()
+    inputs = scratch.Inputs(
+        dt.datetime(2026, 1, 1, tzinfo=dt.UTC), proc, "operator", os.getuid()
+    )
+    subject = ["experiments", "demo", "--root", str(tmp_path / "sidecar")]
+    scratch.main(
+        ["create", *subject, "--purpose", "probe", "--hours", "0"], inputs=inputs
+    )
+    capsys.readouterr()
+
+    def change(path: Path, _digest: str) -> str:
+        """Redirect the name once review has captured the task."""
+        path.symlink_to(path.rename(tmp_path / "saved"))
+        return "current"
+
+    with pytest.raises(SystemExit):
+        scratch.main(
+            ["clean", *subject, "--confirm", "stale"],
+            inputs=inputs,
+            confirmation=change,
+        )
+    assert "Blocked or changed" in json.loads(capsys.readouterr().err)["error"], (
+        "Keep the original refusal"
+    )
