@@ -16,6 +16,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from git_donkey.wheresat_gates import gate_results
+from git_donkey.wheresat_ordering import integration_time_outcome
 from git_donkey.wheresat_records import (
     Ancestry,
     Established,
@@ -109,7 +110,9 @@ def test_utc_chronology_requires_distinct_seconds(second: int, offset: int) -> N
     case = permissive()
     answers = dict(case.facts.ancestry)
     answers[OLD_BASE, LANDED] = Ancestry.NOT_ANCESTOR
-    facts = dataclasses.replace(case.facts, ancestry=answers, recorded_at=observed)
+    facts = dataclasses.replace(
+        case.facts, ancestry=answers, recorded_at=observed, recorded_until=observed
+    )
     gates = gate_results(
         case.request,
         attested(OLD_BASE),
@@ -123,3 +126,31 @@ def test_utc_chronology_requires_distinct_seconds(second: int, offset: int) -> N
         1: GateOutcome.FAILED,
     }
     assert actual.outcome is expected[offset], actual
+
+
+@given(
+    second=st.integers(min_value=0, max_value=86400),
+    duration=st.integers(min_value=0, max_value=5),
+    offset=st.integers(min_value=-2, max_value=7),
+)
+def test_only_disjoint_events_order_against_refresh_intervals(
+    second: int,
+    duration: int,
+    offset: int,
+) -> None:
+    """Generated waiting intervals keep every overlapping integration pending."""
+    start = dt.datetime(2026, 9, 1, tzinfo=dt.UTC) + dt.timedelta(seconds=second)
+    end = start + dt.timedelta(seconds=duration)
+    merged = start + dt.timedelta(seconds=offset)
+    expected = GateOutcome.INDETERMINATE
+    if offset < 0:
+        expected = GateOutcome.PASSED
+    elif offset > duration:
+        expected = GateOutcome.FAILED
+    assert integration_time_outcome(start, end, merged) is expected, (
+        "only events strictly outside the refresh interval have an ordering"
+    )
+    if offset >= 0:
+        assert (
+            integration_time_outcome(start, None, merged) is GateOutcome.INDETERMINATE
+        ), "a start-only legacy record has no bound proving a later integration"

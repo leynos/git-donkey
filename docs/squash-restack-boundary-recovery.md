@@ -443,27 +443,28 @@ finding its parent after `git plonk --hard` deleted that parent's branch — is 
 
 ### Refresh observation time
 
-New refresh records also store an aware UTC observation timestamp in the
-reserved evidence value as `stack-record-refreshed@<target>@<UTC-time>`. The
-command accepts an injected clock through `WheresatDependencies.clock`. In
-production the default reads the host UTC clock. Birth and older records have
-no timestamp and require no migration. The parser rejects malformed or non-UTC
-timestamps. The complete record, including this observation, participates in
-comparison and rollback under the shared mutation lock.
+New refresh records store aware UTC start and completion observations in the
+reserved evidence value as
+`stack-record-refreshed@<target>@<UTC-start>@<UTC-completion>`. The start is
+captured before lock admission, including time spent waiting. After the primary
+anchor and configuration write completes, the writer records the completion
+bound while holding the same lock. Birth records and older refreshes remain
+readable without migration. Start-only records have no upper bound and cannot
+establish that a later integration superseded the refresh.
 
-When target ancestry cannot establish inclusion, Gate 8 compares the recorded
-observation with the authoritative forge `merged_at` timestamp. This assumes
-the host and forge clocks are synchronized. A strictly later integration
-demotes the record. An earlier integration preserves the claim. Observations
-within the same second, or a missing or malformed time, leave ordering
-indeterminate. Commit author and committer dates supply no ordering evidence.
-Clock skew can invalidate the chronological inference, so hosts recording
-boundaries must keep their clocks synchronized. Existing records without an
-observation retain the conservative graph-only behaviour.
-
-A failed query concerning only the known recorded boundary stays scoped to that
-boundary. Independent evidence may still establish the same boundary. A pending
-rival at an equal or stronger rank continues to block a different answer.
+When target ancestry cannot establish inclusion, Gate 8 compares the interval
+with the authoritative forge `merged_at` timestamp. This assumes the host and
+forge clocks are synchronized and rounds observations down to whole seconds. A
+strictly later integration demotes the record. An integration strictly before
+the start preserves the claim and makes the additional target query
+unnecessary. An integration during the write, a same-second comparison, or a
+missing or malformed observation leaves ordering indeterminate. Commit author
+and committer dates supply no ordering evidence. Clock skew can invalidate the
+chronological inference, so hosts recording boundaries must keep their clocks
+synchronized. Target inclusion remains independent evidence of prior landing.
+Read failures concerning only the known recorded boundary stay scoped to that
+boundary. Independent evidence may still establish it, while a pending rival at
+an equal or stronger rank blocks a different answer.
 
 ### Typed UTC observations
 
@@ -479,3 +480,10 @@ stored timestamps make the record malformed.
 Gate 8 compares typed instants and rounds down to whole seconds. It parses no
 stored timestamp spelling. Chronological outcomes state their synchronized
 clock assumption explicitly and remain an inference under that assumption.
+
+The Git storage adapter decodes the evidence wire field through
+`git_donkey.stack_record_evidence` before constructing `RecordFields`. The
+domain receives the evidence kind, target, typed observations and explicit
+`evidence_error` separately. The domain model imports neither that codec nor
+the timestamp parser. See [refresh interval bounds](#refresh-observation-time)
+for the storage and rollback contract.

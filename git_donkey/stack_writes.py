@@ -4,7 +4,8 @@ This is the write half of the record store, and :mod:`git_donkey.stack_store`
 is the read half: between them they are the only modules in the package that
 touch a record's two artefacts, so no command builds a ref path, parses a
 configuration value, or decides for itself which of two artefacts wins. The
-format and its pure decisions live in :mod:`git_donkey.stack_records`.
+pure decisions live in :mod:`git_donkey.stack_records`; the storage codec is
+owned by :mod:`git_donkey.stack_record_evidence`.
 
 A caller that only reads holds a
 :class:`~git_donkey.stack_record_ports.StackRecordReader` and cannot write through it.
@@ -38,6 +39,7 @@ from __future__ import annotations
 import collections.abc as cabc
 import contextlib
 import dataclasses
+import functools
 import typing as typ
 
 from git import GitCommandError
@@ -46,12 +48,15 @@ from git_donkey import (
     stack_record_faults,
     stack_record_git,
     stack_record_ports,
+    stack_record_refresh,
     stack_record_sweep,
     stack_records,
     stack_store,
 )
 
 if typ.TYPE_CHECKING:
+    import datetime as dt
+
     from git import Repo
 
 _MISSING_CONFIG_KEY: typ.Final = 5
@@ -173,8 +178,13 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
     ----------
     repo : Repo
         Repository holding the configuration and the refs.
+    refresh_clock : collections.abc.Callable[[], datetime.datetime] | None, optional
+        UTC completion clock for refresh intervals, independent of retention.
+        Omitted, the writer reads the host UTC clock.
 
     """
+
+    refresh_clock: cabc.Callable[[], dt.datetime] | None = None
 
     def create(self, record: stack_records.StackRecord) -> None:
         """Write ``record`` for a branch that must not already have one.
@@ -304,6 +314,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             written in those cases either.
 
         """
+        record = dataclasses.replace(record, recorded_until=None)
         values = stack_record_git.record_values(record)
         with stack_record_faults.mutation_lock(self.repo):
             if self.read(record.branch) != expected_record:
@@ -321,27 +332,18 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         expected_old: str,
     ) -> None:
         """Update ``record`` with the record lock already held."""
-        try:
-            previous = self._branch_config(record.branch)
-        except GitCommandError as exc:
-            detail = stack_record_faults.git_failure(exc)
-            message = f"cannot capture the stack record for {record.branch!r}: {detail}"
-            raise stack_record_ports.StackRecordError(message) from exc
-        # The anchor and the values are one commit boundary. A failed anchor
-        # CAS changed nothing and must not undo a concurrent writer's record, so
-        # that refusal is re-raised before the rollback handler.
-        try:
-            self._write_anchor(record, expected_old=expected_old)
-            self._write_configuration(record, values)
-        except stack_record_ports.StackRecordConflictError:
-            raise
-        except (stack_record_ports.StackRecordError, KeyboardInterrupt):
-            # The record the caller found is put back rather than deleted, so a
-            # refresh that fails part way through changes nothing at all. A
-            # Ctrl-C is undone the same way and then re-raised, because it is
-            # the process stopping rather than a refusal the caller can weigh.
-            self._undo_write(record, expected_old=expected_old, previous=previous)
-            raise
+        transaction = stack_record_refresh.RefreshTransaction(
+            capture=functools.partial(self._branch_config, record.branch),
+            write_anchor=functools.partial(
+                self._write_anchor, record, expected_old=expected_old
+            ),
+            write_values=self._write_configuration,
+            restore=lambda previous: self._undo_write(
+                record, expected_old=expected_old, previous=previous
+            ),
+            completion_clock=self.refresh_clock,
+        )
+        stack_record_refresh.refresh_locked(transaction, record, values)
 
     def sweep(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
         """Clear the records of branches that no longer exist.
@@ -428,14 +430,10 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         record: stack_records.StackRecord,
         values: cabc.Mapping[stack_record_git.RecordKey, str],
     ) -> None:
-        """Write the record's four configuration values.
+        """Write selected configuration values and invalidate the cached listing.
 
-        A Git refusal is reported as a failed record write rather than as the
-        Git error itself, because both callers have already published an anchor
-        by the time this runs and both respond by undoing that anchor. The
-        reader's cached listing is discarded first, whether or not the write
-        reaches its last value, so no later read is answered from what the
-        configuration held before.
+        Both primary refresh and completion metadata writes use this method.
+        The caller restores the anchor and configuration if a write fails.
 
         Raises
         ------

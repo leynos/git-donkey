@@ -857,8 +857,13 @@ git wheresat --branch issue-123-fix
 ```
 
 Without `--record` the command never moves a branch, never changes a worktree
-or the index, and writes no stack record. It does add persistent evidence refs
-under `refs/wheresat/`: a fetched parent head is cached at
+or the index, and writes no stack record. With `--record`, the command stores
+when the refresh starts and finishes. A squash that overlaps that write leaves
+its ordering uncertain. The tool treats an integration as later only when it
+follows the completed write. See the
+[refresh interval contract](stack-records.md#refresh-interval-bounds). The
+command also adds persistent evidence refs under `refs/wheresat/`: a fetched
+parent head is cached at
 `refs/wheresat/parent-head/<owner>/<repository>/<number>` so later runs need
 not fetch it again, and a boundary ref is retained at
 `refs/wheresat/boundary/<branch>` for a boundary that nothing else reaches, so

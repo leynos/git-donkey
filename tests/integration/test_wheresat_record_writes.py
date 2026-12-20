@@ -51,6 +51,7 @@ from tests.integration.wheresat_record_helpers import (
 )
 
 if typ.TYPE_CHECKING:
+    import datetime as dt
     from pathlib import Path
 
     from git import Repo
@@ -477,10 +478,12 @@ def test_only_a_write_run_builds_a_command_writer(
         built_refs.append(repo)
         return original_refs(repo)
 
-    def counting_records(repo: Repo) -> stack_writes.GitStackRecordWriter:
+    def counting_records(
+        repo: Repo, *, refresh_clock: cabc.Callable[[], dt.datetime] | None = None
+    ) -> stack_writes.GitStackRecordWriter:
         """Record the repository, then build the record writer."""
         built_records.append(repo)
-        return original_records(repo)
+        return original_records(repo, refresh_clock=refresh_clock)
 
     with (
         mock.patch.object(wheresat_refs, "GitWheresatRefWriter", counting_refs),

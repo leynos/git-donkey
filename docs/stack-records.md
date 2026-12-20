@@ -84,13 +84,19 @@ configuration section:
 
 _Table 1: the four configuration keys that carry a record's values._
 
-A refresh writes `stack-record-refreshed@<target>@<UTC-time>` into the evidence
-field, where `<target>` is the full resolved replay target object ID. Keeping
-the values together prevents an older writer from leaving a stale target behind
-when it replaces the evidence. Older readers treat the extended kind as
-unclassified. Birth records and earlier unsuffixed refreshes remain readable
-with unknown ordering. A malformed target makes the record malformed. The
-target participates in the same locked comparison and rollback as the tip.
+A refresh writes `stack-record-refreshed@<target>@<UTC-start>@<UTC-completion>`
+into the evidence field, where `<target>` is the full resolved replay target
+object ID and both observations are aware UTC timestamps. The start is captured
+before lock admission. Completion is recorded after the primary write while the
+writer still holds the shared lock. Keeping all values together prevents an
+older writer from leaving a stale target behind when it replaces the evidence.
+A reader that sees the primary record before completion metadata is written has
+no upper bound and cannot infer that an integration followed the refresh. Older
+readers treat the extended kind as unclassified. Birth records remain readable.
+Start-only older refreshes can preserve a claim when integration strictly
+precedes the recorded start, but cannot prove that integration followed the
+refresh. A malformed target or timestamp makes the record malformed. The values
+participate in the same locked comparison and rollback as the tip.
 
 The anchor ref `refs/stack-bases/<encoded-branch>` holds the same boundary
 commit as `stackBase`. It exists to keep that commit reachable, so `git gc`
@@ -164,11 +170,12 @@ writer does not itself write a remote-tracking parent.
 ### Refresh observation time
 
 The evidence value for a new refresh is
-`stack-record-refreshed@<target>@<UTC-time>`. The parser rejects malformed
-timestamps and non-zero offsets. Older records remain readable. The target and
-time participate in the locked comparison and rollback together. The
+`stack-record-refreshed@<target>@<UTC-start>@<UTC-completion>`. The parser
+rejects malformed timestamps and non-zero offsets. Older records remain
+readable. The target and both observations participate in the locked comparison
+and rollback together. The
 [recovery design](squash-restack-boundary-recovery.md#refresh-observation-time)
-defines how the observation affects evidence strength.
+defines how the interval affects evidence strength.
 
 ## Who writes what
 
@@ -397,3 +404,11 @@ stored timestamps make the record malformed.
 Gate 8 compares typed instants and rounds down to whole seconds. It parses no
 stored timestamp spelling. Chronological outcomes state their synchronized
 clock assumption explicitly and remain an inference under that assumption.
+
+The Git storage adapter decodes the evidence wire field through
+`git_donkey.stack_record_evidence` before constructing `RecordFields`. The
+domain receives the evidence kind, target, typed observations and explicit
+`evidence_error` separately. The domain model imports neither that codec nor
+the timestamp parser. Completion-clock failures, metadata write failures and
+interruption restore the previous record and anchor before releasing the
+mutation lock.

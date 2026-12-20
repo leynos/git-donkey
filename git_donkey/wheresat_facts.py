@@ -34,12 +34,14 @@ from git_donkey.wheresat_faults import (
     Fault,
     strongest_tier,
 )
+from git_donkey.wheresat_ordering import integration_time_outcome
 from git_donkey.wheresat_patches import _ambiguous_matches, _patch_answers
 from git_donkey.wheresat_records import (
     Ancestry,
     CommitRange,
     EvidenceKind,
     EvidenceTier,
+    GateOutcome,
     GraphFacts,
     is_record_kind,
     range_key,
@@ -176,6 +178,7 @@ def assemble_facts(
             prefix_changes=patches.prefix_changes,
             recorded_target=evidence.recorded_target,
             recorded_at=evidence.recorded_at,
+            recorded_until=evidence.recorded_until,
             record_recorded_from=evidence.recorded_from,
             range_merges=merges.answers,
         ),
@@ -280,6 +283,12 @@ def _ordering_questions(
     answers: cabc.Mapping[tuple[str, str], Ancestry],
 ) -> tuple[_AncestryQuestion, ...]:
     """Plan refresh ordering from the completed initial answers without mutation."""
+    merged = context.parent.merge_instant if context.parent else None
+    if (
+        integration_time_outcome(evidence.recorded_at, evidence.recorded_until, merged)
+        is GateOutcome.PASSED
+    ):
+        return ()
     target = evidence.recorded_target
     landed = _landed(context)
     if target is None or landed is None:

@@ -14,7 +14,6 @@ is in ``tests/integration/test_stack_record_lifecycle.py``.
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
 
 import pytest
 
@@ -295,47 +294,3 @@ def test_an_object_id_is_a_full_hexadecimal_id() -> None:
     assert stack_records.is_object_id("a" * 64), "a 64-character hex ID is an object ID"
     assert not stack_records.is_object_id("abc1234"), "an abbreviation is not an ID"
     assert not stack_records.is_object_id("g" * 40), "a non-hex value is not an ID"
-
-
-def test_an_abbreviated_refresh_target_is_malformed() -> None:
-    """A stored target cannot depend on the current object database."""
-    fields = _fields(evidence=f"{stack_records.EVIDENCE_REFRESHED}@abcd")
-    result = stack_records.reconcile("child", fields, _SEED, branch_exists=True)
-    assert isinstance(result, stack_records.RecordMalformed), result
-
-
-@pytest.mark.parametrize(
-    ("kind", "target"),
-    [(stack_records.EVIDENCE_REFRESHED, _OTHER), ("legacy-evidence", None)],
-)
-def test_refresh_evidence_codec_round_trips(kind: str, target: str | None) -> None:
-    """Storage encoding and the shared parser retain the complete evidence."""
-    fields = _fields(evidence=stack_records.encode_refresh_evidence(kind, target))
-    record = stack_records.reconcile("child", fields, _SEED, branch_exists=True)
-    assert isinstance(record, stack_records.StackRecord), record
-    assert (record.evidence, record.recorded_target) == (kind, target), record
-
-
-@pytest.mark.parametrize(
-    "observed", ["", "broken", "2026-09-01T10:00:00", "2026-09-01T10:00:00+01:00"]
-)
-def test_refresh_time_requires_aware_utc(observed: str) -> None:
-    """Malformed and local clock values cannot become chronology evidence."""
-    encoded = f"{stack_records.EVIDENCE_REFRESHED}@{_OTHER}@{observed}"
-    result = stack_records.reconcile(
-        "child", _fields(evidence=encoded), _SEED, branch_exists=True
-    )
-    assert isinstance(result, stack_records.RecordMalformed), result
-
-
-def test_refresh_observation_codec_round_trip() -> None:
-    """The observation clock survives persistence together with the target."""
-    observed = dt.datetime(2026, 9, 1, 9, 30, tzinfo=dt.UTC)
-    encoded = stack_records.encode_refresh_evidence(
-        stack_records.EVIDENCE_REFRESHED, _OTHER, observed
-    )
-    record = stack_records.reconcile(
-        "child", _fields(evidence=encoded), _SEED, branch_exists=True
-    )
-    assert isinstance(record, stack_records.StackRecord), record
-    assert record.recorded_at == observed, record

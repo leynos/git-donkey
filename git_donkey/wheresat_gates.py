@@ -42,6 +42,7 @@ import dataclasses
 import typing as typ
 
 from git_donkey import stack_records
+from git_donkey.wheresat_ordering import integration_time_outcome
 from git_donkey.wheresat_records import (
     GATE_NAMES,
     Ancestry,
@@ -456,21 +457,17 @@ def _integration_order(
             GateOutcome.PASSED,
             "the refresh target already included the parent's integration",
         )
-    observed = facts.recorded_at.replace(microsecond=0) if facts.recorded_at else None
-    merged = merged_at.replace(microsecond=0) if merged_at else None
-    if observed is not None and merged is not None:
-        if observed == merged:
-            return _Clause(
-                GateOutcome.INDETERMINATE,
-                "the refresh and integration observations share one second",
-            )
+    chronology = integration_time_outcome(
+        facts.recorded_at, facts.recorded_until, merged_at
+    )
+    if chronology is not GateOutcome.INDETERMINATE:
         return _Clause(
-            GateOutcome.FAILED if merged > observed else GateOutcome.PASSED,
-            "assuming synchronized clocks, the forge integration "
-            "followed the refresh observation"
-            if merged > observed
-            else "assuming synchronized clocks, the refresh observation "
-            "followed the forge integration",
+            chronology,
+            "assuming synchronized clocks, the forge integration followed "
+            "the completed refresh"
+            if chronology is GateOutcome.FAILED
+            else "assuming synchronized clocks, the forge integration preceded "
+            "the refresh start",
         )
     return _Clause(
         GateOutcome.INDETERMINATE,

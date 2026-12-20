@@ -9,8 +9,8 @@ no GitPython, filesystem, network, or process access. Ref paths and
 configuration keys belong to the Git adapter in
 :mod:`git_donkey.stack_record_git`, which decodes a stored section
 into :class:`RecordFields` before :func:`reconcile` is asked to decide.
-The shared reserved-evidence codec lives here so record writers and readers
-share one target encoding and one validated UTC timestamp translation.
+The Git adapter translates reserved evidence fields into classified kinds,
+object IDs and UTC instants before these decisions run.
 
 A record is split across two artefacts with different lifetimes. The four
 configuration keys in the branch's own section hold the *values*, and the
@@ -33,8 +33,6 @@ import dataclasses
 import enum
 import re
 import typing as typ
-
-from git_donkey.utc_observations import parse_utc_observation
 
 if typ.TYPE_CHECKING:
     import datetime as dt
@@ -167,7 +165,9 @@ class StackRecord:
     recorded_target : str | None, optional
         Resolved replay target at refresh, absent on birth and legacy records.
     recorded_at : datetime.datetime | None, optional
-        Aware UTC observation captured at refresh, absent on legacy records.
+        Aware UTC observation captured before lock admission.
+    recorded_until : datetime.datetime | None, optional
+        Upper bound captured after the primary refresh write.
 
     """
 
@@ -178,6 +178,7 @@ class StackRecord:
     evidence: str
     recorded_target: str | None = None
     recorded_at: dt.datetime | None = None
+    recorded_until: dt.datetime | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -378,6 +379,14 @@ class RecordFields:
         The stored child tip, as written.
     evidence : str | None
         The stored evidence kind, as written.
+    recorded_target : str | None, optional
+        Refresh target already translated by the storage adapter.
+    recorded_at : datetime.datetime | None, optional
+        Aware UTC refresh observation already translated by the adapter.
+    recorded_until : datetime.datetime | None, optional
+        Upper bound of the primary write already translated by the adapter.
+    evidence_error : str | None, optional
+        Explicit decoding failure from the storage adapter.
     repeated_values : tuple[tuple[str, tuple[str, ...]], ...]
         Every value seen for a record key that appeared more than once, keyed
         by the canonical lower-case key name. Reconciliation rejects a field
@@ -392,6 +401,10 @@ class RecordFields:
     recorded_from: str | None = None
     evidence: str | None = None
     repeated_values: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    recorded_target: str | None = None
+    recorded_at: dt.datetime | None = None
+    recorded_until: dt.datetime | None = None
+    evidence_error: str | None = None
 
 
 def _missing_fields(fields: RecordFields) -> list[str]:
@@ -404,51 +417,6 @@ def _missing_fields(fields: RecordFields) -> list[str]:
         "stackbaseevidence": bool(fields.evidence),
     }
     return [name for name, has_value in present.items() if not has_value]
-
-
-def encode_refresh_evidence(
-    kind: str, target: str | None, recorded_at: dt.datetime | None = None
-) -> str:
-    """Encode a record evidence kind and optional refresh target.
-
-    Parameters
-    ----------
-    kind : str
-        Evidence kind, including unclassified legacy values.
-    target : str | None
-        Full object ID captured at refresh, or no refresh target.
-    recorded_at : datetime.datetime | None, optional
-        Aware UTC refresh observation to encode in ISO 8601 format.
-
-    Returns
-    -------
-    str
-        The stored evidence value, decoded by the record parser.
-
-    Examples
-    --------
-    >>> encode_refresh_evidence("stack-record-birth", None)
-    'stack-record-birth'
-
-    """
-    value = kind if target is None else f"{kind}@{target}"
-    return value if recorded_at is None else f"{value}@{recorded_at.isoformat()}"
-
-
-def _refresh_evidence(
-    branch: str, value: str | None
-) -> tuple[str, str | None, dt.datetime | None] | RecordMalformed:
-    """Separate and validate the target only for the reserved refreshed kind."""
-    if value and value.startswith(f"{EVIDENCE_REFRESHED}@"):
-        kind, _, remainder = value.partition("@")
-        target, separator, recorded_at = remainder.partition("@")
-        if not is_object_id(target):
-            return RecordMalformed(f"invalid refresh target for {branch!r}")
-        observed = parse_utc_observation(recorded_at) if separator else None
-        if separator and observed is None:
-            return RecordMalformed(f"invalid UTC refresh time for {branch!r}")
-        return kind, target, observed
-    return value or "", None, None
 
 
 def _parse_record(branch: str, fields: RecordFields) -> StackRecord | RecordMalformed:
@@ -465,29 +433,36 @@ def _parse_record(branch: str, fields: RecordFields) -> StackRecord | RecordMalf
         )
     base = fields.base or ""
     recorded_from = fields.recorded_from or ""
-    if not is_object_id(base):
-        return RecordMalformed(
-            f"the record for {branch!r} names a boundary that is not a full "
-            f"object ID: {base!r}"
-        )
-    if not is_object_id(recorded_from):
-        return RecordMalformed(
-            f"the record for {branch!r} names a child tip that is not a full "
-            f"object ID: {recorded_from!r}"
-        )
-    decoded = _refresh_evidence(branch, fields.evidence)
-    if isinstance(decoded, RecordMalformed):
-        return decoded
-    evidence, target, recorded_at = decoded
+    identity_error = _record_identity_error(branch, base, recorded_from)
+    if identity_error is not None:
+        return identity_error
+    if fields.evidence_error is not None:
+        return RecordMalformed(f"{fields.evidence_error} for {branch!r}")
     return StackRecord(
         branch=branch,
         parent=fields.parent,
         base=base,
         recorded_from=recorded_from,
-        evidence=evidence,
-        recorded_target=target,
-        recorded_at=recorded_at,
+        evidence=fields.evidence or "",
+        recorded_target=fields.recorded_target,
+        recorded_at=fields.recorded_at,
+        recorded_until=fields.recorded_until,
     )
+
+
+def _record_identity_error(
+    branch: str,
+    base: str,
+    recorded_from: str,
+) -> RecordMalformed | None:
+    """Validate the required object identities in a decoded record."""
+    for name, value in (("boundary", base), ("child tip", recorded_from)):
+        if not is_object_id(value):
+            return RecordMalformed(
+                f"the record for {branch!r} names a {name} that is not a full "
+                f"object ID: {value!r}"
+            )
+    return None
 
 
 def reconcile(

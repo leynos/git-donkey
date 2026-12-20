@@ -17,10 +17,8 @@ branch being deleted. It proposes no boundary of its own: it feeds the rungs
 that need a parent head, which is exactly the role the recovery procedure gives
 it.
 
-Two rungs are the deep comparison, and they are the only ones a run can leave
-out: a deep comparison asks whether the work a child commit carries already landed on
-the target, and that is a cost the user chooses to pay, so a run without the
-flag does not put the question at all rather than answering it emptily (see
+Two optional rungs compare the child against landed content. A run without
+deep comparison puts neither question (see
 :mod:`git_donkey.wheresat_deep`). What the comparison finds is inferred
 evidence, so a comparison that could not be taken is carried in the run's
 warnings rather than among the faults: a fault forces the verdict
@@ -230,6 +228,7 @@ class CollectedEvidence:
     rung_outcomes: tuple[RungOutcome, ...] = ()
     recorded_target: str | None = None
     recorded_at: dt.datetime | None = None
+    recorded_until: dt.datetime | None = None
 
 
 def _record_evidence(context: CollectionContext) -> CollectionResult:
@@ -532,6 +531,7 @@ def collect_evidence(
     return CollectedEvidence(
         recorded_target=record.recorded_target if record else None,
         recorded_at=record.recorded_at if record else None,
+        recorded_until=record.recorded_until if record else None,
         candidates=kept,
         parent_head=prepared.parent_head,
         recorded_from=record.recorded_from if record else None,

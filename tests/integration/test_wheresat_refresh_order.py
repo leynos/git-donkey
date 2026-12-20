@@ -1,4 +1,16 @@
-"""Refresh target storage and squash ordering through the command boundary."""
+"""Refresh target storage and squash ordering through the command boundary.
+
+Protect Gate 8 against the squash-ordering regression in issue #215. Exercise
+refresh before creating a squash, later integration that demotes the refreshed
+claim, legacy and unreadable targets, UTC clock validation and the effective
+evidence tier exposed by reports. Drive the production command and persisted
+record together so unit-level ordering answers also hold through collection.
+
+Reuse ``wheresat_helpers``, ``wheresat_record_helpers`` and
+``wheresat_scenarios`` for real repositories, stored records and scripted forge
+answers. Complement ``test_wheresat_record_writes`` mutation tests and the
+unit gate and ordering suites with complete user-facing command sequences.
+"""
 
 from __future__ import annotations
 

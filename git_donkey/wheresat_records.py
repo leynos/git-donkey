@@ -501,6 +501,7 @@ class GraphFacts:
     record_recorded_from: str | None
     recorded_target: str | None = None
     recorded_at: dt.datetime | None = None
+    recorded_until: dt.datetime | None = None
     # Merge commits per replay range, keyed the way the ranges are. A range key
     # absent here was never read for merges, which is every case but a run that
     # established a boundary and is about to print a replay plan.

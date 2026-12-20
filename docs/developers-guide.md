@@ -572,11 +572,12 @@ the behavioural contracts callers rely on are:
 
 - `StackRecord.recorded_target` contains the resolved replay target captured
   at refresh and is `None` for birth and legacy records. The shared parser and
-  `encode_refresh_evidence` in `stack_records` own the evidence format
-  `stack-record-refreshed@<target>@<UTC-time>`. The optional `recorded_at`
-  observation comes from `WheresatDependencies.clock` or the system UTC clock.
-  Malformed targets or timestamps make the record malformed. See the
-  [stack-record design](stack-records.md) for the canonical format.
+  `encode_refresh_evidence` in `stack_record_evidence` own the evidence format
+  `stack-record-refreshed@<target>@<UTC-start>@<UTC-completion>`. The start is
+  captured before lock admission, and the optional completion bound is written
+  after the primary update under the same lock. Malformed targets or timestamps
+  make the record malformed. See the [stack-record design](stack-records.md)
+  for the canonical format.
 - Refresh compares and rolls back the complete record, including the target
   and child tip, under the shared lock. See the
   [stack-record design](stack-records.md) for the mutation contract.
@@ -1267,18 +1268,20 @@ they are not on `PATH`.
 
 ### Refresh observation time
 
-`StackRecord.recorded_at` and `GraphFacts.recorded_at` carry an optional aware
-UTC observation. `WheresatDependencies.clock` injects the write clock.
-Production uses the host UTC clock. The evidence encoder and parser in
-`stack_records` own the optional timestamp suffix. Compare-and-swap and
-rollback include the observation with every other record field.
-
-The pure gate compares this observation with forge `merged_at` at whole-second
-precision under the
+`StackRecord.recorded_at` and `GraphFacts.recorded_at` carry the aware UTC
+start. `recorded_until` is the optional completion bound.
+`WheresatDependencies.clock` injects the start clock. Production uses the host
+UTC clock. The adapter codec in `stack_record_evidence` owns the evidence wire
+format. Compare-and-swap and rollback include both observations with every
+other record field. The pure gate compares this interval with forge `merged_at`
+at whole-second precision under the
 [synchronized-clock assumption](squash-restack-boundary-recovery.md#refresh-observation-time).
-Read failures carry known boundary scope in `Fault.boundaries`, so independent
-same-boundary evidence survives an unreadable refresh target. The pure query
-planner consumes completed answer mappings and never reads consumer mutations.
+An integration after completion demotes the record. An integration strictly
+before the start preserves it. Overlapping and same-second observations remain
+indeterminate. Read failures carry known boundary scope in `Fault.boundaries`,
+so independent same-boundary evidence survives an unreadable refresh target.
+The pure query planner consumes completed answer mappings and never reads
+consumer mutations.
 
 ### Typed UTC observations
 
@@ -1294,3 +1297,11 @@ stored timestamps make the record malformed.
 Gate 8 compares typed instants and rounds down to whole seconds. It parses no
 stored timestamp spelling. Chronological outcomes state their synchronized
 clock assumption explicitly and remain an inference under that assumption.
+
+The Git storage adapter decodes the evidence wire field through
+`git_donkey.stack_record_evidence` before constructing `RecordFields`. The
+domain receives the evidence kind, target, typed observations and explicit
+`evidence_error` separately. The domain model imports neither that codec nor
+the timestamp parser. See
+[refresh interval bounds](stack-records.md#refresh-interval-bounds) for
+completion metadata and rollback.

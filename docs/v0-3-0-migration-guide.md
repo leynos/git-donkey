@@ -109,10 +109,13 @@ See the [users' guide](users-guide.md) for refresh usage and the
 ### Refresh observation time
 
 New refresh records extend the evidence value to
-`stack-record-refreshed@<target>@<UTC-time>`. Readers predating the extension
-may classify it as unknown or malformed. Older records remain readable without
-migration. The observation can establish refresh ordering against the forge
-merge time, assuming synchronized clocks. Same-second observations remain
-indeterminate. See the
+`stack-record-refreshed@<target>@<UTC-start>@<UTC-completion>`. Readers
+predating the extension may classify it as unknown or malformed. Older records
+remain readable without migration. The start is captured before lock admission
+and the completion bound after the primary write. Under synchronized host and
+forge clocks, integration after completion demotes the record and integration
+before the start preserves it. Overlapping or same-second observations remain
+indeterminate. A start-only older record has no upper bound and cannot prove a
+later integration. See the
 [recovery design](squash-restack-boundary-recovery.md#refresh-observation-time)
-for the contract and limitations.
+for the full contract and limitations.

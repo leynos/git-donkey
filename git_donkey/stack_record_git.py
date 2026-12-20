@@ -21,6 +21,10 @@ import re
 import typing as typ
 
 from git_donkey import stack_records
+from git_donkey.stack_record_evidence import (
+    decode_refresh_evidence,
+    encode_refresh_evidence,
+)
 
 RECORD_VERSION: typ.Final = "v1"
 """Version prefix on every value, so a later revision can extend the grammar."""
@@ -545,13 +549,18 @@ def record_fields(
         for key in RecordKey
         if len(folded.get(key.value, ())) > 1
     )
+    evidence = decode_refresh_evidence(_last_value(folded, RecordKey.EVIDENCE))
     return stack_records.RecordFields(
         is_present=present,
         parent=parent,
         unreadable_parent=unreadable_parent,
         base=_last_value(folded, RecordKey.BASE),
         recorded_from=_last_value(folded, RecordKey.RECORDED_FROM),
-        evidence=_last_value(folded, RecordKey.EVIDENCE),
+        evidence=evidence.kind,
+        recorded_target=evidence.target,
+        recorded_at=evidence.observed,
+        recorded_until=evidence.completed,
+        evidence_error=evidence.error,
         repeated_values=repeated,
     )
 
@@ -594,8 +603,11 @@ def record_values(record: stack_records.StackRecord) -> dict[RecordKey, str]:
         RecordKey.PARENT: render_parent(record.parent),
         RecordKey.BASE: record.base,
         RecordKey.RECORDED_FROM: record.recorded_from,
-        RecordKey.EVIDENCE: stack_records.encode_refresh_evidence(
-            record.evidence, record.recorded_target, record.recorded_at
+        RecordKey.EVIDENCE: encode_refresh_evidence(
+            record.evidence,
+            record.recorded_target,
+            record.recorded_at,
+            record.recorded_until,
         ),
     }
     rendered = {key.value: value for key, value in values.items()}

@@ -585,10 +585,28 @@ def test_only_strict_utc_observation_orders_integration(
     answers[OLD_BASE, LANDED] = Ancestry.NOT_ANCESTOR
     case = dataclasses.replace(
         case,
-        facts=dataclasses.replace(case.facts, ancestry=answers, recorded_at=observed),
+        facts=dataclasses.replace(
+            case.facts, ancestry=answers, recorded_at=observed, recorded_until=observed
+        ),
         parent=dataclasses.replace(parent_pull_request(), merge_instant=merged),
         candidates=(attested(OLD_BASE),),
     )
     gates = gate_results(case.request, case.candidates[0], case.facts, case.parent)
     gate = next(one for one in gates if one.name is GateName.RECORD_NOT_SUPERSEDED)
     assert gate.outcome is outcome, gate
+
+
+def test_overlapping_refresh_interval_keeps_gate_pending() -> None:
+    """An integration during a blocked refresh has no strict chronological order."""
+    case = permissive()
+    answers = dict(case.facts.ancestry)
+    answers[OLD_BASE, LANDED] = Ancestry.NOT_ANCESTOR
+    facts = dataclasses.replace(
+        case.facts,
+        ancestry=answers,
+        recorded_at=dt.datetime(2026, 9, 1, 9, 29, tzinfo=dt.UTC),
+        recorded_until=dt.datetime(2026, 9, 1, 9, 31, tzinfo=dt.UTC),
+    )
+    gates = gate_results(case.request, attested(OLD_BASE), facts, parent_pull_request())
+    gate = next(one for one in gates if one.name is GateName.RECORD_NOT_SUPERSEDED)
+    assert gate.outcome is GateOutcome.INDETERMINATE, "overlap cannot demote the record"
