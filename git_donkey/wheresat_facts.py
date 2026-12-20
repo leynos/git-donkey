@@ -48,6 +48,8 @@ from git_donkey.wheresat_records import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from git_donkey.wheresat_records import PathChange
+
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class CollectedFacts:
@@ -148,7 +150,11 @@ def assemble_facts(
     patches = _patch_answers(
         context, landed=_landed(context), commits=_tiered_commits(evidence)
     )
-    trees = _tree_answers(context, evidence, ranges.contents)
+    trees = _tree_answers(
+        context,
+        evidence,
+        _ReplayEvidence(ranges.contents, patches.landed_changes, ancestry),
+    )
     merges = _merge_answers(context, evidence)
     return CollectedFacts(
         facts=GraphFacts(
@@ -326,10 +332,17 @@ def _range_of(
     return CommitRange(tuple(answer or ())), None
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _ReplayEvidence:
+    """Previously collected answers needed to distinguish inherited content."""
+
+    contents: cabc.Mapping[str, CommitRange]
+    landing: cabc.Mapping[str, PathChange] | None
+    ancestry: _AncestryAnswers
+
+
 def _tree_answers(
-    context: CollectionContext,
-    evidence: CollectedEvidence,
-    contents: cabc.Mapping[str, CommitRange],
+    context: CollectionContext, evidence: CollectedEvidence, replay: _ReplayEvidence
 ) -> _TreeAnswers:
     """Return the replay-range commits carrying the landed commit's tree.
 
@@ -357,8 +370,8 @@ def _tree_answers(
         The run's inputs, whose ports put the questions.
     evidence : CollectedEvidence
         What the rungs produced, which decides whether any question exists.
-    contents : cabc.Mapping[str, CommitRange]
-        The replay ranges as listed, keyed by the pair they were listed for.
+    replay : _ReplayEvidence
+        Range listings, landing changes and candidate ancestry.
 
     Returns
     -------
@@ -374,19 +387,66 @@ def _tree_answers(
     tree, fault = _tree_of(context, landed, trees)
     if fault is not None:
         return _TreeAnswers(twins={}, faults=(fault,))
-    tier_by_key = {
-        range_key(commit, context.request.child_tip): tier
-        for commit, tier in _tiered_commits(evidence)
-    }
+
+    repeats_landing = _landing_comparison(context, replay.landing)
     twins: dict[str, tuple[str, ...]] = {}
     faults: list[Fault] = []
-    for key, listed in contents.items():
-        compared, fault = _twins(context, tree, listed.commits, trees)
+    for boundary, tier in _tiered_commits(evidence):
+        key = range_key(boundary, context.request.child_tip)
+        if key not in replay.contents:
+            continue
+        compared, fault = _twins(context, tree, replay.contents[key].commits, trees)
+        if (
+            compared
+            and replay.ancestry.answers.get((boundary, context.request.child_tip))
+            is Ancestry.ANCESTOR
+        ):
+            inherited, fault = _tree_of(context, boundary, trees)
+            if inherited == tree:
+                compared, fault = _reapplications(compared, repeats_landing)
         if fault is not None:
-            faults.append(dataclasses.replace(fault, tier=tier_by_key[key]))
+            faults.append(dataclasses.replace(fault, tier=tier))
         else:
             twins[key] = compared
     return _TreeAnswers(twins=twins, faults=tuple(faults))
+
+
+def _landing_comparison(
+    context: CollectionContext, landing: cabc.Mapping[str, PathChange] | None
+) -> cabc.Callable[[str], tuple[bool, Fault | None]]:
+    """Share each matching commit's comparison across this run's replay ranges."""
+
+    @functools.cache
+    def repeats_landing(commit: str) -> tuple[bool, Fault | None]:
+        """Distinguish a repeated landed path change from a temporary edit."""
+        if landing is None:
+            return False, Fault("landing changes unavailable", "graph_read_failed")
+        changes, failure = ask(
+            f"cannot read the changes {commit} introduces",
+            functools.partial(context.graph.changed_paths, f"{commit}^", commit),
+        )
+        if changes is None:
+            return False, failure
+        return any(
+            landing.get(path) == change for path, change in changes.items()
+        ), None
+
+    return repeats_landing
+
+
+def _reapplications(
+    matches: tuple[str, ...],
+    repeats: cabc.Callable[[str], tuple[bool, Fault | None]],
+) -> tuple[tuple[str, ...], Fault | None]:
+    """Keep only genuine reapplications when the boundary already held the tree."""
+    repeated: list[str] = []
+    for commit in matches:
+        applies, fault = repeats(commit)
+        if fault is not None:
+            return (), fault
+        if applies:
+            repeated.append(commit)
+    return tuple(repeated), None
 
 
 def _twins(
