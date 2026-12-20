@@ -745,5 +745,10 @@ def test_unknown_boundary_tree_cannot_clear_a_restoration(tmp_path: Path) -> Non
         shape.repo, shape.root / _PARENT_FILE, _PARENT_WORK, "Restore"
     )
     failing = dataclasses.replace(shape, graph=MissingTree(shape.repo))
-    facts = _facts(failing, candidate=shape.boundary, child_tip=tip)
+    collected = _collected(failing, candidate=shape.boundary, child_tip=tip)
+    facts = collected.facts
     assert range_key(shape.boundary, tip) not in facts.landed_twins, facts
+    assert any(
+        "boundary tree unavailable" in _fault_text(one) for one in collected.faults
+    ), collected
+    assert _gate_seven(shape, tip, facts).outcome is not GateOutcome.PASSED, facts
