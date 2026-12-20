@@ -34,6 +34,7 @@ from git_donkey.scratch_observability import (
     _withdraw_event,
 )
 from git_donkey.scratch_policy import Category, Metadata
+from git_donkey.scratch_process import Scope
 from git_donkey.scratch_remove import Withdrawal
 from git_donkey.scratch_render import (
     _cleanup_report,
@@ -131,19 +132,18 @@ def _runtime(
     reviewed_pids: tuple[int, ...] = (),
 ) -> Runtime:
     """Capture one observation time and user for each command."""
+
+    def inspect(task_fd: int | None, path: Path) -> Inspection:
+        """Exclude only the directory pinned by this transaction."""
+        scope = Scope(inputs.uid, reviewed_pids, task_fd)
+        return inspect_source(path, procfs=inputs.procfs, scope=scope)
+
+    observed = _timed(recorder, "scratch_inspect", inspect)
     return Runtime(
         inputs.now,
         inputs.owner,
-        _timed(
-            recorder,
-            "scratch_inspect",
-            functools.partial(
-                inspect_source,
-                procfs=inputs.procfs,
-                uid=inputs.uid,
-                reviewed_pids=reviewed_pids,
-            ),
-        ),
+        functools.partial(observed, None),
+        inspect_open=observed,
         lock=functools.partial(
             locked,
             acquire=functools.partial(_acquire, recorder=recorder, acquire=_exclusive),

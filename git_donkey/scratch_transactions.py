@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import functools
 import os
 import typing as typ
 from contextlib import contextmanager
@@ -153,7 +154,10 @@ def update(
         data, moving = _plan_update(
             task.read(), metadata, (task.category, target.category), task.runtime.now
         )
-        check_move(task.verify_path(), task.runtime.inspect)
+        probe = task.runtime.inspect
+        if task.runtime.inspect_open is not None:
+            probe = functools.partial(task.runtime.inspect_open, item)
+        check_move(task.verify_path(), probe)
         _verify_item(task.verify_path(), item)
         path = _descriptor_path(item)
         if not moving:

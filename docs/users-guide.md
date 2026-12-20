@@ -55,6 +55,10 @@ or removing data. Migrate a standalone checkout as a whole. Moving its `.git`
 file or directory separately would break the checkout and is refused. Scratch
 writes require Linux directory descriptors exposed by `/proc/self/fd`.
 
+An update ignores only its own handle to the task directory. Other open files
+and working directories inside the task still block edits and promotion. Stop
+other writers before updating a task.
+
 Promotion renames the task directory before atomically replacing its manifest.
 If interrupted between these steps, stop other writers and check the manifest's
 retention category against both locations. If it still names the original

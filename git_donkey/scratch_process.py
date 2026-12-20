@@ -31,6 +31,7 @@ class _Identities:
 
     files: set[tuple[int, int]]
     watches: set[tuple[int, int]]
+    transaction_entry: Path | None
 
 
 def _uses_task(fd: Path, root: Path, identities: _Identities) -> bool:
@@ -83,6 +84,8 @@ def _busy(proc: Path, root: Path, identities: _Identities, gaps: set[str]) -> bo
             return True
     with _probe(gaps, proc.name):
         for fd in (proc / "fd").iterdir():
+            if fd == identities.transaction_entry:
+                continue
             with _probe(gaps, proc.name):
                 if _uses_task(fd, root, identities):
                     return True
@@ -107,10 +110,25 @@ class Scope:
         Account whose processes are checked.
     reviewed_pids : tuple of int
         Manually reviewed permission gaps for this invocation.
+    task_fd : int, optional
+        Open task directory held by this process for the duration of update.
     """
 
     uid: int
     reviewed_pids: tuple[int, ...] = ()
+    task_fd: int | None = None
+
+
+def _watched_identities(
+    identities: set[tuple[int, int]], procfs: Path, scope: Scope
+) -> _Identities:
+    """Bind the scanned identities to one transaction descriptor in this PID."""
+    entry = None
+    if scope.task_fd is not None:
+        entry = procfs / str(os.getpid()) / "fd" / str(scope.task_fd)
+    return _Identities(
+        identities, {_watch_identity(identity) for identity in identities}, entry
+    )
 
 
 def users(
@@ -138,9 +156,7 @@ def users(
         Activity and unreviewed permission gaps. Exited processes and
         vanished descriptors are ignored.
     """
-    watched = _Identities(
-        identities, {_watch_identity(identity) for identity in identities}
-    )
+    watched = _watched_identities(identities, procfs, scope)
     if not (procfs / "self/fd").is_dir():
         yield Blocker(BlockerKind.PROCFS)
         return

@@ -116,8 +116,7 @@ def inspect_source(
     path: Path,
     *,
     procfs: Path,
-    uid: int,
-    reviewed_pids: tuple[int, ...] = (),
+    scope: scratch_process.Scope,
 ) -> Inspection:
     """Inspect one task or migration source without modifying it.
 
@@ -127,10 +126,8 @@ def inspect_source(
         Existing task directory or individual artefact.
     procfs : Path
         Process filesystem for user and watcher checks.
-    uid : int
-        User to inspect.
-    reviewed_pids : tuple of int
-        Permission gaps the operator has checked independently.
+    scope : Scope
+        Process owner, reviewed permission gaps and optional transaction handle.
 
     Returns
     -------
@@ -148,11 +145,7 @@ def inspect_source(
     report, repositories = inspect_tree(root, procfs)
     _classify_git(root, repositories, report)
     identities = set(report.entries.values())
-    report.hazards.extend(
-        scratch_process.users(
-            root, identities, procfs, scratch_process.Scope(uid, reviewed_pids)
-        )
-    )
+    report.hazards.extend(scratch_process.users(root, identities, procfs, scope))
     return report
 
 

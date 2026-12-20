@@ -102,6 +102,9 @@ class Runtime:
         Validate a task path without following redirected components.
     rename : callable
         Move a payload or directory on the same filesystem.
+    inspect_open : callable, optional
+        Bind the pinned task descriptor when the probe scans this process.
+        Probes without descriptor tracking use the ordinary inspection port.
     """
 
     now: dt.datetime
@@ -110,3 +113,4 @@ class Runtime:
     lock: cabc.Callable[[Path], contextlib.AbstractContextManager[int]] = locked
     rename: cabc.Callable[[Path, Path], object] = Path.rename
     verify: cabc.Callable[[Path], Path] = validated_root
+    inspect_open: cabc.Callable[[int, Path], Inspection] | None = None

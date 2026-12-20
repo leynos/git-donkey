@@ -137,3 +137,18 @@ def test_cwd_alias(tmp_path: Path) -> None:
         processes.Scope(os.getuid()),
     )
     assert Blocker(BlockerKind.PROCESS, "321") in evidence, "Match cwd by identity"
+
+
+def test_other_process_same_descriptor(tmp_path: Path) -> None:
+    """A transaction handle excludes no descriptor in another process."""
+    source = tmp_path / "source"
+    source.mkdir()
+    proc = tmp_path / "proc"
+    (proc / "self/fd").mkdir(parents=True)
+    other = str(os.getpid() + 1)
+    (proc / other / "fd").mkdir(parents=True)
+    (proc / other / "fd/4").symlink_to(source)
+    scope = processes.Scope(os.getuid(), task_fd=4)
+    assert list(processes.users(source, set(), proc, scope)) == [
+        Blocker(BlockerKind.PROCESS, other)
+    ], "Keep the matching descriptor in the other PID"

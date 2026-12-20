@@ -205,3 +205,32 @@ def test_git_dependencies(*, linked: bool, registrations: bool) -> None:
     assert (reason.kind is BlockerKind.PUBLICATION) == (
         not linked and not registrations
     ), "Only independent repositories may move intact"
+
+
+@given(
+    owner=st.text(min_size=1).filter(str.strip),
+    issues=st.lists(st.integers(min_value=1)),
+    extra=st.text(),
+)
+def test_manifest_edit_round_trip(owner: str, issues: list[int], extra: str) -> None:
+    """An edit keeps unowned fields and leaves the input record unchanged."""
+    original: dict[str, object] = {
+        "schema_version": 1,
+        "owner": owner,
+        "purpose": "initial",
+        "source_repository": "/repo",
+        "created_at": _NOW.isoformat(),
+        "retention": Category.EXPERIMENTS.retention,
+        "reproducible": False,
+        "related_issues": issues,
+        "extension": extra,
+    }
+    expected = {**original, "purpose": "updated"}
+    validated = validate_manifest(original, Category.EXPERIMENTS)
+    updated = apply(
+        Metadata(purpose="updated"), dict(validated), Category.EXPERIMENTS, expiry=None
+    )
+    assert validate_manifest(dict(updated), Category.EXPERIMENTS) == expected, (
+        "Preserve unrelated fields"
+    )
+    assert original["purpose"] == "initial", "Never mutate the submitted record"

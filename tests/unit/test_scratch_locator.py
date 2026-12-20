@@ -153,12 +153,59 @@ def test_preserve_confirmation_error(
         path.symlink_to(path.rename(tmp_path / "saved"))
         return "current"
 
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as failure:
         scratch.main(
             ["clean", *subject, "--confirm", "stale"],
             inputs=inputs,
             confirmation=change,
         )
-    assert "Blocked or changed" in json.loads(capsys.readouterr().err)["error"], (
-        "Keep the original refusal"
+    captured = capsys.readouterr()
+    assert failure.value.code == 1, "Report an operational refusal"
+    assert not captured.out, "Do not emit a receipt"
+    expected = {"error": "Blocked or changed candidate", "error_kind": "refusal"}
+    assert captured.err == json.dumps(expected) + "\n", "Emit exactly one diagnostic"
+
+
+def test_update_live_descriptors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ignore only the transaction's handle, keeping real descriptor and cwd users."""
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    for entry in ("self", str(os.getpid())):
+        (proc / entry).symlink_to("/proc/self")
+    inputs = scratch.Inputs(
+        dt.datetime(2026, 1, 1, tzinfo=dt.UTC), proc, "operator", os.getuid()
     )
+    sidecar = tmp_path / "sidecar"
+    subject = ["active", "demo", "--root", str(sidecar)]
+    scratch.main(["create", *subject, "--purpose", "probe"], inputs=inputs)
+    capsys.readouterr()
+    path = sidecar / "active/demo"
+    update = ["update", *subject, "--purpose", "changed"]
+    scratch.main(update, inputs=inputs)
+    assert json.loads(capsys.readouterr().out)["path"] == str(path), (
+        "Allow an idle edit"
+    )
+    promote = [*update, "--to", "evidence"]
+
+    def refuse() -> None:
+        """Check that the current process still counts as a genuine user."""
+        with pytest.raises(SystemExit) as failure:
+            scratch.main(promote, inputs=inputs)
+        assert failure.value.code == 1, "Refuse a busy promotion"
+        expected = {
+            "error": f"Process {os.getpid()} uses {path}",
+            "error_kind": "refusal",
+        }
+        assert capsys.readouterr().err == json.dumps(expected) + "\n", (
+            "Keep activity visible"
+        )
+
+    with (path / "scratch.toml").open("rb"):
+        refuse()
+    with monkeypatch.context() as changes:
+        changes.chdir(path)
+        refuse()
+    scratch.main(promote, inputs=inputs)
+    assert (sidecar / "evidence/demo/scratch.toml").is_file(), "Allow idle promotion"

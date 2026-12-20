@@ -16,6 +16,7 @@ from hypothesis import strategies as st
 
 from git_donkey import scratch_inspect as scan
 from git_donkey import scratch_render
+from git_donkey.scratch_process import Scope
 from tests import git_repo_helpers
 
 
@@ -23,17 +24,21 @@ def test_preview_binds_file_contents(tmp_path: Path) -> None:
     """A same-size rewrite invalidates an otherwise repeatable receipt."""
     item = tmp_path / "log"
     item.write_bytes(b"first")
-    before = scan.inspect_source(tmp_path, procfs=Path("/proc"), uid=-1)
+    before = scan.inspect_source(tmp_path, procfs=Path("/proc"), scope=Scope(-1))
     assert not before.blockers, before.blockers
     assert before.size == item.stat().st_size, "Report payload bytes"
     assert (
         before.digest
-        == scan.inspect_source(tmp_path, procfs=Path("/proc"), uid=os.getuid()).digest
+        == scan.inspect_source(
+            tmp_path, procfs=Path("/proc"), scope=Scope(os.getuid())
+        ).digest
     ), "Stable preview"
     item.write_bytes(b"other")
     assert (
         before.digest
-        != scan.inspect_source(tmp_path, procfs=Path("/proc"), uid=os.getuid()).digest
+        != scan.inspect_source(
+            tmp_path, procfs=Path("/proc"), scope=Scope(os.getuid())
+        ).digest
     ), "Reject stale receipt"
 
 
@@ -45,7 +50,7 @@ def test_unsafe_children_are_never_followed(tmp_path: Path) -> None:
     external.write_bytes(b"outside")
     (task / "link").symlink_to(external)
     os.mkfifo(task / "pipe")
-    result = scan.inspect_source(task, procfs=Path("/proc"), uid=os.getuid())
+    result = scan.inspect_source(task, procfs=Path("/proc"), scope=Scope(os.getuid()))
     assert not result.size, "Only regular files count"
     for name in ("link", "pipe"):
         assert any(name == reason.reference for reason in result.blockers), name
@@ -58,7 +63,9 @@ def test_checkouts_block_retirement(tmp_path: Path) -> None:
     repo.git.worktree("add", "--detach", linked)
     assert scan.classify(linked) == "worktree", "Worktree is Git-managed"
     assert scan.classify(tmp_path / "primary") == "repository", "Recognise clone"
-    result = scan.inspect_source(tmp_path, procfs=Path("/proc"), uid=os.getuid())
+    result = scan.inspect_source(
+        tmp_path, procfs=Path("/proc"), scope=Scope(os.getuid())
+    )
     assert result.git_state, "Report repository state"
     assert any(reason.reference == "linked" for reason in result.blockers), (
         result.blockers
@@ -73,7 +80,7 @@ def test_bare_repository_needs_review(tmp_path: Path) -> None:
     Repo.init(tmp_path, bare=True)
     assert scan.classify(tmp_path) == "repository", "Recognise bare repositories"
     assert scan.inspect_source(
-        tmp_path, procfs=Path("/proc"), uid=os.getuid()
+        tmp_path, procfs=Path("/proc"), scope=Scope(os.getuid())
     ).blockers, "Keep the object database"
 
 
@@ -84,7 +91,7 @@ def test_open_descriptor_blocks_retirement(tmp_path: Path) -> None:
     item.touch()
     with item.open("rb"):
         assert scan.inspect_source(
-            tmp_path, procfs=Path("/proc"), uid=os.getuid()
+            tmp_path, procfs=Path("/proc"), scope=Scope(os.getuid())
         ).blockers, "The log is in use"
 
 
@@ -98,7 +105,7 @@ def test_bind_mount_is_not_scanned(tmp_path: Path) -> None:
     table.parent.mkdir()
     escaped = str(mount).replace(" ", r"\040")
     table.write_text(f"21 20 8:2 /src {escaped} rw - ext4 /dev/sda2 rw\n")
-    result = scan.inspect_source(task, procfs=tmp_path, uid=os.getuid())
+    result = scan.inspect_source(task, procfs=tmp_path, scope=Scope(os.getuid()))
     assert not result.size, "No payload under mounts should be read"
     assert result.blockers, "Keep mounted paths"
 
@@ -112,7 +119,7 @@ def test_mapping_without_descriptor(tmp_path: Path) -> None:
         mapping = mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ, trackfd=False)
     with mapping:
         reasons = scan.inspect_source(
-            tmp_path, procfs=Path("/proc"), uid=os.getuid()
+            tmp_path, procfs=Path("/proc"), scope=Scope(os.getuid())
         ).blockers
         assert any(str(os.getpid()) == reason.reference for reason in reasons), reasons
 
@@ -123,9 +130,9 @@ def test_quarantine_keeps_review_identity(tmp_path: Path) -> None:
     child = root / "sub"
     child.mkdir(parents=True)
     (child / "data").touch()
-    before = scan.inspect_source(root, procfs=Path("/proc"), uid=os.getuid())
+    before = scan.inspect_source(root, procfs=Path("/proc"), scope=Scope(os.getuid()))
     target = root.rename(tmp_path / "quarantine")
-    after = scan.inspect_source(target, procfs=Path("/proc"), uid=os.getuid())
+    after = scan.inspect_source(target, procfs=Path("/proc"), scope=Scope(os.getuid()))
     assert before.digest == after.digest, "A root rename is not a content change"
     for entry in (target, target / "sub", target / "sub/data"):
         info = entry.stat()
@@ -144,27 +151,27 @@ def test_payload_changes_expire_receipt(first: bytes, other: bytes) -> None:
         (procfs / "self/mountinfo").touch()
         item = procfs / "payload"
         item.write_bytes(first)
-        initial = scan.inspect_source(item, procfs=procfs, uid=os.getuid())
+        initial = scan.inspect_source(item, procfs=procfs, scope=Scope(os.getuid()))
         timestamp = item.stat().st_mtime_ns
         for changed in (other, bytes(value ^ 1 for value in first)):
             if changed != first:
                 item.write_bytes(changed)
                 os.utime(item, ns=(timestamp, timestamp))
-                new = scan.inspect_source(item, procfs=procfs, uid=os.getuid())
+                new = scan.inspect_source(item, procfs=procfs, scope=Scope(os.getuid()))
                 assert initial.digest != new.digest, "Payload substitution"
 
 
 def test_missing_mount_table(tmp_path: Path) -> None:
     """An unavailable mount table cannot establish safe traversal."""
     with pytest.raises(FileNotFoundError):
-        scan.inspect_source(tmp_path, procfs=tmp_path, uid=os.getuid())
+        scan.inspect_source(tmp_path, procfs=tmp_path, scope=Scope(os.getuid()))
 
 
 def test_rendered_observations(tmp_path: Path) -> None:
     """Only presentation joins a relative observation to the inspected root."""
     link = tmp_path / "link"
     link.symlink_to(tmp_path)
-    result = scan.inspect_source(tmp_path, procfs=Path("/proc"), uid=-1)
+    result = scan.inspect_source(tmp_path, procfs=Path("/proc"), scope=Scope(-1))
     assert not hasattr(scan, "explain"), "Inspection must export only observations"
     assert scratch_render.explain(tmp_path, result.hazards) == [
         f"Unsafe entry or mount at {link}"

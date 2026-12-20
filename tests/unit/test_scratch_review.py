@@ -622,3 +622,34 @@ def test_occupied_rollback_path(tmp_path: Path) -> None:
     assert failure.value.blockers == [blocker], "Preserve the cause"
     assert (failure.value.isolated / "scratch.toml").is_file(), "Keep the original"
     assert not list(path.iterdir()), "Keep the replacement untouched"
+
+
+@settings(deadline=None)
+@given(order=st.permutations(["first", "second", "third"]))
+def test_lease_lifetime_across_orders(order: list[str]) -> None:
+    """Every earlier lease remains live until the whole batch leaves scope."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        paths = [root / name for name in order]
+        for path in paths:
+            path.touch()
+        observed = _observe(root)
+        observed.contents = {path: observed.contents[path] for path in paths}
+        held: dict[Path, int] = {}
+
+        def acquire(fd: int) -> None:
+            """Check all previous leases during the next acquisition."""
+            for path in held:
+                scratch_leases.check_lease(path, held)
+            scratch_leases._acquire_read_lease(fd)
+            held[paths[len(held)]] = fd
+
+        with scratch_leases.make_read_only_and_lease(
+            observed, acquire=acquire
+        ) as leases:
+            assert list(leases) == paths, "Acquire in inventory order"
+            for path in paths:
+                scratch_leases.check_lease(path, leases)
+        for path in paths:
+            fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+            os.close(fd)
