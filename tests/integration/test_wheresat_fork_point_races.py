@@ -16,6 +16,7 @@ from git_donkey import (
     stack_records,
     stack_store,
     stack_writes,
+    wheresat,
     wheresat_collect,
 )
 from git_donkey.stack_record_ports import RefName
@@ -27,7 +28,13 @@ from tests.integration.test_wheresat_deep_comparison import (
     _run,
     _squashed_work,
 )
-from tests.integration.wheresat_helpers import Status, require_stream_snapshot
+from tests.integration.wheresat_helpers import (
+    Status,
+    WheresatRun,
+    in_directory,
+    require_stream_snapshot,
+    run_wheresat,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -297,3 +304,53 @@ def test_reflog_changes_outside_query_bracket_are_unanswered(
     assert transient, "the ref movement must run"
     assert set(transient) == {scenario.base}, "Git must return the pinned merge base"
     assert moved.exit_code == Status.INDETERMINATE, moved.envelope
+
+
+def test_default_branch_observation_covers_a_transient_fork_point(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An omitted onto option must retain the default remote ref's observation."""
+    scenario = _squashed_work(tmp_path)
+    scenario.repo.create_remote("origin", str(tmp_path / "unused.git"))
+    default_ref = RefName("refs/remotes/origin/main")
+    scenario.repo.git.update_ref("--create-reflog", default_ref, scenario.base)
+    scenario.repo.git.update_ref(default_ref, scenario.trunk_tip)
+    scenario.repo.git.symbolic_ref("refs/remotes/origin/HEAD", default_ref)
+    options = wheresat.WheresatOptions(branch="child", offline=True, json=True)
+    transient: list[str] = []
+
+    def run(graph: GitWheresatGraph | None = None) -> WheresatRun:
+        """Run the command without a named replay target."""
+        with in_directory(scenario.root):
+            return run_wheresat(options, capsys, graph=graph)
+
+    stable = run()
+    assert stable.exit_code == Status.ESTABLISHED, stable.envelope
+    assert stable.envelope["target"] == scenario.trunk_tip, (
+        "the principal remote's default ref must provide the target"
+    )
+    assert stable.envelope["oldBase"] == scenario.base, stable.envelope
+
+    class MovingDefault(GitWheresatGraph):
+        """Move the default ref inside its graph-port query and restore it afterward."""
+
+        def fork_point(self, upstream_ref: RefName, head: str) -> str | None:
+            """Read a transient ref between the collector's target identity checks."""
+            assert upstream_ref == default_ref, (
+                "the query must use the remote default ref"
+            )
+            self.repo.git.update_ref(default_ref, scenario.base)
+            answer = super().fork_point(upstream_ref, head)
+            if answer is not None:
+                transient.append(answer)
+            self.repo.git.update_ref(default_ref, scenario.trunk_tip)
+            return answer
+
+    moved = run(MovingDefault(scenario.repo))
+    assert transient == [scenario.base], (
+        "the transient Git answer must be the merge base"
+    )
+    assert moved.exit_code == Status.INDETERMINATE, moved.envelope
+    assert "changed since target resolution" in str(moved.envelope["reasons"]), (
+        "the common default-ref observation must detect the movement"
+    )
