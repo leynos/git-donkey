@@ -5,10 +5,12 @@ creates a branch from a base that is not the trunk, ``git wheresat`` reads it as
 its strongest boundary evidence and refreshes it, and ``git plonk`` converts it
 into a tombstone before deleting the branch and sweeps the records whose branch
 has gone. This module owns the record's types and pure decisions; it contains
-no GitPython, filesystem, network, or process access, and names no ref path,
-configuration key, or stored spelling — that vocabulary belongs to the Git
-adapter in :mod:`git_donkey.stack_record_git`, which decodes a stored section
+no GitPython, filesystem, network, or process access. Ref paths and
+configuration keys belong to the Git adapter in
+:mod:`git_donkey.stack_record_git`, which decodes a stored section
 into :class:`RecordFields` before :func:`reconcile` is asked to decide.
+The shared reserved-evidence codec lives here so record writers and readers
+share one target encoding and one validated UTC timestamp translation.
 
 A record is split across two artefacts with different lifetimes. The four
 configuration keys in the branch's own section hold the *values*, and the
@@ -28,10 +30,14 @@ than a private format per command.
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
 import enum
 import re
 import typing as typ
+
+from git_donkey.utc_observations import parse_utc_observation
+
+if typ.TYPE_CHECKING:
+    import datetime as dt
 
 EVIDENCE_BIRTH: typ.Final = "stack-record-birth"
 """Evidence kind written when the record is created at branch birth."""
@@ -160,7 +166,7 @@ class StackRecord:
         The evidence kind that established the boundary.
     recorded_target : str | None, optional
         Resolved replay target at refresh, absent on birth and legacy records.
-    recorded_at : str | None, optional
+    recorded_at : datetime.datetime | None, optional
         Aware UTC observation captured at refresh, absent on legacy records.
 
     """
@@ -171,7 +177,7 @@ class StackRecord:
     recorded_from: str
     evidence: str
     recorded_target: str | None = None
-    recorded_at: str | None = None
+    recorded_at: dt.datetime | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -401,7 +407,7 @@ def _missing_fields(fields: RecordFields) -> list[str]:
 
 
 def encode_refresh_evidence(
-    kind: str, target: str | None, recorded_at: str | None = None
+    kind: str, target: str | None, recorded_at: dt.datetime | None = None
 ) -> str:
     """Encode a record evidence kind and optional refresh target.
 
@@ -411,8 +417,8 @@ def encode_refresh_evidence(
         Evidence kind, including unclassified legacy values.
     target : str | None
         Full object ID captured at refresh, or no refresh target.
-    recorded_at : str | None, optional
-        Aware UTC refresh observation in ISO 8601 format.
+    recorded_at : datetime.datetime | None, optional
+        Aware UTC refresh observation to encode in ISO 8601 format.
 
     Returns
     -------
@@ -426,31 +432,23 @@ def encode_refresh_evidence(
 
     """
     value = kind if target is None else f"{kind}@{target}"
-    return value if recorded_at is None else f"{value}@{recorded_at}"
+    return value if recorded_at is None else f"{value}@{recorded_at.isoformat()}"
 
 
 def _refresh_evidence(
     branch: str, value: str | None
-) -> tuple[str, str | None, str | None] | RecordMalformed:
+) -> tuple[str, str | None, dt.datetime | None] | RecordMalformed:
     """Separate and validate the target only for the reserved refreshed kind."""
     if value and value.startswith(f"{EVIDENCE_REFRESHED}@"):
         kind, _, remainder = value.partition("@")
         target, separator, recorded_at = remainder.partition("@")
         if not is_object_id(target):
             return RecordMalformed(f"invalid refresh target for {branch!r}")
-        if separator and not _valid_refresh_time(recorded_at):
+        observed = parse_utc_observation(recorded_at) if separator else None
+        if separator and observed is None:
             return RecordMalformed(f"invalid UTC refresh time for {branch!r}")
-        return kind, target, recorded_at if separator else None
+        return kind, target, observed
     return value or "", None, None
-
-
-def _valid_refresh_time(value: str) -> bool:
-    """Require an aware UTC observation without interpreting local clock values."""
-    try:
-        observed = dt.datetime.fromisoformat(value)
-    except ValueError:
-        return False
-    return observed.utcoffset() == dt.timedelta(0)
 
 
 def _parse_record(branch: str, fields: RecordFields) -> StackRecord | RecordMalformed:

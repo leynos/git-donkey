@@ -39,7 +39,6 @@ partition it builds are stated in the same terms the gates use.
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
 import typing as typ
 
 from git_donkey import stack_records
@@ -59,6 +58,7 @@ from git_donkey.wheresat_records import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import datetime as dt
 
 from git_donkey.wheresat_landed import (
     _Clause as _Clause,
@@ -365,6 +365,8 @@ def _record_superseded_gate(inputs: _GateInputs) -> GateResult:
 
     A discarded child tip or a proven later integration demotes the record.
     An unknown ordering leaves the attested claim unanswered.
+    Timestamp comparisons assume synchronized host and forge clocks. Both
+    instants arrive typed and validated from their translation boundaries.
 
     Returns
     -------
@@ -388,7 +390,7 @@ def _record_superseded_gate(inputs: _GateInputs) -> GateResult:
     clause = _deciding(
         _recorded_from_clause(inputs.facts, child_tip, recorded_from),
         _landed_since_record_clause(
-            inputs.facts, commit, inputs.parent.merged_at if inputs.parent else None
+            inputs.facts, commit, inputs.parent.merge_instant if inputs.parent else None
         ),
     )
     return GateResult(name, clause.outcome, clause.detail)
@@ -421,7 +423,7 @@ def _recorded_from_clause(
 def _landed_since_record_clause(
     facts: GraphFacts,
     commit: str,
-    merged_at: str | None,
+    merged_at: dt.datetime | None,
 ) -> _Clause:
     """Check integration ordering only if the landing excludes the boundary."""
     landed = facts.landed
@@ -446,16 +448,16 @@ def _landed_since_record_clause(
 
 
 def _integration_order(
-    facts: GraphFacts, landed: str, merged_at: str | None
+    facts: GraphFacts, landed: str, merged_at: dt.datetime | None
 ) -> _Clause:
-    """Compare graph positions without assuming that commit dates order writes."""
+    """Infer chronology from inclusion or synchronized UTC observation clocks."""
     if _target_includes_integration(facts, landed):
         return _Clause(
             GateOutcome.PASSED,
             "the refresh target already included the parent's integration",
         )
-    observed = _utc_second(facts.recorded_at)
-    merged = _utc_second(merged_at)
+    observed = facts.recorded_at.replace(microsecond=0) if facts.recorded_at else None
+    merged = merged_at.replace(microsecond=0) if merged_at else None
     if observed is not None and merged is not None:
         if observed == merged:
             return _Clause(
@@ -464,9 +466,11 @@ def _integration_order(
             )
         return _Clause(
             GateOutcome.FAILED if merged > observed else GateOutcome.PASSED,
-            "the forge integration followed the refresh observation"
+            "assuming synchronized clocks, the forge integration "
+            "followed the refresh observation"
             if merged > observed
-            else "the refresh observation followed the forge integration",
+            else "assuming synchronized clocks, the refresh observation "
+            "followed the forge integration",
         )
     return _Clause(
         GateOutcome.INDETERMINATE,
@@ -547,19 +551,6 @@ def _parent_required(
 
     """
     return request.parent is not None or parent is not None
-
-
-def _utc_second(value: str | None) -> dt.datetime | None:
-    """Read an aware UTC observation conservatively at whole-second precision."""
-    if value is None:
-        return None
-    try:
-        parsed = dt.datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    if parsed.utcoffset() != dt.timedelta(0):
-        return None
-    return parsed.replace(microsecond=0)
 
 
 def _target_includes_integration(facts: GraphFacts, landed: str) -> bool:

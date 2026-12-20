@@ -1,4 +1,11 @@
-"""Generated integration-order and competing-evidence contracts."""
+"""Property tests for refresh ordering and competing boundary evidence.
+
+Hypothesis varies identities, graph answers, UTC observations and candidate
+orderings to check Gate 8 and the assessment precedence policy across corpora.
+The gate table in ``git_donkey.wheresat_gates`` receives domain values from the
+candidate and case fixtures in ``wheresat_candidates`` and ``wheresat_helpers``.
+Readable fixed examples remain in the gate and policy unit suites.
+"""
 
 from __future__ import annotations
 
@@ -102,9 +109,7 @@ def test_utc_chronology_requires_distinct_seconds(second: int, offset: int) -> N
     case = permissive()
     answers = dict(case.facts.ancestry)
     answers[OLD_BASE, LANDED] = Ancestry.NOT_ANCESTOR
-    facts = dataclasses.replace(
-        case.facts, ancestry=answers, recorded_at=observed.isoformat()
-    )
+    facts = dataclasses.replace(case.facts, ancestry=answers, recorded_at=observed)
     gates = gate_results(
         case.request,
         attested(OLD_BASE),

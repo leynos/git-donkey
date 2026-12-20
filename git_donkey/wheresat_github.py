@@ -47,6 +47,7 @@ import typing as typ
 
 from git_donkey import stack_records
 from git_donkey.stack_records import identity_text
+from git_donkey.utc_observations import parse_utc_observation
 from git_donkey.wheresat_errors import WheresatGitHubError, WheresatUsageError
 from git_donkey.wheresat_github_search import search_associations
 from git_donkey.wheresat_github_transport import (
@@ -164,6 +165,7 @@ class ApiWheresatGitHub:
             identity=identity,
             merged=merged,
             merged_at=merged_at,
+            merge_instant=parse_utc_observation(merged_at),
             head_sha=string_field(nested(payload, "head", "sha")),
             head_ref=string_field(nested(payload, "head", "ref")),
             head_repository=string_field(nested(payload, "head", "repo", "full_name")),

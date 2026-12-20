@@ -8,7 +8,13 @@ from unittest import mock
 
 import pytest
 
-from git_donkey import wheresat
+from git_donkey import (
+    stack_records,
+    wheresat,
+    wheresat_gates,
+    wheresat_policy,
+    wheresat_records,
+)
 from git_donkey.wheresat_errors import WheresatGraphError
 from git_donkey.wheresat_graph import GitWheresatGraph
 from tests.integration.wheresat_helpers import Status, WheresatRun, in_directory
@@ -19,6 +25,7 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from git_donkey.wheresat_records import Ancestry
+    from tests.integration.wheresat_helpers import WheresatScenario
     from tests.integration.wheresat_scenarios import Journey
 
 
@@ -199,4 +206,67 @@ def test_legacy_refresh_without_observation_keeps_independent_agreement(
     assert all(one["kind"] != "stack-record-refreshed" for one in support), support
     assert stored_record(journey.scenario).recorded_at is None, (
         "legacy record acquired an observation"
+    )
+
+
+def test_refresh_is_written_before_squash_is_created(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The actual refresh, squash, reassessment sequence demotes the old claim."""
+    refreshed_records: list[stack_records.StackRecord] = []
+
+    def refresh_before_squash(scenario: WheresatScenario) -> None:
+        """Write the observed record before the squash commit exists."""
+        with in_directory(scenario.worktree_path()):
+            code = wheresat.run_git_wheresat(
+                wheresat.WheresatOptions(
+                    record=True,
+                    expected_old=scenario.boundary,
+                    offline=True,
+                ),
+                dependencies=wheresat.WheresatDependencies(
+                    clock=lambda: dt.datetime(2026, 9, 1, 9, 29, tzinfo=dt.UTC),
+                ),
+            )
+        captured = capsys.readouterr()
+        assert code == Status.ESTABLISHED, captured.err
+        refreshed_records.append(stored_record(scenario))
+
+    journey = squashed(tmp_path, before_merge=refresh_before_squash)
+    record = refreshed_records[0]
+    with journey.scenario.repo() as repo:
+        assert (
+            record.recorded_target == repo.commit(journey.landed).parents[0].hexsha
+        ), "the captured target precedes the squash that was created afterwards"
+    judged: list[wheresat_records.GateResult] = []
+    original = wheresat_gates.gate_results
+
+    def observe_gate_results(
+        request: wheresat_records.BoundaryRequest,
+        candidate: wheresat_records.Candidate,
+        facts: wheresat_records.GraphFacts,
+        parent: wheresat_records.ParentPullRequest | None,
+    ) -> tuple[wheresat_records.GateResult, ...]:
+        """Retain the production gate answers while running the complete pipeline."""
+        gates = original(request, candidate, facts, parent)
+        if candidate.kind is wheresat_records.EvidenceKind.STACK_RECORD_REFRESHED:
+            judged.extend(
+                one
+                for one in gates
+                if one.name is wheresat_records.GateName.RECORD_NOT_SUPERSEDED
+            )
+        return gates
+
+    with mock.patch.object(wheresat_policy, "gate_results", observe_gate_results):
+        result = _run(
+            journey, wheresat.WheresatOptions(parent=PULL_REQUEST, json=True), capsys
+        )
+    assert result.exit_code == Status.ESTABLISHED, result.stderr
+    assert judged, "the command assessed the refreshed record claim"
+    assert all(one.outcome is wheresat_records.GateOutcome.FAILED for one in judged), (
+        "every refreshed record claim is demoted after the genuinely later squash"
+    )
+    assert stored_record(journey.scenario) == record, (
+        "read-only reassessment preserves the refreshed record"
     )

@@ -382,3 +382,18 @@ directions, `tests/integration/features/git_plonk_stack.feature` covers
 tombstoning, sweeping, pruning, and the dry run, and
 `tests/integration/features/git_wheresat.feature` covers a child still finding
 its parent after `git plonk --hard` has deleted that parent's branch.
+
+### Typed UTC observations
+
+The shared timestamp codec in `git_donkey.utc_observations` belongs to the
+record and GitHub translation boundaries. `StackRecord.recorded_at` and
+`GraphFacts.recorded_at` carry aware UTC `datetime.datetime` values.
+`ParentPullRequest.merge_instant` carries the validated forge instant;
+`merged_at` keeps the original provider spelling for existing reports. The real
+and fake adapters populate both representations consistently. Malformed, naive
+and non-UTC provider timestamps produce an unknown merge instant. Malformed
+stored timestamps make the record malformed.
+
+Gate 8 compares typed instants and rounds down to whole seconds. It parses no
+stored timestamp spelling. Chronological outcomes state their synchronized
+clock assumption explicitly and remain an inference under that assumption.

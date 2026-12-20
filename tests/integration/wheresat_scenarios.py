@@ -40,6 +40,7 @@ import typing as typ
 from git import GitCommandError, Repo
 
 from git_donkey import stack_records, wheresat_ports
+from git_donkey.utc_observations import parse_utc_observation
 from git_donkey.wheresat_records import ParentPullRequest
 from tests import git_repo_helpers
 from tests.integration.wheresat_fingerprint import Fingerprint, fingerprint
@@ -365,6 +366,7 @@ def _pull(
         identity=stack_records.PullRequestIdentity(REPOSITORY, NUMBER),
         merged=True,
         merged_at=MERGED_AT,
+        merge_instant=parse_utc_observation(MERGED_AT),
         head_sha=parent_head,
         head_ref=PARENT,
         head_repository=head_repository,
@@ -377,7 +379,11 @@ def _pull(
     )
 
 
-def squashed(root: Path) -> Journey:
+def squashed(
+    root: Path,
+    *,
+    before_merge: cabc.Callable[[WheresatScenario], None] | None = None,
+) -> Journey:
     """Build the Background: a stacked child whose parent was squash-merged.
 
     The child's worktree is committed to before the squash, because a boundary
@@ -388,6 +394,9 @@ def squashed(root: Path) -> Journey:
     ----------
     root : Path
         Directory the checkout and its bare remote are created under.
+
+    before_merge : collections.abc.Callable[[WheresatScenario], None] | None, optional
+        Test action run against the child immediately before creating the squash.
 
     Returns
     -------
@@ -419,6 +428,8 @@ def squashed(root: Path) -> Journey:
             )
         tip = scenario.worktree_head()
         repo.git.checkout("main")
+        if before_merge is not None:
+            before_merge(scenario)
         repo.git.merge("--squash", PARENT)
         repo.git.commit("-m", "Squash-merge the parent")
         landed = repo.head.commit.hexsha

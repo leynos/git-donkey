@@ -20,6 +20,7 @@ candidates they judged, are pinned in ``test_wheresat_policy``.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import typing as typ
 
 import pytest
@@ -546,31 +547,46 @@ def test_squash_order_controls_record_eligibility(
 @pytest.mark.parametrize(
     ("observed", "merged", "outcome"),
     [
-        ("2026-09-01T09:29:00+00:00", "2026-09-01T09:30:00Z", GateOutcome.FAILED),
-        ("2026-09-01T09:31:00+00:00", "2026-09-01T09:30:00Z", GateOutcome.PASSED),
         (
-            "2026-09-01T09:30:00.900000+00:00",
-            "2026-09-01T09:30:00Z",
+            dt.datetime(2026, 9, 1, 9, 29, tzinfo=dt.UTC),
+            dt.datetime(2026, 9, 1, 9, 30, tzinfo=dt.UTC),
+            GateOutcome.FAILED,
+        ),
+        (
+            dt.datetime(2026, 9, 1, 9, 31, tzinfo=dt.UTC),
+            dt.datetime(2026, 9, 1, 9, 30, tzinfo=dt.UTC),
+            GateOutcome.PASSED,
+        ),
+        (
+            dt.datetime(2026, 9, 1, 9, 30, microsecond=900000, tzinfo=dt.UTC),
+            dt.datetime(2026, 9, 1, 9, 30, tzinfo=dt.UTC),
             GateOutcome.INDETERMINATE,
         ),
-        (None, "2026-09-01T09:30:00Z", GateOutcome.INDETERMINATE),
-        ("2026-09-01T09:29:00+00:00", "invalid", GateOutcome.INDETERMINATE),
-        ("2026-09-01T09:29:00", "2026-09-01T09:30:00Z", GateOutcome.INDETERMINATE),
+        (
+            None,
+            dt.datetime(2026, 9, 1, 9, 30, tzinfo=dt.UTC),
+            GateOutcome.INDETERMINATE,
+        ),
+        (
+            dt.datetime(2026, 9, 1, 9, 29, tzinfo=dt.UTC),
+            None,
+            GateOutcome.INDETERMINATE,
+        ),
     ],
 )
 def test_only_strict_utc_observation_orders_integration(
-    observed: str | None,
-    merged: str,
+    observed: dt.datetime | None,
+    merged: dt.datetime | None,
     outcome: GateOutcome,
 ) -> None:
-    """Forge timestamps and observation clocks use conservative second precision."""
+    """Typed forge and refresh observations use conservative second precision."""
     case = permissive()
     answers = dict(case.facts.ancestry)
     answers[OLD_BASE, LANDED] = Ancestry.NOT_ANCESTOR
     case = dataclasses.replace(
         case,
         facts=dataclasses.replace(case.facts, ancestry=answers, recorded_at=observed),
-        parent=parent_pull_request(merged_at=merged),
+        parent=dataclasses.replace(parent_pull_request(), merge_instant=merged),
         candidates=(attested(OLD_BASE),),
     )
     gates = gate_results(case.request, case.candidates[0], case.facts, case.parent)

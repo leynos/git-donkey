@@ -84,10 +84,12 @@ class WheresatWrites:
         )
 
 
-def _observation_time(clock: cabc.Callable[[], dt.datetime] | None) -> str:
+def _observation_time(
+    clock: cabc.Callable[[], dt.datetime] | None,
+) -> dt.datetime:
     """Reject non-UTC clocks before constructing a record for the writer."""
     observed = clock() if clock is not None else dt.datetime.now(dt.UTC)
     if observed.utcoffset() != dt.timedelta(0):
         message = "the refresh clock must return an aware UTC observation"
         raise WheresatUsageError(message)
-    return observed.isoformat()
+    return observed

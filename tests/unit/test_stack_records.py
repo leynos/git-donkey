@@ -14,6 +14,7 @@ is in ``tests/integration/test_stack_record_lifecycle.py``.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 
 import pytest
 
@@ -320,9 +321,7 @@ def test_refresh_evidence_codec_round_trips(kind: str, target: str | None) -> No
 )
 def test_refresh_time_requires_aware_utc(observed: str) -> None:
     """Malformed and local clock values cannot become chronology evidence."""
-    encoded = stack_records.encode_refresh_evidence(
-        stack_records.EVIDENCE_REFRESHED, _OTHER, observed
-    )
+    encoded = f"{stack_records.EVIDENCE_REFRESHED}@{_OTHER}@{observed}"
     result = stack_records.reconcile(
         "child", _fields(evidence=encoded), _SEED, branch_exists=True
     )
@@ -331,7 +330,7 @@ def test_refresh_time_requires_aware_utc(observed: str) -> None:
 
 def test_refresh_observation_codec_round_trip() -> None:
     """The observation clock survives persistence together with the target."""
-    observed = "2026-09-01T09:30:00+00:00"
+    observed = dt.datetime(2026, 9, 1, 9, 30, tzinfo=dt.UTC)
     encoded = stack_records.encode_refresh_evidence(
         stack_records.EVIDENCE_REFRESHED, _OTHER, observed
     )

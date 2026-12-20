@@ -25,6 +25,7 @@ import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import datetime as dt
 
     from git_donkey import stack_records
     from git_donkey.wheresat_errors import FailureClass
@@ -408,6 +409,7 @@ class ParentPullRequest:
     base_repository: str
     landed: str | None
     stacked: bool
+    merge_instant: dt.datetime | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -498,7 +500,7 @@ class GraphFacts:
     landed_patch: str | None
     record_recorded_from: str | None
     recorded_target: str | None = None
-    recorded_at: str | None = None
+    recorded_at: dt.datetime | None = None
     # Merge commits per replay range, keyed the way the ranges are. A range key
     # absent here was never read for merges, which is every case but a run that
     # established a boundary and is about to print a replay plan.

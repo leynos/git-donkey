@@ -72,6 +72,7 @@ from git_donkey.wheresat_records import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import datetime as dt
 
     from git_donkey.stack_record_ports import RefName
     from git_donkey.wheresat_heads import ParentHead
@@ -159,7 +160,7 @@ class CollectionContext:
     shared_record: wheresat_shared_record.SharedRecordResult = dataclasses.field(
         default_factory=wheresat_shared_record.SharedRecordAbsent
     )
-    refresh_time: str | None = None
+    refresh_time: dt.datetime | None = None
     observed_record: stack_records.RecordResult | None = None
     parent_head: ParentHead | None = None
     scan: wheresat_deep.Scan = dataclasses.field(default_factory=wheresat_deep.Scan)
@@ -228,7 +229,7 @@ class CollectedEvidence:
     capped: bool = False
     rung_outcomes: tuple[RungOutcome, ...] = ()
     recorded_target: str | None = None
-    recorded_at: str | None = None
+    recorded_at: dt.datetime | None = None
 
 
 def _record_evidence(context: CollectionContext) -> CollectionResult:
