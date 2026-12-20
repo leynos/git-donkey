@@ -1,0 +1,112 @@
+git-scratch
+===========
+
+Manage repository scratch sidecars
+----------------------------------
+
+:Manual section: 1
+:Manual group: Git-donkey manual
+
+SYNOPSIS
+========
+
+**git scratch** *COMMAND* [*OPTIONS*]
+
+**git-scratch** *COMMAND* [*OPTIONS*]
+
+DESCRIPTION
+===========
+
+Manage task directories in a repository scratch sidecar. The default root is
+``${WORKTREE_PATH}.scratch`` when ``WORKTREE_PATH`` is set, and otherwise the
+current repository path with ``.scratch`` appended. Commands that accept
+``--root`` can use another root. Writes require Linux ``/proc/self/fd``.
+
+Each task has a ``scratch.toml`` manifest recording its owner, purpose,
+repository, creation time, retention class and reproducibility. Created
+resources expire after 48 hours by default, and creation prints the expiry
+date. Set ``--hours 0`` for immediate expiry. Expiry makes an item eligible
+for review. It does not authorize deletion.
+
+COMMANDS
+========
+
+``create CATEGORY TASK --purpose TEXT``
+    Create a task directory and manifest. Categories are ``active``,
+    ``recovery``, ``evidence``, ``experiments`` and ``cache``. Optional
+    ``--owner`` defaults to the current login. ``--hours`` sets expiry in
+    hours. ``--reproducible`` records reproducibility. ``--verification`` and
+    ``--capture`` record recovery verification and provenance. ``--source-ref``,
+    ``--source-commit``, ``--issue`` and ``--pr`` record related context.
+    Cache tasks require ``--reproducible``. Recovery tasks require a non-empty
+    ``--verification``.
+
+``migrate CATEGORY TASK SOURCE --purpose TEXT``
+    Move one file or directory into a newly manifested task on the same
+    filesystem. Accepts the creation metadata options and repeatable
+    ``--reviewed-pid PID`` options. The source must be a single classified
+    item. Moving a checkout's ``.git`` entry by itself is refused.
+
+``inventory DIRECTORY``
+    Classify the immediate contents of a directory before migration or
+    cleanup. It reports linked worktrees, repositories, directories, files,
+    symlinks and special files separately.
+
+``update CATEGORY TASK [--purpose TEXT]``
+    Update task metadata. Omitted metadata is preserved. ``--to CATEGORY``
+    promotes or reclassifies a task, and ``--hours`` resets its expiry from
+    the current time. Recovery material cannot be downgraded. Accepts
+    repeatable ``--reviewed-pid PID`` options.
+
+``audit``
+    Report manifested and unclassified items in the sidecar, including
+    ownership, expiry and review status.
+
+``clean CATEGORY TASK``
+    Preview one task and print a confirmation token. Repeat with
+    ``--confirm TOKEN`` only after verifying ownership has ended, no unique
+    work remains, and no active process or review depends on the data. Recovery
+    material also requires ``--authorize-recovery``. Git repositories are
+    retained for manual review. Process inspection is best-effort. The command
+    never stops processes. Repeatable ``--reviewed-pid PID`` options are
+    accepted on both preview and confirmation.
+
+OPTIONS
+========
+
+``--root PATH``
+    Override the default sidecar root. Supported by every command except
+    ``inventory``.
+
+``--reviewed-pid PID``
+    On ``migrate``, ``update`` and ``clean``, record that an inaccessible
+    same-user process was manually checked and found unrelated. Repeat the
+    option for each process, on each invocation including cleanup preview and
+    confirmation. Recheck the process before every invocation. Known activity
+    remains a blocker and cannot be waived.
+
+``-h``, ``--help``
+    Display command help and exit.
+
+EXAMPLES
+========
+
+Create an experiment with the default 48-hour expiry::
+
+    git scratch create experiments issue-42-probe \
+      --purpose "Reproduce issue 42"
+
+Review the contents of a sidecar before migrating individual items::
+
+    git scratch inventory ~/Projects
+    git scratch migrate evidence issue-42-capture ~/Projects/capture.log \
+      --purpose "Issue 42 reproduction output"
+
+Preview an expired task before authorizing its removal::
+
+    git scratch clean experiments issue-42-probe
+
+SEE ALSO
+========
+
+**git**\ (1), **git-donkey**\ (1), **git-plonk**\ (1)

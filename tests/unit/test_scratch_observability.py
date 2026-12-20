@@ -1,0 +1,85 @@
+"""Verify bounded storage observations at the scratch command boundary.
+
+An isolated process table and recording recorder expose command and lock
+spans without a live checkout, production logging or external services.
+"""
+
+import datetime as dt
+import os
+import typing as typ
+from pathlib import Path
+
+import pytest
+
+from git_donkey import observability, scratch, scratch_observability, scratch_runtime
+from tests.observability_helpers import RecordingRecorder, declared_attribute_values
+
+
+def test_scratch_storage_spans(tmp_path: Path) -> None:
+    """Storage and lock timings must never include user-provided identifiers."""
+    recording_recorder = RecordingRecorder()
+    proc = tmp_path / "proc"
+    (proc / "self/fd").mkdir(parents=True)
+    (proc / "self/mountinfo").touch()
+    inputs = scratch.Inputs(
+        dt.datetime(2026, 1, 1, tzinfo=dt.UTC), proc, "operator", os.getuid()
+    )
+    payload = tmp_path / "payload"
+    payload.touch()
+    args_list = [
+        ["create", "active", "private-name", "--purpose", "secret"],
+        ["update", "active", "private-name", "--to", "evidence"],
+        ["migrate", "active", "private-import", str(payload), "--purpose", "secret"],
+    ]
+    for args in args_list:
+        scratch.main(
+            args,
+            inputs=inputs,
+            recorder=recording_recorder,
+            locate=lambda: tmp_path / "repo",
+        )
+    operations = {span.operation for span in recording_recorder.spans}
+    assert {
+        "scratch_create",
+        "scratch_migrate",
+        "scratch_update",
+        "scratch_lock_wait",
+    } <= operations, "Time each transaction and lock"
+    assert operations | {"scratch_review"} <= set(
+        typ.get_args(observability.Operation.__value__)
+    ), "Declare every operation"
+    assert recording_recorder.outcomes("scratch_lock_wait") == ["success"] * len(
+        args_list
+    ), "Record acquired locks"
+    for record in recording_recorder.observations:
+        assert set(record.attributes().values()) <= declared_attribute_values(), (
+            "Use only bounded labels"
+        )
+
+
+def test_lock_failure(tmp_path: Path, recording_recorder: RecordingRecorder) -> None:
+    """A refused lock reports a bounded failure without emitting the exception text."""
+
+    def refuse(_fd: int) -> typ.Never:
+        """Refuse the injected acquisition without touching other locks."""
+        raise PermissionError(str(tmp_path))
+
+    with (
+        pytest.raises(PermissionError),
+        scratch_runtime.locked(
+            tmp_path,
+            acquire=lambda fd: scratch_observability._acquire(
+                fd, recorder=recording_recorder, acquire=refuse
+            ),
+        ),
+    ):
+        pytest.fail("A failed lock must never admit a writer")
+    assert recording_recorder.outcomes("scratch_lock_wait") == ["failure"], (
+        "Report failure"
+    )
+    assert recording_recorder.error_kinds("scratch_lock_wait") == ["os_error"], (
+        "Classify the failure"
+    )
+    assert str(tmp_path) not in repr(recording_recorder.observations), (
+        "Omit local details"
+    )

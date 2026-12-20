@@ -25,6 +25,7 @@ dependencies = [
     "plumbum>=1.8",
     "python-slugify>=9.1.2",
     "requests>=2.32.0,<3.0",
+    "tomli-w>=1.2.0,<2",
 ]
 
 [project.urls]
@@ -34,6 +35,7 @@ Issues = "https://github.com/leynos/git-donkey/issues"
 
 [project.scripts]
 git-donkey = "git_donkey.cli:git_donkey"
+git-scratch = "git_donkey.scratch:main"
 git-track = "git_donkey.cli:git_track"
 git-fafo = "git_donkey.cli:git_fafo"
 git-plonk = "git_donkey.cli:git_plonk"
@@ -433,6 +435,12 @@ name = "GitWheresatCheckout.configured_remotes"
 full_name = "git_donkey.wheresat_checkout.GitWheresatCheckout.configured_remotes"
 reason = "Reached through the WheresatCheckout port that wheresat_request._principal_remote calls through the checkout injected at wheresat._session"
 
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+name = "Task.retention"
+full_name = "git_donkey.scratch_store.Task.retention"
+reason = "Called by scratch_review.describe through TaskReader for inventory and cleanup previews"
+
 [tool.skylos.gate]
 strict = true
 
@@ -472,6 +480,7 @@ clean_out_dir = false
 artifacts = []
 commands = [
     "rst2man --config=docutils.conf --output=git-donkey.1 git-donkey.rst",
+    "rst2man --config=docutils.conf --output=git-scratch.1 git-scratch.rst",
     "rst2man --config=docutils.conf --output=git-track.1 git-track.rst",
     "rst2man --config=docutils.conf --output=git-fafo.1 git-fafo.rst",
     "rst2man --config=docutils.conf --output=git-plonk.1 git-plonk.rst",
@@ -485,6 +494,7 @@ commands = [
 
 [tool.hatch.build.targets.wheel.shared-data]
 "docs/man/git-donkey.1" = "share/man/man1/git-donkey.1"
+"docs/man/git-scratch.1" = "share/man/man1/git-scratch.1"
 "docs/man/git-track.1" = "share/man/man1/git-track.1"
 "docs/man/git-fafo.1" = "share/man/man1/git-fafo.1"
 "docs/man/git-plonk.1" = "share/man/man1/git-plonk.1"

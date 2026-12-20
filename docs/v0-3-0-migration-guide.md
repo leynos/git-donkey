@@ -1,0 +1,60 @@
+# git-donkey 0.3.0 migration guide
+
+This guide covers the user-visible changes in the forthcoming git-donkey 0.3.0
+release for users upgrading from 0.2.0. It introduces `git scratch` for
+organized repository scratch data, with task manifests and reviewed cleanup. No
+existing command is removed or renamed.
+
+## Who is affected
+
+Users who keep task-local experiments, recovery data, evidence or reproducible
+cache files can use the new `git scratch` command to keep those items under a
+repository sidecar. Unless overridden with `--root`, the sidecar is
+`${WORKTREE_PATH}.scratch` when `WORKTREE_PATH` is set. Otherwise the command
+uses the current repository path with `.scratch` appended.
+
+Each created task has a `scratch.toml` manifest recording its owner, purpose,
+source repository, creation time, retention class and reproducibility. Tasks
+expire after 48 hours by default, and creation prints the expiry date.
+Expiration makes a task eligible for review. It does not authorize removal.
+
+## New command
+
+Create a task with the intended retention category and a short purpose:
+
+```shell
+git scratch create experiments issue-42-probe \
+  --purpose "Reproduce issue 42"
+```
+
+The command also supports `migrate` for moving an individual item into a
+manifested task, `update` for changing task metadata or retention category,
+`inventory` for classifying paths, and `audit` for reporting manifested and
+unclassified sidecar contents.
+
+Cleanup is a reviewed operation. First inspect the preview and confirmation
+token:
+
+```shell
+git scratch clean experiments issue-42-probe
+```
+
+After confirming that the owner has finished, no unique work remains, and no
+active process or review depends on the data, repeat the command with
+`--confirm TOKEN`. Recovery data additionally requires `--authorize-recovery`.
+Git repositories are retained for manual review, and process inspection is
+best-effort. The tool does not stop processes. Stop all writers before running
+`migrate` or `clean`, and keep them stopped until each command finishes.
+
+A permission error while inspecting a same-user process blocks `migrate`,
+`update` and `clean`. After manually checking that an inaccessible process is
+unrelated, pass `--reviewed-pid PID` to each affected command invocation. Use
+it on both cleanup preview and confirmation, and recheck each PID every time.
+Known process activity cannot be waived. The check is best-effort and requires
+Linux procfs, including readable `mountinfo`.
+
+## Compatibility
+
+All commands available in 0.2.0 remain available with their existing names and
+defaults. `--reviewed-pid` adds an explicit process-inspection review option to
+`git scratch migrate`, `update` and `clean`.

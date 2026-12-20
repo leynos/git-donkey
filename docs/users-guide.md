@@ -27,6 +27,100 @@ these as `git <subcommand>` when `git-<subcommand>` is available on the `PATH`.
   ref.
 - `git donkey-template` (`git-donkey-template`) displays and creates the
   template directory for the current repository.
+- `git scratch` (`git-scratch`) manages manifested scratch tasks and their
+  retention review.
+
+## Scratch sidecars
+
+`git scratch` keeps task data together in a visible sibling directory. The
+default root is `${WORKTREE_PATH}.scratch` when `WORKTREE_PATH` is set, or the
+current repository path with `.scratch` appended. Pass `--root PATH` to
+override it. Relative paths may include `..`. The tool rejects symlinks even
+before a `..` component. The tool records each task in `scratch.toml` and
+prints its expiry when created. The default lifetime is 48 hours.
+
+```shell
+git scratch create experiments issue-42-probe \
+  --purpose "Reproduce issue 42"
+git scratch audit
+git scratch inventory ~/Projects
+```
+
+Categories are `active`, `recovery`, `evidence`, `experiments` and `cache`.
+Cache data must be reproducible. Recovery data needs a verification record. Use
+`migrate` for one classified source item, and `update` to change metadata or
+promote its retention category. Audit reports unclassified paths as well as
+manifested tasks. Read the audit and resolve unknown ownership before changing
+or removing data. Migrate a standalone checkout as a whole. Moving its `.git`
+file or directory separately would break the checkout and is refused. Scratch
+writes require Linux directory descriptors exposed by `/proc/self/fd`.
+
+An update ignores only its own handle to the task directory. Other open files
+and working directories inside the task still block edits and promotion. Stop
+other writers before updating a task.
+
+Promotion renames the task directory before atomically replacing its manifest.
+If interrupted between these steps, stop other writers and check the manifest's
+retention category against both locations. If it still names the original
+category and that location is vacant, move the whole directory back there
+before retrying. If ownership or either location is uncertain, preserve both
+and investigate before making changes.
+
+Cleanup is a reviewed operation. `git scratch clean CATEGORY TASK` prints a
+preview and confirmation token. Inspect the task and its ownership, recovery
+value and dependencies, then repeat with `--confirm TOKEN`. Recovery data also
+requires `--authorize-recovery`. Expiry prompts review and does not by itself
+authorize deletion. Git repositories remain for manual review. Process checks
+are best-effort, and the command does not stop processes. Linux procfs,
+including readable `mountinfo`, must be available for these checks. Stop
+writers before migrating or cleaning data. Migration records a best-effort
+snapshot of the source, so ongoing writes can make the captured state
+inconsistent.
+
+A permission error while inspecting a same-user process blocks `migrate`,
+`update` and `clean`. After manually checking that an inaccessible process is
+unrelated, pass `--reviewed-pid PID` to record that review. Repeat the option
+for each process and on every command invocation, including both the cleanup
+preview and confirmation. Recheck each PID before using it again. The option
+does not waive known process activity, and inspection remains best-effort.
+
+Cleanup takes Linux read leases and one descriptor per ordinary file. It
+temporarily clears file write-permission bits before leasing, which blocks
+ordinary unprivileged writers that honour filesystem permissions, including
+after a lease break or expiry. Multiply-linked files and files with set-user-ID
+or set-group-ID bits are refused. On normal errors, permissions are restored
+for retained files. Abrupt termination can leave retained files read-only. This
+protection assumes writers cannot deliberately change permissions or replace
+paths. Stop writers and inspect the sidecar again after a failed cleanup. If
+another entry occupies the original name during rollback, the retained task
+remains under the category's private `.retiring-*` directory. Preserve both
+copies and verify ownership before restoring the original.
+
+Invalid command syntax produces a Cyclopts diagnostic and exit status 2.
+Operational failures produce JSON on standard error. The `error_kind` field
+distinguishes safety refusals, filesystem errors, Git errors and arithmetic
+overflow. The `error` string describes the refusal, including any observed
+dependencies that block migration or removal.
+
+Scratch timing is off by default. To log storage outcomes and elapsed times to
+standard error from the installed Python environment, use this wrapper with the
+same arguments as `git scratch`.
+
+```python
+import logging
+from git_donkey import observability, scratch
+
+handler = logging.StreamHandler()
+handler.setFormatter(
+    logging.Formatter(
+        "%(message)s %(operation)s %(outcome)s %(duration_seconds)s",
+        defaults={"operation": "-", "outcome": "-", "duration_seconds": "-"},
+    )
+)
+logging.basicConfig(level=logging.INFO, handlers=[handler])
+observability.set_recorder(observability.LoggingRecorder(logging.getLogger("scratch")))
+scratch.main()
+```
 
 ## Installation and manual pages
 
