@@ -440,3 +440,51 @@ def test_promotion_keeps_verified_directory(task: store.Task) -> None:
     store.update(candidate, _DETAILS, Category.EVIDENCE)
     assert not list((other / task.name).iterdir()), "Do not touch the substitution"
     assert (original / task.name / "scratch.toml").is_file(), "Keep the original"
+
+
+@pytest.mark.parametrize("stage", ["inspection", "promotion", "rollback"])
+def test_substitution_during_promotion(task: store.Task, stage: str) -> None:
+    """Refuse a substituted directory without rewriting either manifest."""
+    store.create(task, _DETAILS, task.root.parent)
+    saved = task.root / "saved"
+    active = task.verify_path()
+    evidence = task.root / Category.EVIDENCE.value / task.name
+    original = (active / "scratch.toml").read_bytes()
+
+    def substitute(path: Path) -> None:
+        """Keep both directories identifiable after the transaction."""
+        path.rename(saved)
+        path.mkdir()
+        (path / "replacement").touch()
+
+    def inspect(path: Path) -> Inspection:
+        """Simulate a change just after inspection."""
+        if stage == "inspection":
+            substitute(path)
+        return Inspection()
+
+    def rename(source: Path, target: Path) -> None:
+        """Switch the entry at the last possible moment in either direction."""
+        if not saved.exists() and (stage == "rollback") == (
+            target.parent.samefile(active.parent)
+        ):
+            substitute(source)
+        source.rename(target)
+
+    def replace(path: Path, data: store.Manifest) -> None:
+        """Trigger rollback only for the reverse move."""
+        if stage == "rollback":
+            raise OSError
+        task.io.replace(path, data)
+
+    candidate = dataclasses.replace(
+        task,
+        runtime=dataclasses.replace(task.runtime, inspect=inspect, rename=rename),
+        io=dataclasses.replace(task.io, replace=replace),
+    )
+    with pytest.raises(ValueError, match="changed"):
+        store.update(candidate, _DETAILS, Category.EVIDENCE)
+    retained, vacant = (evidence, active) if stage == "rollback" else (active, evidence)
+    assert (retained / "replacement").exists(), "Leave the substitute in place"
+    assert not vacant.exists(), "Do not move an uninspected task"
+    assert (saved / "scratch.toml").read_bytes() == original, "Keep original metadata"

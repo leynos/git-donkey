@@ -302,7 +302,12 @@ def update(
         If the filesystem operation fails.
     """
     target = dataclasses.replace(task, category=to or task.category)
-    with task.runtime.lock(task.root) as root_fd:
+    with (
+        task.runtime.lock(task.root) as root_fd,
+        _directory(root_fd, task.category.value) as parent,
+        _directory(parent, task.name) as item,
+    ):
+        _verify_item(task.verify_path(), item)
         data = apply(
             metadata,
             dict(task.read()),
@@ -312,7 +317,18 @@ def update(
         if task != target:
             check_promotion(task.category)
         check_move(task.verify_path(), task.runtime.inspect)
-        _promote(task, target, data, root_fd)
+        _verify_item(task.verify_path(), item)
+        path = _descriptor_path(item)
+        if task == target:
+            task.io.replace(path, data)
+        else:
+            target.verify_path()
+            _prepare(root_fd, target.category)
+            with _directory(root_fd, target.category.value) as destination:
+                source = _descriptor_path(parent) / task.name
+                moved = _descriptor_path(destination) / task.name
+                with _promotion(task.runtime, item, source, moved):
+                    task.io.replace(path, data)
         return data
 
 
@@ -370,31 +386,39 @@ def _populate(task: Task, path: Path, data: Manifest, source: Path | None) -> No
             raise
 
 
-def _promote(task: Task, target: Task, data: Manifest, root_fd: int) -> None:
-    """Keep both category directories and the reviewed item open across a move."""
-    target.verify_path()
-    _prepare(root_fd, target.category)
-    with (
-        _directory(root_fd, task.category.value) as parent,
-        _directory(parent, task.name) as item,
-        _directory(root_fd, target.category.value) as destination,
-    ):
-        path = _descriptor_path(item)
-        if task == target:
-            task.io.replace(path, data)
-            return
-        source = _descriptor_path(parent) / task.name
-        moved = _descriptor_path(destination) / task.name
-        if os.path.lexists(moved):
-            msg = f"Task already exists at {target.verify_path()}"
-            raise FileExistsError(msg)
-        task.runtime.rename(source, moved)
-        try:
-            task.io.replace(path, data)
-        except (OSError, ValueError):
-            if not os.path.lexists(source) and moved.samefile(path):
-                task.runtime.rename(moved, source)
-            raise
+def _verify_item(entry: Path, item: int) -> None:
+    """Compare the entry itself, including when a link points back to the task."""
+    if not os.path.samestat(entry.lstat(), os.fstat(item)):
+        msg = "Task changed during update"
+        raise ValueError(msg)
+
+
+def _move_item(runtime: Runtime, item: int, source: Path, target: Path) -> None:
+    """Undo a last-moment substitution before any manifest can be committed."""
+    _verify_item(source, item)
+    if os.path.lexists(target):
+        msg = f"Task already exists at {target.resolve()}"
+        raise FileExistsError(msg)
+    runtime.rename(source, target)
+    try:
+        _verify_item(target, item)
+    except ValueError:
+        if not os.path.lexists(source):
+            runtime.rename(target, source)
+        raise
+
+
+@contextmanager
+def _promotion(
+    runtime: Runtime, item: int, source: Path, moved: Path
+) -> cabc.Iterator[None]:
+    """Apply the same identity checks to promotion and rollback."""
+    _move_item(runtime, item, source, moved)
+    try:
+        yield
+    except (OSError, ValueError):
+        _move_item(runtime, item, moved, source)
+        raise
 
 
 class MoveRefusedError(ValueError):
