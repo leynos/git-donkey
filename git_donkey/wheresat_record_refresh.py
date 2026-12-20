@@ -112,7 +112,7 @@ def _refresh(
         recorded_from=context.request.child_tip,
         evidence=stack_records.EVIDENCE_REFRESHED,
     )
-    _write_record(record, expected_old, records=records_factory())
+    _write_record(record, expected_old, existing, records=records_factory())
 
 
 def _recorded(
@@ -165,6 +165,7 @@ def _expected_old(branch: str, anchor: str | None, expected: str | None) -> str:
 def _write_record(
     record: stack_records.StackRecord,
     expected_old: str,
+    existing: stack_records.StackRecord,
     *,
     records: stack_record_ports.StackRecordRefresher,
 ) -> None:
@@ -172,7 +173,7 @@ def _write_record(
     observe(_RECORD_OPERATION, "started")
     with observability.get_recorder().span(_RECORD_OPERATION):
         try:
-            records.refresh(record, expected_old)
+            records.refresh(record, expected_old, expected_record=existing)
         except stack_record_ports.StackRecordConflictError as exc:
             observe(_RECORD_OPERATION, "failure", error_kind="stack_record_conflict")
             msg = f"the record for {record.branch!r} could not be refreshed: {exc}"

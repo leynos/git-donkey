@@ -32,6 +32,7 @@ from git_donkey import (
     stack_record_ports,
     stack_records,
     stack_writes,
+    wheresat,
 )
 from tests.git_repo_helpers import config_section
 from tests.unit.stack_store_helpers import (
@@ -138,7 +139,11 @@ def test_refresh_requires_the_value_the_caller_expected(tmp_path: Path) -> None:
     moved = advance(repo)
 
     with pytest.raises(stack_record_ports.StackRecordConflictError):
-        store.refresh(make_record(CHILD, moved), expected_old=moved)
+        store.refresh(
+            make_record(CHILD, moved),
+            expected_record=make_record(CHILD, base),
+            expected_old=moved,
+        )
 
     assert anchor(repo, CHILD) == base, "the anchor still names the first boundary"
     assert config_section(repo, CHILD)["stackbase"] == base, (
@@ -158,7 +163,9 @@ def test_refresh_with_the_expected_value_updates_both_artefacts(
     moved = advance(repo)
     refreshed = make_record(CHILD, moved, tip=base)
 
-    store.refresh(refreshed, expected_old=base)
+    store.refresh(
+        refreshed, expected_record=make_record(CHILD, base), expected_old=base
+    )
 
     assert anchor(repo, CHILD) == moved, "the anchor names the refreshed boundary"
     assert config_section(repo, CHILD)["stackbase"] == moved, (
@@ -178,7 +185,9 @@ def test_refresh_collapses_identical_repeated_values(tmp_path: Path) -> None:
     moved = advance(repo)
     refreshed = make_record(CHILD, moved, tip=base)
 
-    store.refresh(refreshed, expected_old=base)
+    store.refresh(
+        refreshed, expected_record=make_record(CHILD, base), expected_old=base
+    )
 
     values = repo.git.config(
         "--local", "--get-all", f"branch.{CHILD}.stackBase"
@@ -210,7 +219,11 @@ def test_a_refresh_waits_for_the_record_lock(tmp_path: Path) -> None:
     def other_refresh() -> None:
         """Refresh from a second thread, recording any failure and the finish."""
         try:
-            make_writer(repo).refresh(make_record(CHILD, moved), expected_old=base)
+            make_writer(repo).refresh(
+                make_record(CHILD, moved),
+                expected_record=make_record(CHILD, base),
+                expected_old=base,
+            )
         except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by the assertions
             errors.append(exc)
         finally:
@@ -339,7 +352,11 @@ def test_refresh_with_an_empty_expectation_refuses_an_existing_anchor(
     store.create(make_record(CHILD, base))
 
     with pytest.raises(stack_record_ports.StackRecordConflictError):
-        store.refresh(make_record(CHILD, base), expected_old="")
+        store.refresh(
+            make_record(CHILD, base),
+            expected_record=make_record(CHILD, base),
+            expected_old="",
+        )
 
 
 def test_an_entombment_preserves_the_tip_and_clears_the_live_record(
@@ -520,7 +537,11 @@ def _perform(
             repo.git.branch(NEIGHBOUR, base)
             store.create(make_record(NEIGHBOUR, base))
         case "refresh":
-            store.refresh(make_record(CHILD, base), expected_old=base)
+            store.refresh(
+                make_record(CHILD, base),
+                expected_record=make_record(CHILD, base),
+                expected_old=base,
+            )
         case "preserve-without-deleting":
             store.preserve_tip(CHILD, base)
         case _:
@@ -673,3 +694,38 @@ def test_tombstones_lists_the_primary_before_retained_generations(
         stack_record_git.tombstone_generation_ref_path(CHILD, old_tip),
         old_tip,
     ), "the retained generation follows"
+
+
+def test_stale_refresh_preserves_a_new_tip_at_the_same_boundary(tmp_path: Path) -> None:
+    """Two readers agree on the anchor, but only the first refresh may win."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    observed = make_record(CHILD, base)
+    store.create(observed)
+    winner = make_record(CHILD, base, tip=advance(repo))
+    store.refresh(winner, expected_old=base, expected_record=observed)
+
+    with pytest.raises(stack_record_ports.StackRecordConflictError):
+        make_writer(repo).refresh(observed, expected_old=base, expected_record=observed)
+
+    assert store.read(CHILD) == winner, "the newer tip must survive"
+    assert anchor(repo, CHILD) == base, "the anchor must stay put"
+
+
+def test_assessment_cannot_adopt_a_newer_record_mid_run(tmp_path: Path) -> None:
+    """A second read must not silently replace the first observation."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    observed = make_record(CHILD, base)
+    store.create(observed)
+    reader = wheresat._RefreshReader(repo)
+    assert reader.read(CHILD) == observed, "the assessment begins at the old tip"
+    winner = make_record(CHILD, base, tip=advance(repo))
+    store.refresh(winner, expected_old=base, expected_record=observed)
+
+    with pytest.raises(stack_record_ports.StackRecordConflictError):
+        reader.read(CHILD)

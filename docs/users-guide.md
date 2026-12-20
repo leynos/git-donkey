@@ -934,7 +934,9 @@ Options:
   record the user did not read — and must not be given when it does not,
   because re-creating a collected anchor replaces nothing. Git performs the
   same comparison again at the write, so an anchor that moves in between is
-  refused rather than overwritten.
+  refused rather than overwritten. A concurrent change to the record's
+  configuration also stops the refresh, even if the anchor stays put. Read the
+  updated record before retrying.
 
 Refresh a record when its anchor ref has been collected — the configuration
 still names the boundary, and the refresh writes the ref back — or when the

@@ -35,8 +35,14 @@ inspects or constructs a Git ref path; an adapter alone knows how a
 class StackRecordRefresher(typ.Protocol):
     """Write-only access to an existing stack record."""
 
-    def refresh(self, record: stack_records.StackRecord, expected_old: str) -> None:
-        """Update an existing record, requiring the current anchor value."""
+    def refresh(
+        self,
+        record: stack_records.StackRecord,
+        expected_old: str,
+        *,
+        expected_record: stack_records.StackRecord,
+    ) -> None:
+        """Update an existing record, requiring the observed record and anchor."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

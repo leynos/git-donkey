@@ -351,9 +351,14 @@ class _Lifecycle(RuleBasedStateMachine):
     def refresh_record(self, branch: _Branch) -> None:
         """Re-observe the branch's tip, as ``git wheresat --record`` does."""
         branch.tip = git_repo_helpers.commit_on(self.repo, branch.name)
+        observed = self.store.read(branch.name)
+        assert isinstance(observed, stack_records.StackRecord), (
+            "the live branch must have a record"
+        )
         self.store.refresh(
             _record(branch, evidence=_REFRESH_EVIDENCE),
             expected_old=self._observed_anchor(branch),
+            expected_record=observed,
         )
         self.reached.add("refresh")
         self._settle()

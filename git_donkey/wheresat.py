@@ -79,6 +79,7 @@ import typing as typ
 
 from git_donkey import (
     stack_record_ports,
+    stack_records,
     stack_store,
     stack_writes,
     wheresat_checkout,
@@ -401,6 +402,23 @@ class _Resolved:
     identified: wheresat_parents.ParentIdentification
 
 
+@dataclasses.dataclass(frozen=True)
+class _RefreshReader(stack_store.GitStackRecordReader):
+    """Keep the first record observed by this command until its guarded write."""
+
+    _observed: dict[str, stack_records.RecordResult] = dataclasses.field(
+        default_factory=dict, init=False, compare=False, repr=False
+    )
+
+    def read(self, branch: str) -> stack_records.RecordResult:
+        """Return the record used for parent identification and assessment."""
+        current = super().read(branch)
+        if self._observed.setdefault(branch, current) != current:
+            message = f"the stack record for {branch!r} changed during assessment"
+            raise stack_record_ports.StackRecordConflictError(message)
+        return current
+
+
 def _resolve(options: WheresatOptions, dependencies: WheresatDependencies) -> _Resolved:
     """Resolve the question and identify the parent without writing."""
     validate_op_id(options)
@@ -420,7 +438,8 @@ def _resolve(options: WheresatOptions, dependencies: WheresatDependencies) -> _R
         questions,
         wheresat_checkout.GitWheresatCheckout(repository),
     )
-    records = stack_store.GitStackRecordReader(repository)
+    reader = _RefreshReader if options.record else stack_store.GitStackRecordReader
+    records = reader(repository)
     identified = wheresat_parents.identify_parent(
         request,
         wheresat_parents.SearchBounds(

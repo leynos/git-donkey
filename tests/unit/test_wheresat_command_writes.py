@@ -100,8 +100,15 @@ class _RecordWriter:
         """Start with no writes recorded."""
         self.refreshed: list[tuple[stack_records.StackRecord, str]] = []
 
-    def refresh(self, record: stack_records.StackRecord, expected_old: str) -> None:
+    def refresh(
+        self,
+        record: stack_records.StackRecord,
+        expected_old: str,
+        *,
+        expected_record: stack_records.StackRecord,
+    ) -> None:
         """Record one compare-and-swap refresh."""
+        assert expected_record.branch == record.branch, "guard the branch being written"
         self.refreshed.append((record, expected_old))
 
 

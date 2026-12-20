@@ -12,36 +12,15 @@ The writers here are constructed only by a caller that will write: ``git
 donkey`` at branch birth, ``git plonk`` around a deletion, and ``git wheresat``
 under ``--record``.
 
-Three properties are maintained here rather than left to the callers.
+Creation requires an absent anchor. Refresh compares the complete record
+under the shared lock before Git compares the expected anchor (INV-7).
+A failed configuration write restores both artefacts before unlocking.
 
-- **A record is created, never overwritten.** ``create`` refuses unless the
-  branch has no record at all, and the anchor write carries an empty
-  expected-old value, so a concurrent writer loses rather than silently
-  winning. ``refresh`` carries the value the caller expects and lets Git's own
-  compare-and-swap decide, so nothing is written when the expectation is stale
-  (INV-7).
-- **A failed write is undone rather than half made.** The anchor is written
-  before the four configuration values, so a create that cannot write them
-  removes the anchor it created and a refresh puts back the values it replaced
-  and moves the anchor back. A record with an anchor and an incomplete set of
-  values is one the reader reports as malformed, which is the state this
-  prevents.
-- **A tombstone is written before the branch it names is deleted.** Preserving
-  a tip and clearing a live record are separate writes because the deletion
-  they surround is not forced: Git refuses a branch another worktree holds
-  checked out, and a reference-transaction hook can refuse any deletion at all.
-  A caller writes the tombstone while the branch still names the tip, deletes
-  the branch, and clears the record only once the branch has gone, so a refused
-  deletion leaves a branch that still attests its own boundary. Clearing first
-  would lose the tip outright. A tombstone beside a live record, on a branch
-  that is still there, is the state an interrupted deletion leaves, and the
-  sweep leaves it alone: a live branch keeps the record that attests its own
-  boundary, and a tombstone is evidence that a deletion started, not that it
-  finished. The reverse case is ``create``, which retires any primary
-  tombstone still naming the branch, so no pair of artefacts ever describes
-  one branch as both live and deleted (INV-10). A tip the new incarnation does
-  not descend from is retained under its generation-qualified ref first, so
-  children of the earlier incarnation keep the parent head they need.
+Deletion can be refused, so preserve the tip before deleting the branch
+and clear its record only after success. A sweep leaves live branches
+alone. Creation retires a previous tombstone, retaining divergent tips
+under generation-qualified refs for children of earlier incarnations
+(INV-10).
 
 See ``docs/stack-records.md`` for the contract these methods implement, and
 ``docs/adrs/adr-0005-shared-stack-records.md`` for why the record is shared.
@@ -78,7 +57,11 @@ if typ.TYPE_CHECKING:
 _MISSING_CONFIG_KEY: typ.Final = 5
 
 
-class StackRecordWriter(stack_record_ports.StackRecordReader, typ.Protocol):
+class StackRecordWriter(
+    stack_record_ports.StackRecordReader,
+    stack_record_ports.StackRecordRefresher,
+    typ.Protocol,
+):
     """Write access. Constructed only by a caller that will write."""
 
     def create(self, record: stack_records.StackRecord) -> None:
@@ -87,9 +70,6 @@ class StackRecordWriter(stack_record_ports.StackRecordReader, typ.Protocol):
         Uses an empty expected-old value on the anchor ref, so a concurrent
         writer loses rather than silently overwrites (AXIOM-4).
         """
-
-    def refresh(self, record: stack_records.StackRecord, expected_old: str) -> None:
-        """Update an existing record, requiring the current anchor value."""
 
     def preserve_tip(self, branch: str, tip: str) -> None:
         """Write ``branch``'s tombstone, which preserves ``tip`` for its children.
@@ -282,7 +262,13 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                     self._preserve_tip(record.branch, old_tip, expected_old="")
             raise
 
-    def refresh(self, record: stack_records.StackRecord, expected_old: str) -> None:
+    def refresh(
+        self,
+        record: stack_records.StackRecord,
+        expected_old: str,
+        *,
+        expected_record: stack_records.StackRecord,
+    ) -> None:
         """Update a record, requiring the anchor to still hold ``expected_old``.
 
         The anchor is written first, with Git's compare-and-swap enforcing the
@@ -297,12 +283,14 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         expected_old : str
             The commit the caller observed in the anchor ref, or ``""`` when it
             observed no anchor at all.
+        expected_record : stack_records.StackRecord
+            Complete record observed by the caller before assessment.
 
         Raises
         ------
         stack_record_ports.StackRecordConflictError
-            If the anchor ref does not hold ``expected_old``, or cannot be
-            written at all. Nothing has been written in either case.
+            If the record changed, the anchor differs from ``expected_old``,
+            or the anchor cannot be written. Nothing has been written.
         stack_record_ports.StackRecordError
             If a configuration value cannot be written. The values and the
             anchor are put back as this call found them, so a failed refresh
@@ -318,6 +306,11 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         """
         values = stack_record_git.record_values(record)
         with stack_record_faults.mutation_lock(self.repo):
+            if self.read(record.branch) != expected_record:
+                message = (
+                    f"the stack record for {record.branch!r} changed during assessment"
+                )
+                raise stack_record_ports.StackRecordConflictError(message)
             self._refresh_locked(record, values, expected_old=expected_old)
 
     def _refresh_locked(
