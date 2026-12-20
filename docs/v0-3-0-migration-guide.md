@@ -103,19 +103,25 @@ refresh ordering. A pending rival with equal or stronger evidence blocks
 establishment of a different boundary. An old `--onto` alone cannot prove
 whether the squash happened before or after refresh.
 
-See the [users' guide](users-guide.md) for refresh usage and the
+See the [users' guide](users-guide.md#git-wheresat) for refresh usage and the
 [stack-record design](stack-records.md) for the storage format.
 
 ### Refresh observation time
 
 New refresh records extend the evidence value to
-`stack-record-refreshed@<target>@<UTC-start>@<UTC-completion>`. Readers
-predating the extension may classify it as unknown or malformed. Older records
-remain readable without migration. The start is captured before lock admission
-and the completion bound after the primary write. Under synchronized host and
-forge clocks, integration after completion demotes the record and integration
-before the start preserves it. Overlapping or same-second observations remain
-indeterminate. A start-only older record has no upper bound and cannot prove a
-later integration. See the
+`stack-record-refreshed@v1:<JSON>`. Readers predating the extension may
+classify it as unknown or malformed. Older records remain readable without
+migration. The start is captured before lock admission and the completion bound
+after the primary write. Under synchronized host and forge clocks, integration
+after completion demotes the record and integration before the start preserves
+it. Overlapping or same-second observations remain indeterminate. Released
+older records have no interval and cannot prove a later integration. See the
 [recovery design](squash-restack-boundary-recovery.md#refresh-observation-time)
 for the full contract and limitations.
+
+The new tuple binds observations to the stored parent, boundary and recorded
+child tip. Stop old record-writing processes before upgrading. Concurrent old
+and new writers are unsupported. Released bare evidence kinds need no
+migration. Unreleased delimiter-only extended forms are rejected. A pending
+marker from an interrupted write is malformed and requires inspection and
+repair. See [publication](stack-records.md#concurrent-refresh-publication).

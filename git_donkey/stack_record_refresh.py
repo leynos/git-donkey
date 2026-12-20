@@ -1,9 +1,9 @@
 """Publish refresh completion metadata within the Git writer's mutation lock.
 
-The primary record update and its completion annotation share one rollback
-boundary. A reserved malformed marker guards partial field publication and
-rollback. A reader observing the complete primary update before annotation
-sees an unbounded interval and cannot infer a later integration.
+Primary fields, completion capture and final publication share one rollback
+boundary. A reserved malformed marker guards every intermediate field state.
+One final identity-bound evidence write exposes the complete interval. Failed
+or interrupted completion leaves the marker in place until rollback succeeds.
 ``stack_writes`` invokes this transaction with the record lock already held.
 """
 
@@ -94,9 +94,8 @@ def refresh_locked(
         writer.mark_pending()
         primary = dict(values)
         evidence = primary.pop(stack_record_git.RecordKey.EVIDENCE)
-        primary[stack_record_git.RecordKey.EVIDENCE] = evidence
         writer.write_values(record, primary)
-        _complete_refresh(writer, record)
+        _publish_refresh(writer, record, evidence)
     except stack_record_ports.StackRecordConflictError:
         raise
     except (stack_record_ports.StackRecordError, KeyboardInterrupt):
@@ -104,12 +103,16 @@ def refresh_locked(
         raise
 
 
-def _complete_refresh(
+def _publish_refresh(
     writer: RefreshTransaction,
     record: stack_records.StackRecord,
+    legacy_evidence: str,
 ) -> None:
-    """Annotate the already written record with its primary-write upper bound."""
+    """Publish the final evidence only after every primary field and bound exist."""
     if record.recorded_at is None:
+        writer.write_values(
+            record, {stack_record_git.RecordKey.EVIDENCE: legacy_evidence}
+        )
         return
     end = _capture_completion(writer, record.recorded_at)
     completed = dataclasses.replace(record, recorded_until=end)

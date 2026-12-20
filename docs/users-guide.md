@@ -861,7 +861,7 @@ or the index, and writes no stack record. With `--record`, the command stores
 when the refresh starts and finishes. A squash that overlaps that write leaves
 its ordering uncertain. The tool treats an integration as later only when it
 follows the completed write. See the
-[refresh interval contract](stack-records.md#refresh-interval-bounds). The
+[refresh interval contract](stack-records.md#refresh-observation-time). The
 command also adds persistent evidence refs under `refs/wheresat/`: a fetched
 parent head is cached at
 `refs/wheresat/parent-head/<owner>/<repository>/<number>` so later runs need
@@ -1036,6 +1036,13 @@ the child was cut. And a branch deleted through plain Git leaves an anchor that
 names a base and no tip, so a run whose only record of the parent is that
 anchor has no parent head to judge and reports the checks that read one as not
 applicable rather than answering them.
+
+Before using refresh records from this release, stop older processes that write
+stack records. Concurrent old and new writers are unsupported. Existing
+released records remain readable. An interrupted refresh may leave a malformed
+publication marker; inspect and repair that record before retrying instead of
+using its incomplete observations. See the
+[publication contract](stack-records.md#concurrent-refresh-publication).
 
 ## git donkey-template
 

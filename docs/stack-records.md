@@ -84,19 +84,27 @@ configuration section:
 
 _Table 1: the four configuration keys that carry a record's values._
 
-A refresh writes `stack-record-refreshed@<target>@<UTC-start>@<UTC-completion>`
-into the evidence field, where `<target>` is the full resolved replay target
-object ID and both observations are aware UTC timestamps. The start is captured
-before lock admission. Completion is recorded after the primary write while the
-writer still holds the shared lock. Keeping all values together prevents an
-older writer from leaving a stale target behind when it replaces the evidence.
-A reader that sees the primary record before completion metadata is written has
-no upper bound and cannot infer that an integration followed the refresh. Older
-readers treat the extended kind as unclassified. Birth records remain readable.
-Start-only older refreshes can preserve a claim when integration strictly
-precedes the recorded start, but cannot prove that integration followed the
-refresh. A malformed target or timestamp makes the record malformed. The values
-participate in the same locked comparison and rollback as the tip.
+A refresh writes `stack-record-refreshed@v1:<JSON>` into the evidence field.
+The compact JSON array stores the boundary, recorded child tip, stored parent
+spelling, target, UTC start and UTC completion in that order. The first three
+bind the observations to independently stored identity fields. Readers reject a
+mismatch before exposing a target or interval to the domain. The tuple is
+reversible and independent of delimiter characters inside parent names.
+
+The start is captured before lock admission. Completion is captured after all
+non-evidence fields are written, while the invalid marker remains in place. One
+final evidence write publishes the complete bound record. Readers never consume
+a readable primary record while completion is pending. Malformed metadata,
+invalid UTC timestamps and mismatched identities make the record malformed. The
+complete observations participate in locked comparison and rollback with the
+tip.
+
+Released bare birth, refreshed and unclassified kinds remain readable without
+migration and supply no target or interval. Delimiter-only extended spellings
+from development versions were never released and are rejected. Stop older
+record writers before using the new writer. Concurrent use of older and new
+writers is unsupported. The binding detects an older writer changing identity
+under new evidence, but it does not coordinate writers that omit this protocol.
 
 The anchor ref `refs/stack-bases/<encoded-branch>` holds the same boundary
 commit as `stackBase`. It exists to keep that commit reachable, so `git gc`
@@ -169,11 +177,10 @@ writer does not itself write a remote-tracking parent.
 
 ### Refresh observation time
 
-The evidence value for a new refresh is
-`stack-record-refreshed@<target>@<UTC-start>@<UTC-completion>`. The parser
-rejects malformed timestamps and non-zero offsets. Older records remain
-readable. The target and both observations participate in the locked comparison
-and rollback together. The
+The versioned evidence tuple carries the resolved target and aware UTC start
+and completion observations. The adapter rejects malformed timestamps and
+non-zero offsets. Released legacy kinds remain readable without observations.
+The
 [recovery design](squash-restack-boundary-recovery.md#refresh-observation-time)
 defines how the interval affects evidence strength.
 
@@ -395,7 +402,7 @@ its parent after `git plonk --hard` has deleted that parent's branch.
 The shared timestamp codec in `git_donkey.utc_observations` belongs to the
 record and GitHub translation boundaries. `StackRecord.recorded_at` and
 `GraphFacts.recorded_at` carry aware UTC `datetime.datetime` values.
-`ParentPullRequest.merge_instant` carries the validated forge instant;
+`ParentPullRequest.merge_instant` carries the validated forge instant.
 `merged_at` keeps the original provider spelling for existing reports. The real
 and fake adapters populate both representations consistently. Malformed, naive
 and non-UTC provider timestamps produce an unknown merge instant. Malformed
@@ -409,19 +416,22 @@ The Git storage adapter decodes the evidence wire field through
 `git_donkey.stack_record_evidence` before constructing `RecordFields`. The
 domain receives the evidence kind, target, typed observations and explicit
 `evidence_error` separately. The domain model imports neither that codec nor
-the timestamp parser. Completion-clock failures, metadata write failures and
-interruption restore the previous record and anchor before releasing the
-mutation lock.
+the timestamp parser. Completion-clock failures, publication failures and
+interruption attempt to restore the previous record and anchor before releasing
+the mutation lock. An interrupted or unrepaired publication remains explicitly
+malformed.
 
 ### Concurrent refresh publication
 
 After the anchor compare-and-swap succeeds, the writer publishes the reserved
 malformed evidence marker `stack-record-refreshed@` before changing any
-configuration fields. The primary evidence value is written last, after the
-parent, boundary and recorded child tip. A concurrent reader can therefore see
-the previous record, a malformed in-flight record, or the new primary record.
-It cannot apply the previous interval to a newly published boundary. Reader
-queries create no files and acquire no record mutation lock.
+configuration fields. The evidence value is written once, after the parent,
+boundary, recorded child tip and completion bound are ready. A concurrent
+reader sees the previous record, a malformed in-flight record, or the complete
+new record. If completion fails while configuration is locked, the marker stays
+malformed even when the boundary is unchanged. The reader cannot apply an old
+bound interval to changed identity fields. Reader queries create no files and
+acquire no record mutation lock.
 
 Rollback first restores the anchor by compare-and-swap, then publishes the same
 marker before restoring configuration. A differing anchor and boundary are

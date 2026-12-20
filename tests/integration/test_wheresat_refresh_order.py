@@ -14,6 +14,7 @@ unit gate and ordering suites with complete user-facing command sequences.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import typing as typ
 from unittest import mock
@@ -29,7 +30,8 @@ from git_donkey import (
 )
 from git_donkey.wheresat_errors import WheresatGraphError
 from git_donkey.wheresat_graph import GitWheresatGraph
-from tests.integration.wheresat_helpers import Status, WheresatRun, in_directory
+from tests import git_repo_helpers
+from tests.integration.wheresat_helpers import PARENT, Status, WheresatRun, in_directory
 from tests.integration.wheresat_record_helpers import stored_record
 from tests.integration.wheresat_scenarios import PULL_REQUEST, squashed
 
@@ -282,3 +284,37 @@ def test_refresh_is_written_before_squash_is_created(
     assert stored_record(journey.scenario) == record, (
         "read-only reassessment preserves the refreshed record"
     )
+
+
+def test_unknown_refresh_order_without_independent_attestation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A later parent head cannot independently attest the earlier child cut."""
+
+    def advance_parent(scenario: WheresatScenario) -> None:
+        """Leave the child's cut behind the head reported by the forge."""
+        with scenario.repo() as repo:
+            repo.git.checkout(PARENT)
+            git_repo_helpers.advance(repo, message="Advance parent before squash")
+            repo.git.checkout("main")
+
+    journey = squashed(tmp_path, before_merge=advance_parent)
+    with journey.scenario.repo() as repo:
+        head = repo.commit(PARENT).hexsha
+        repo.git.config(
+            "--replace-all",
+            f"branch.{journey.scenario.child}.stackBaseEvidence",
+            "stack-record-refreshed",
+        )
+    assert head != journey.inherited_head, "the forge must attest a different commit"
+    journey.forge.pull = dataclasses.replace(journey.forge.pull, head_sha=head)
+    result = _run(
+        journey, wheresat.WheresatOptions(parent=PULL_REQUEST, json=True), capsys
+    )
+    assert result.exit_code == Status.INDETERMINATE, result.envelope
+    assert result.envelope["verdict"] == "indeterminate", result.envelope
+    gates = typ.cast("list[dict[str, object]]", result.envelope["gates"])
+    assert any(
+        gate["name"] == "record-not-superseded" and gate["outcome"] == "indeterminate"
+        for gate in gates
+    ), gates

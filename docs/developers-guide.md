@@ -573,11 +573,11 @@ the behavioural contracts callers rely on are:
 - `StackRecord.recorded_target` contains the resolved replay target captured
   at refresh and is `None` for birth and legacy records. The shared parser and
   `encode_refresh_evidence` in `stack_record_evidence` own the evidence format
-  `stack-record-refreshed@<target>@<UTC-start>@<UTC-completion>`. The start is
-  captured before lock admission, and the optional completion bound is written
-  after the primary update under the same lock. Malformed targets or timestamps
-  make the record malformed. See the [stack-record design](stack-records.md)
-  for the canonical format.
+  `stack-record-refreshed@v1:<JSON>`. The start is captured before lock
+  admission, and the optional completion bound is written after the primary
+  update under the same lock. Malformed targets or timestamps make the record
+  malformed. See the [stack-record design](stack-records.md) for the canonical
+  format.
 - Refresh compares and rolls back the complete record, including the target
   and child tip, under the shared lock. See the
   [stack-record design](stack-records.md) for the mutation contract.
@@ -1288,7 +1288,7 @@ consumer mutations.
 The shared timestamp codec in `git_donkey.utc_observations` belongs to the
 record and GitHub translation boundaries. `StackRecord.recorded_at` and
 `GraphFacts.recorded_at` carry aware UTC `datetime.datetime` values.
-`ParentPullRequest.merge_instant` carries the validated forge instant;
+`ParentPullRequest.merge_instant` carries the validated forge instant.
 `merged_at` keeps the original provider spelling for existing reports. The real
 and fake adapters populate both representations consistently. Malformed, naive
 and non-UTC provider timestamps produce an unknown merge instant. Malformed
@@ -1303,14 +1303,23 @@ The Git storage adapter decodes the evidence wire field through
 domain receives the evidence kind, target, typed observations and explicit
 `evidence_error` separately. The domain model imports neither that codec nor
 the timestamp parser. See
-[refresh interval bounds](stack-records.md#refresh-interval-bounds) for
+[refresh interval bounds](stack-records.md#refresh-observation-time) for
 completion metadata and rollback.
 
 `stack_writes` calls `stack_record_refresh` while holding the record lock. That
-transaction writes the primary refresh, captures its completion bound and
-publishes the metadata under the same lock, restoring the prior record if any
-step fails. `wheresat_facts` uses the pure `integration_time_outcome()` from
+transaction writes fields under an invalid marker, captures its completion
+bound and publishes one identity-bound evidence value under the same lock.
+Failures attempt rollback and retain a malformed marker if repair cannot
+complete. `wheresat_facts` uses the pure `integration_time_outcome()` from
 `wheresat_ordering` to decide whether an extra target ancestry question is
 needed. `wheresat_gates` uses the same decision to apply Gate 8. The comparison
 assumes synchronized clocks. The canonical ownership map is the
 [git-wheresat module-boundary guide](repository-layout.md#git-wheresat-module-boundaries).
+
+The wire codec binds interval observations to stored boundary, recorded child
+tip and parent. `record_fields` checks that binding before passing typed values
+to domain decisions. Stop older writers before using the new writer. Mixed
+concurrent writers are unsupported. Released bare kinds remain readable.
+Unreleased delimiter-only extended forms are rejected. A completion or final
+publication failure leaves the pending marker malformed when repair cannot
+write configuration.

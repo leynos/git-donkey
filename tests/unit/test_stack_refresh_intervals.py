@@ -61,10 +61,8 @@ def _completion_clock(repo: Repo, failure: str) -> cabc.Callable[[], dt.datetime
     def complete() -> dt.datetime:
         """Require primary records to expose no optimistic completion."""
         partial = make_writer(repo).read(CHILD)
-        assert isinstance(partial, stack_records.StackRecord), partial
-        assert partial.recorded_until is None, (
-            "primary records expose no optimistic completion"
-        )
+        assert isinstance(partial, stack_records.RecordMalformed), partial
+        assert "publication is in progress" in partial.reason, partial
         if failure == "clock":
             message = "completion clock unavailable"
             raise RuntimeError(message)

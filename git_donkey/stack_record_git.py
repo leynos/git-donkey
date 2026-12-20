@@ -549,7 +549,14 @@ def record_fields(
         for key in RecordKey
         if len(folded.get(key.value, ())) > 1
     )
-    evidence = decode_refresh_evidence(_last_value(folded, RecordKey.EVIDENCE))
+    evidence = decode_refresh_evidence(
+        _last_value(folded, RecordKey.EVIDENCE),
+        (
+            _last_value(folded, RecordKey.BASE),
+            _last_value(folded, RecordKey.RECORDED_FROM),
+            parent_value,
+        ),
+    )
     return stack_records.RecordFields(
         is_present=present,
         parent=parent,
@@ -599,16 +606,12 @@ def record_values(record: stack_records.StackRecord) -> dict[RecordKey, str]:
         If the record is not one this module's parser reads back unchanged.
 
     """
+    parent_value = render_parent(record.parent)
     values = {
-        RecordKey.PARENT: render_parent(record.parent),
+        RecordKey.PARENT: parent_value,
         RecordKey.BASE: record.base,
         RecordKey.RECORDED_FROM: record.recorded_from,
-        RecordKey.EVIDENCE: encode_refresh_evidence(
-            record.evidence,
-            record.recorded_target,
-            record.recorded_at,
-            record.recorded_until,
-        ),
+        RecordKey.EVIDENCE: encode_refresh_evidence(record, parent_value),
     }
     rendered = {key.value: value for key, value in values.items()}
     round_tripped = stack_records.reconcile(

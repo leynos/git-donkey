@@ -444,13 +444,14 @@ finding its parent after `git plonk --hard` deleted that parent's branch — is 
 ### Refresh observation time
 
 New refresh records store aware UTC start and completion observations in the
-reserved evidence value as
-`stack-record-refreshed@<target>@<UTC-start>@<UTC-completion>`. The start is
-captured before lock admission, including time spent waiting. After the primary
-anchor and configuration write completes, the writer records the completion
-bound while holding the same lock. Birth records and older refreshes remain
-readable without migration. Start-only records have no upper bound and cannot
-establish that a later integration superseded the refresh.
+reserved evidence value as `stack-record-refreshed@v1:<JSON>`. The reversible
+tuple binds boundary, recorded child tip and parent to the target and both
+observations. The start is captured before lock admission, including time spent
+waiting. After the anchor and non-evidence configuration fields are written,
+the writer captures the completion bound under the same lock. One final
+evidence write publishes the complete record. Released older records have no
+observations and need no migration. A bound tuple without completion cannot
+prove a later integration.
 
 When target ancestry cannot establish inclusion, Gate 8 compares the interval
 with the authoritative forge `merged_at` timestamp. This assumes the host and
@@ -466,18 +467,17 @@ Read failures concerning only the known recorded boundary stay scoped to that
 boundary. Independent evidence may still establish it, while a pending rival at
 an equal or stronger rank blocks a different answer.
 
-The precedence decision is explicit: target inclusion preserves the attested
-claim; an integration strictly after the completed refresh demotes it; an
+The precedence rules preserve the attested claim when the target includes the
+integration. Integration strictly after completion demotes the claim. An
 overlapping or unorderable integration leaves its tier unchanged and Gate 8
-indeterminate. This keeps a known timing ambiguity from being treated as proof
-that the record was superseded.
+indeterminate, so timing ambiguity supplies no ordering observation.
 
 ### Typed UTC observations
 
 The shared timestamp codec in `git_donkey.utc_observations` belongs to the
 record and GitHub translation boundaries. `StackRecord.recorded_at` and
 `GraphFacts.recorded_at` carry aware UTC `datetime.datetime` values.
-`ParentPullRequest.merge_instant` carries the validated forge instant;
+`ParentPullRequest.merge_instant` carries the validated forge instant.
 `merged_at` keeps the original provider spelling for existing reports. The real
 and fake adapters populate both representations consistently. Malformed, naive
 and non-UTC provider timestamps produce an unknown merge instant. Malformed
@@ -493,3 +493,9 @@ domain receives the evidence kind, target, typed observations and explicit
 `evidence_error` separately. The domain model imports neither that codec nor
 the timestamp parser. See [refresh interval bounds](#refresh-observation-time)
 for the storage and rollback contract.
+
+The invalid evidence marker remains published until the completion bound is
+captured and the final bound evidence can be written atomically. Interrupted
+publication remains malformed if rollback cannot restore the record. See the
+[publication contract](stack-records.md#concurrent-refresh-publication) for
+mixed-version writer restrictions and reader identity validation.

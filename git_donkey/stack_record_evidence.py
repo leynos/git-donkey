@@ -1,15 +1,16 @@
-"""Translate the stored refresh evidence field at the Git storage boundary.
+"""Translate identity-bound refresh evidence at the Git storage boundary.
 
-The Git adapter uses this codec in both directions so the domain record model
-receives a classified kind, a target object ID and a typed UTC observation.
-Legacy evidence values retain their kind and have no refresh metadata. Invalid
-reserved values carry an explicit error for domain reconciliation to report.
+The Git adapter uses a versioned JSON tuple to bind target and UTC interval
+observations to the stored parent, boundary and recorded child tip. A reader
+rejects a mixed generation even when a legacy writer does not publish the
+in-progress marker. Released bare evidence kinds retain their legacy meaning.
 The shared timestamp parser also serves the GitHub adapter.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import json
 import typing as typ
 
 from git_donkey import stack_records
@@ -18,27 +19,28 @@ from git_donkey.utc_observations import parse_utc_observation
 if typ.TYPE_CHECKING:
     import datetime as dt
 
-
 REFRESH_IN_PROGRESS: typ.Final = f"{stack_records.EVIDENCE_REFRESHED}@"
 """Reserved malformed evidence while record fields are being published."""
+_BOUND_PREFIX = f"{stack_records.EVIDENCE_REFRESHED}@v1:"
+_FIELD_COUNT = 6
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class DecodedEvidence:
-    """Evidence values translated from storage, including any decoding failure.
+    """Evidence translated from storage, including any decoding failure.
 
     Parameters
     ----------
     kind : str | None
-        Classified evidence kind, or the original value when malformed.
+        Classified kind or original malformed value.
     target : str | None, optional
-        Captured replay target, when present and valid.
+        Captured replay target.
     observed : datetime.datetime | None, optional
-        Validated aware UTC observation.
+        Validated aware UTC start.
     error : str | None, optional
-        Why a reserved evidence field could not be decoded.
+        Explicit decoding failure.
     completed : datetime.datetime | None, optional
-        Upper bound captured after writing the primary refresh.
+        Validated upper bound of the primary write.
 
     """
 
@@ -49,57 +51,65 @@ class DecodedEvidence:
     completed: dt.datetime | None = None
 
 
-def encode_refresh_evidence(
-    kind: str,
-    target: str | None,
-    recorded_at: dt.datetime | None = None,
-    recorded_until: dt.datetime | None = None,
-) -> str:
-    """Encode a record evidence kind and optional refresh metadata.
+def encode_refresh_evidence(record: stack_records.StackRecord, parent: str) -> str:
+    """Bind refresh observations to the complete stored record identity.
 
     Parameters
     ----------
-    kind : str
-        Evidence kind, including unclassified legacy values.
-    target : str | None
-        Full target object ID captured at refresh.
-    recorded_at : datetime.datetime | None, optional
-        Aware UTC refresh observation.
-    recorded_until : datetime.datetime | None, optional
-        Upper bound captured after the primary write.
+    record : StackRecord
+        Record whose identity and optional refresh observations are encoded.
+    parent : str
+        Canonical stored parent spelling used by the Git adapter.
 
     Returns
     -------
     str
-        Stored evidence value for the Git configuration adapter.
+        Released bare kind or a versioned, reversible JSON tuple.
 
     Examples
     --------
-    >>> encode_refresh_evidence("stack-record-birth", None)
+    >>> record = stack_records.StackRecord(
+    ...     "child", stack_records.StackParent("main", None),
+    ...     "0" * 40, "1" * 40, stack_records.EVIDENCE_BIRTH,
+    ... )
+    >>> encode_refresh_evidence(record, "v1:branch:main")
     'stack-record-birth'
 
     """
-    value = kind if target is None else f"{kind}@{target}"
-    value = value if recorded_at is None else f"{value}@{recorded_at.isoformat()}"
-    return value if recorded_until is None else f"{value}@{recorded_until.isoformat()}"
+    times = (record.recorded_at, record.recorded_until)
+    if record.recorded_target is None and all(value is None for value in times):
+        return record.evidence
+    fields = [
+        record.base,
+        record.recorded_from,
+        parent,
+        record.recorded_target,
+        *(value.isoformat() if value is not None else None for value in times),
+    ]
+    return f"{record.evidence}@v1:" + json.dumps(fields, separators=(",", ":"))
 
 
-def decode_refresh_evidence(value: str | None) -> DecodedEvidence:
-    """Translate a stored value without passing its wire grammar into the domain.
+def decode_refresh_evidence(
+    value: str | None,
+    identity: tuple[str | None, str | None, str | None],
+) -> DecodedEvidence:
+    """Validate stored metadata against independently read identity fields.
 
     Parameters
     ----------
     value : str | None
-        Stored evidence field, or no field.
+        Stored evidence field.
+    identity : tuple[str | None, str | None, str | None]
+        Boundary, recorded child tip and stored parent from configuration.
 
     Returns
     -------
     DecodedEvidence
-        Classified values, or an explicit malformed-field reason.
+        Classified metadata or an explicit malformed-field reason.
 
     Examples
     --------
-    >>> decode_refresh_evidence("stack-record-birth").kind
+    >>> decode_refresh_evidence("stack-record-birth", (None, None, None)).kind
     'stack-record-birth'
 
     """
@@ -107,21 +117,47 @@ def decode_refresh_evidence(value: str | None) -> DecodedEvidence:
         return DecodedEvidence(value, error="refresh publication is in progress")
     if not value or not value.startswith(f"{stack_records.EVIDENCE_REFRESHED}@"):
         return DecodedEvidence(value)
-    kind, _, remainder = value.partition("@")
-    target, separator, recorded_at = remainder.partition("@")
-    if not stack_records.is_object_id(target):
+    fields = _bound_fields(value)
+    if fields is None:
+        return DecodedEvidence(value, error="invalid bound refresh evidence")
+    if tuple(fields[:3]) != identity:
+        return DecodedEvidence(
+            value, error="refresh evidence does not match record identity"
+        )
+    target = fields[3]
+    if target is None or not stack_records.is_object_id(target):
         return DecodedEvidence(value, error="invalid refresh target")
-    decoded = DecodedEvidence(kind, target)
-    return _decode_observations(decoded, recorded_at) if separator else decoded
+    evidence = DecodedEvidence(stack_records.EVIDENCE_REFRESHED, target)
+    return _decode_observations(evidence, fields[4], fields[5])
 
 
-def _decode_observations(evidence: DecodedEvidence, value: str) -> DecodedEvidence:
-    """Translate optional interval observations after validating the target."""
-    started, separator, finished = value.partition("@")
+def _bound_fields(value: str) -> tuple[str | None, ...] | None:
+    """Read exactly one supported tuple of strings or absent metadata."""
+    if not value.startswith(_BOUND_PREFIX):
+        return None
+    try:
+        fields = json.loads(value.removeprefix(_BOUND_PREFIX))
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(fields, list) or len(fields) != _FIELD_COUNT:
+        return None
+    if any(field is not None and not isinstance(field, str) for field in fields):
+        return None
+    return tuple(fields)
+
+
+def _decode_observations(
+    evidence: DecodedEvidence,
+    started: str | None,
+    finished: str | None,
+) -> DecodedEvidence:
+    """Validate an optional interval after binding it to the record identity."""
+    if started is None and finished is None:
+        return evidence
     observed = parse_utc_observation(started)
     if observed is None:
         return dataclasses.replace(evidence, error="invalid UTC refresh time")
-    if not separator:
+    if finished is None:
         return dataclasses.replace(evidence, observed=observed)
     completed = parse_utc_observation(finished)
     if completed is None:

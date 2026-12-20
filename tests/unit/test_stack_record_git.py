@@ -523,8 +523,17 @@ def test_the_namespace_constants_are_the_ones_the_documentation_promises() -> No
 def test_refresh_wire_value_is_translated_before_domain_reconciliation() -> None:
     """The Git adapter hands only classified evidence and typed values to policy."""
     target = "a" * 40
+    record = stack_records.StackRecord(
+        "child",
+        stack_records.StackParent("parent", None),
+        "0" * 40,
+        "1" * 40,
+        stack_records.EVIDENCE_REFRESHED,
+        recorded_target=target,
+    )
+    values = stack_record_git.record_values(record)
     fields = stack_record_git.record_fields({
-        "stackBaseEvidence": f"stack-record-refreshed@{target}@2026-09-01T09:30:00Z"
+        key.value: value for key, value in values.items()
     })
     assert fields.evidence == stack_records.EVIDENCE_REFRESHED, (
         "domain fields contain the kind only"
