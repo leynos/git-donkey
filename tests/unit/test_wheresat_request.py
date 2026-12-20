@@ -100,6 +100,12 @@ class _Graph:
             return
         raise WheresatGraphError(self.refusal)
 
+    @staticmethod
+    def reflog_snapshot(upstream_ref: str) -> str:
+        """Return an unchanged observation for the resolution-only ref double."""
+        del upstream_ref
+        return "unchanged"
+
     def symbolic_ref(self, name: str) -> str | None:
         """Return what the named symbolic ref points at, or ``None``."""
         del name
@@ -186,7 +192,7 @@ def _target(
         request,
         typ.cast("wheresat_ports.WheresatGraph", graph),
         _checkout(resolved),
-    )
+    )[:2]
 
 
 def test_a_target_git_cannot_be_asked_about_is_a_request_failure(

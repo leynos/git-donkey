@@ -605,8 +605,9 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   it was found. The parent head the gates ask about is the one `wheresat_heads`
   recovered. Each rung's outcome is returned on the collected evidence for the
   orchestrator to record, not emitted here. Named-target fork-point queries are
-  bracketed with resolve checks against the pinned target; tombstone refs
-  retain their own identity.
+  bracketed with resolve checks against the pinned target and comparisons with
+  its pre-resolution opaque reflog observation; tombstone refs retain their own
+  identity.
 - `git_donkey.wheresat_deep` is the content-comparison scan behind `--deep`,
   and the one rung that answers a question of its own rather than reading
   something recorded: has the work a child commit carries already landed on the
@@ -641,6 +642,10 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   refusal responses into the bounded error kinds observability records.
 - `git_donkey.wheresat_merges` (called by `wheresat_graph`) lists the merge
   commits in a range, which a default rebase would drop.
+- `git_donkey.wheresat_target_observation` is the collector's consistency
+  orchestration. It compares opaque pre-resolution observations around the
+  complete target check and fork-point query, through the graph port. It
+  imports no Git adapter and leaves tombstone identities independent.
 - `git_donkey.wheresat_fork_points` (called by `wheresat_graph`) reads the
   upstream reflog around the fork-point query and refuses changed reflogs or
   shallow history. Pure and domain-error modules must use the graph port.

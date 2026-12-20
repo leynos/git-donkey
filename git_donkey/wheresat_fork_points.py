@@ -9,7 +9,9 @@ without a reflog can move away and back without leaving an observable trace.
 
 ``wheresat_graph.GitWheresatGraph`` delegates its graph-port query here. The
 collector in ``wheresat_collect`` consumes the answer as corroborating evidence
-and brackets named-target queries with checks against the pinned target.
+and delegates target checks to ``wheresat_target_observation``. That unit
+compares the snapshot captured before resolution with observations around the
+complete query.
 Tombstone refs keep their own identity. This module depends on
 ``wheresat_errors`` for failures, ``wheresat_git_failures`` for Git diagnostics,
 and ``wheresat_shallowness`` to refuse incomplete history. Pure policy and
@@ -63,7 +65,7 @@ def fork_point(
     upstream = str(upstream_ref)
     question = f"cannot trust a fork point of {head} and {upstream}"
     _refuse_if_shallow(repo, question, offline=offline)
-    before = _reflog_snapshot(repo, upstream, offline=offline)
+    before = reflog_snapshot(repo, upstream, offline=offline)
     status, output, stderr = repo.git.merge_base(
         "--fork-point",
         "--end-of-options",
@@ -74,7 +76,7 @@ def fork_point(
         env=OFFLINE_GIT_ENV if offline else None,
     )
     _refuse_if_shallow(repo, question, offline=offline)
-    if _reflog_snapshot(repo, upstream, offline=offline) != before:
+    if reflog_snapshot(repo, upstream, offline=offline) != before:
         message = f"reflog of {upstream} changed during fork-point collection"
         raise WheresatGraphError(message)
     if status not in {GIT_ANSWERED_YES, GIT_ANSWERED_NO}:
@@ -86,8 +88,29 @@ def fork_point(
     return str(output).strip()
 
 
-def _reflog_snapshot(repo: Repo, upstream: str, *, offline: bool) -> str:
-    """Read reflog commits, selectors and messages to detect intervening updates."""
+def reflog_snapshot(repo: Repo, upstream: str, *, offline: bool) -> str:
+    """Return an opaque reflog observation for consistency comparisons.
+
+    Parameters
+    ----------
+    repo : Repo
+        Repository containing the reflog.
+    upstream : str
+        Ref whose commits, selectors and messages are observed.
+    offline : bool
+        Whether lazy fetching must be disabled.
+
+    Returns
+    -------
+    str
+        Snapshot compared only for equality, empty when the reflog is absent.
+
+    Raises
+    ------
+    WheresatGraphError
+        If Git cannot read the reflog.
+
+    """
     try:
         return str(
             repo.git.reflog(

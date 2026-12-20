@@ -992,9 +992,9 @@ cherry-pick, revert, or bisect is already in progress there. A worktree whose
 state cannot be read is warned about too, because a run that warned about
 nothing would be read as a run with nothing to warn about.
 
-If the named target moves while Git reads its fork point, that evidence is
-unavailable. An indeterminate result means you should retry with a stable
-target.
+If the named target or its reflog changes between target resolution and the
+fork-point read, that evidence is unavailable. An indeterminate result means
+you should retry with a stable target.
 
 The two honest limits documented under [`git plonk`](#git-plonk) still bound
 what a tombstone can carry here. A tombstone — primary or retained generation —

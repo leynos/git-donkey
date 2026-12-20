@@ -240,6 +240,29 @@ class GitWheresatGraph:
             raise WheresatGraphError(msg)
         return tuple(str(output).split())
 
+    def reflog_snapshot(self, upstream_ref: RefName) -> str:
+        """Return the ref's opaque reflog observation for consistency checks.
+
+        Parameters
+        ----------
+        upstream_ref : RefName
+            Ref identifying the reflog to observe.
+
+        Returns
+        -------
+        str
+            Adapter-owned snapshot, empty when no reflog exists.
+
+        Raises
+        ------
+        WheresatGraphError
+            If Git cannot read the reflog.
+
+        """
+        return wheresat_fork_points.reflog_snapshot(
+            self.repo, str(upstream_ref), offline=self.offline
+        )
+
     def fork_point(self, upstream_ref: RefName, head: str) -> str | None:
         """Return the reflog-derived fork point, or ``None`` when unavailable.
 

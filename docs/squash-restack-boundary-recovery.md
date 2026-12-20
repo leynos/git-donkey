@@ -370,10 +370,13 @@ collector compares the named target with the resolved commit immediately before
 and after asking Git for the fork point. A mismatch or unreadable ref leaves
 this derived source unanswered. The original ref still selects the reflog. The
 Git adapter also compares the reflog commits, selectors and messages before and
-after the query. A changed or unreadable reflog leaves this source unanswered,
-including a target that moves away and back through ordinary Git updates. An
-absent reflog supplies no fork-point candidate because identical empty
-snapshots cannot establish consistency. Independent evidence may still
+after the query. A common opaque observation is captured before target
+resolution and checked before and after the complete collection query. This
+covers the merge-base read and gaps between the target checks and the
+query-local reflog reads. A changed or unreadable reflog leaves this source
+unanswered, including a target that moves away and back through ordinary Git
+updates. An absent reflog supplies no fork-point candidate because identical
+empty snapshots cannot establish consistency. Independent evidence may still
 establish a boundary; otherwise the uncorroborated candidate remains
 unresolved. Independent edits that restore the exact reflog contents between
 observations remain outside this guarantee.

@@ -11,8 +11,16 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from git_donkey import stack_records, stack_writes
+from git_donkey import (
+    stack_record_git,
+    stack_records,
+    stack_store,
+    stack_writes,
+    wheresat_collect,
+)
+from git_donkey.stack_record_ports import RefName
 from git_donkey.wheresat_graph import GitWheresatGraph
+from git_donkey.wheresat_records import BoundaryRequest
 from tests.integration.test_wheresat_deep_comparison import (
     TRUNK,
     DeepScenario,
@@ -116,7 +124,9 @@ def test_generated_target_motions_preserve_consistency(
                     )
                     run = _run(scenario, capsys, deep=False)
                 expected = (
-                    Status.INDETERMINATE if False in moves else Status.ESTABLISHED
+                    Status.INDETERMINATE
+                    if any(not restore for restore in moves)
+                    else Status.ESTABLISHED
                 )
                 assert run.exit_code == expected, run.envelope
                 if expected == Status.INDETERMINATE:
@@ -156,6 +166,9 @@ def test_target_without_reflog_cannot_corroborate_transient_target(
     )
     moved = _run(scenario, capsys, deep=False)
     assert observations, "the transient fork-point query must run"
+    assert observations[0] == (0, scenario.base, ""), (
+        "Git must answer with the transient merge base"
+    )
     assert not scenario.repo.git.reflog("show", "refs/heads/main"), "no reflog expected"
     assert moved.exit_code == Status.REFUSED, moved.envelope
     assert moved.envelope["oldBase"] is None, moved.envelope
@@ -197,3 +210,90 @@ def test_absent_reflog_keeps_independent_attestation(
     run = _run(scenario, capsys, deep=False)
     assert run.exit_code == Status.ESTABLISHED, run.envelope
     assert run.envelope["oldBase"] == scenario.base, run.envelope
+
+
+def test_tombstone_fork_point_keeps_its_identity_while_target_moves(
+    tmp_path: Path,
+) -> None:
+    """The real tombstone query stays usable when a separate named target moves."""
+    scenario = _squashed_work(tmp_path)
+    tombstone = RefName(stack_record_git.tombstone_ref_path("parent"))
+    scenario.repo.git.update_ref("--create-reflog", tombstone, scenario.base)
+
+    class MovingTarget(GitWheresatGraph):
+        """Move the target only when the tombstone fork point is being read."""
+
+        def fork_point(self, upstream_ref: RefName, head: str) -> str | None:
+            """Keep the tombstone stable while changing the separate target."""
+            self.repo.git.update_ref("refs/heads/main", scenario.base)
+            return super().fork_point(upstream_ref, head)
+
+    context = wheresat_collect.CollectionContext(
+        request=BoundaryRequest(
+            branch="child",
+            child_tip=scenario.child_tip,
+            target=scenario.trunk_tip,
+            parent=None,
+            deep=False,
+            heuristic_window=1,
+            offline=True,
+        ),
+        target_ref=RefName("refs/heads/main"),
+        parent=None,
+        graph=MovingTarget(scenario.repo),
+        records=stack_store.GitStackRecordReader(scenario.repo),
+    )
+    answer = wheresat_collect._fork_point(context, tombstone)
+    assert scenario.repo.commit(TRUNK).hexsha == scenario.base, "the target must move"
+    assert answer == scenario.base, (
+        "the tombstone must retain its own fork-point answer"
+    )
+
+
+@pytest.mark.parametrize("window", ["after-merge-base", "after-target-check"])
+def test_reflog_changes_outside_query_bracket_are_unanswered(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], window: str
+) -> None:
+    """One observation must span target resolution and the whole fork-point read."""
+    scenario = dataclasses.replace(_squashed_work(tmp_path), onto=TRUNK)
+    stable = _run(scenario, capsys, deep=False)
+    assert stable.exit_code == Status.ESTABLISHED, stable.envelope
+    transient: list[str] = []
+
+    def move_target() -> None:
+        """Record that Git can return the pinned merge base at the transient target."""
+        scenario.repo.git.update_ref("refs/heads/main", scenario.base)
+        transient.append(
+            scenario.repo.git.merge_base(
+                "--fork-point", "refs/heads/main", scenario.child_tip
+            )
+        )
+
+    class WindowGraph(GitWheresatGraph):
+        """Move the ref in one of the gaps outside the query's local snapshots."""
+
+        def merge_bases(self, left: str, right: str) -> tuple[str, ...]:
+            """Complete a ref round trip before the collector checks the target."""
+            answer = super().merge_bases(left, right)
+            if window == "after-merge-base":
+                move_target()
+                self.repo.git.update_ref("refs/heads/main", scenario.trunk_tip)
+            return answer
+
+        def resolve(self, rev: str | RefName) -> str:
+            """Move the ref after the collector reads its pinned identity."""
+            answer = super().resolve(rev)
+            if window == "after-target-check" and rev == "refs/heads/main":
+                move_target()
+            return answer
+
+        def fork_point(self, upstream_ref: RefName, head: str) -> str | None:
+            """Restore the target after both query-local reflog snapshots."""
+            answer = super().fork_point(upstream_ref, head)
+            self.repo.git.update_ref("refs/heads/main", scenario.trunk_tip)
+            return answer
+
+    moved = _run(scenario, capsys, deep=False, graph=WindowGraph(scenario.repo))
+    assert transient, "the ref movement must run"
+    assert set(transient) == {scenario.base}, "Git must return the pinned merge base"
+    assert moved.exit_code == Status.INDETERMINATE, moved.envelope

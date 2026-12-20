@@ -89,6 +89,9 @@ class WheresatGraph(typ.Protocol):
     def merge_bases(self, left: str, right: str) -> tuple[str, ...]:
         """Return every best common ancestor of two commits."""
 
+    def reflog_snapshot(self, upstream_ref: RefName) -> str:
+        """Return an opaque observation of the ref's reflog for equality checks."""
+
     def fork_point(self, upstream_ref: RefName, head: str) -> str | None:
         """Return the reflog-derived fork point, or None when unavailable."""
 

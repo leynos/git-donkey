@@ -51,6 +51,7 @@ from git_donkey import (
     wheresat_deep,
     wheresat_heads,
     wheresat_shared_record,
+    wheresat_target_observation,
 )
 from git_donkey.wheresat_errors import (
     FailureClass,
@@ -376,21 +377,10 @@ def _merge_base_evidence(context: CollectionContext) -> CollectionResult:
 
 
 def _fork_point(context: CollectionContext, ref: RefName) -> str | None:
-    """Bracket the live reflog query with checks against the pinned target."""
-
-    def check_target() -> None:
-        """Reject a moved target without imposing its identity on tombstones."""
-        if (
-            ref == context.target_ref
-            and context.graph.resolve(ref) != context.request.target
-        ):
-            message = f"target {ref} moved during fork-point collection"
-            raise WheresatGraphError(message)
-
-    check_target()
-    answer = context.graph.fork_point(ref, context.request.child_tip)
-    check_target()
-    return answer
+    """Ask for a fork point within the target's common consistency observation."""
+    return wheresat_target_observation.fork_point(
+        context.graph, context.request, target_ref=context.target_ref, ref=ref
+    )
 
 
 def _fork_point_evidence(context: CollectionContext) -> CollectionResult:
