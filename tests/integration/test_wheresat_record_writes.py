@@ -543,3 +543,34 @@ def test_configuration_changed_during_command_is_preserved(
     assert stored_record(scenario) == winner, "the newer configuration survives"
     assert anchor(scenario) == scenario.boundary, "the anchor is unchanged"
     assert run.stderr == snapshot, "the refusal stays actionable"
+
+
+def test_observation_read_failure_prevents_refresh(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unreadable observation remains unavailable even if a retry would work."""
+    scenario = stacked_child(tmp_path)
+    before = reading(scenario)
+    original = stack_store.GitStackRecordReader.read
+    reads = 0
+
+    def fail_first(
+        reader: stack_store.GitStackRecordReader, branch: str
+    ) -> stack_records.RecordResult:
+        """Fail the observation and allow subsequent reads to expose a retry."""
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            message = "initial record observation unavailable"
+            raise stack_record_ports.StackRecordError(message)
+        return original(reader, branch)
+
+    with mock.patch.object(stack_store.GitStackRecordReader, "read", fail_first):
+        run = run_record(scenario, capsys, expected=scenario.boundary)
+
+    assert run.exit_code == Status.INDETERMINATE, run
+    assert "initial record observation unavailable" in run.stdout, run
+    assert reads == 1, "the command must preserve the failed observation"
+    assert not before.differences(reading(scenario)), (
+        "a failed observation writes nothing"
+    )
