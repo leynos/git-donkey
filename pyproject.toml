@@ -17,7 +17,7 @@ classifiers = [
     "Topic :: Software Development :: Version Control :: Git",
 ]
 dependencies = [
-    "GitPython>=3.1.45",
+    "gitpython>=3.1.45",
     "cyclopts>=5.1.1",
     "github3.py>=4.0.1",
     "loctocat>=0.6.0",
@@ -47,9 +47,11 @@ git-outgoing = "git_donkey.cli:git_outgoing"
 git-out = "git_donkey.cli:git_out"
 
 [dependency-groups]
+# Mirror build-system.requires so uv can lock build tools for Dependabot.
+build = ["hatchling", "hatch-build-scripts>=1.0.0,<2", "docutils>=0.23,<0.24"]
 dev = [
     "pytest",
-    "PyYAML>=6.0.3,<7",
+    "pyyaml>=6.0.3,<7",
     "hypothesis>=6.168.3,<7",
     "ruff==0.16.10",
     "pyright",

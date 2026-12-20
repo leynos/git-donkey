@@ -27,6 +27,9 @@ updates:
   # Enable version updates for Python (uv)
   - package-ecosystem: "uv"
     directory: "/"
+    # Release pins are generated separately from the project lock.
+    exclude-paths:
+      - "build-constraints.txt"
     groups:
       minor-and-patch:
         patterns:
