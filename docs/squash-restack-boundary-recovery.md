@@ -191,7 +191,9 @@ boundary under evaluation.
    first-parent path changes with the landing. Repeating an exact
    before-and-after change on any landed path still fails. A temporary edit
    followed by restoration alone does not. The collector also reuses the
-   bounded prefix path states between matching trees. The pure comparison in
+   bounded prefix path states independently of whole-tree matches. Each landed
+   path is checked whenever it returns to its landed state, so unrelated child
+   files cannot hide a split reapplication. The pure comparison in
    `wheresat_patches` consumes the existing scan from `wheresat_facts` and
    retains ambiguous matches. A simple restoration visits at most one distinct
    changed state per landed path. Returning to the path's pre-integration

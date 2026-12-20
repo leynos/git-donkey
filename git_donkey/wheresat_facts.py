@@ -101,7 +101,7 @@ class _MergeAnswers:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class _TreeAnswers:
-    """The commits in each replay range carrying the landed commit's tree.
+    """Replay commits repeating or ambiguously rebuilding landed content.
 
     Keyed by the range key gate 7 reads, with an empty tuple for a range that
     was compared and holds no such commit. A range that was never listed, or
@@ -347,7 +347,7 @@ class _ReplayEvidence:
 def _tree_answers(
     context: CollectionContext, evidence: CollectedEvidence, replay: _ReplayEvidence
 ) -> _TreeAnswers:
-    """Return the replay-range commits carrying the landed commit's tree.
+    """Return replay commits repeating or ambiguously rebuilding landed content.
 
     Gate 7 reads this beside the two listings it already has: a range holding
     a commit that applies the landed commit's tree carries content the target
@@ -424,29 +424,39 @@ class _TreeComparison:
         tip = self.context.request.child_tip
         listed = replay.contents[range_key(boundary, tip)]
         matches, fault = _twins(self.context, self.tree, listed.commits, self.trees)
-        if (
-            not matches
-            or replay.ancestry.answers.get((boundary, tip)) is not Ancestry.ANCESTOR
-        ):
+        if fault is not None:
             return matches, fault
+        if replay.ancestry.answers.get((boundary, tip)) is not Ancestry.ANCESTOR:
+            return matches, None
+        if not matches:
+            return _path_only_reapplications(replay, range_key(boundary, tip))
         inherited, fault = _tree_of(self.context, boundary, self.trees)
         if inherited != self.tree:
             return matches, fault
         repeated, fault = _reapplications(matches, self.repeats)
         if repeated or fault is not None:
             return repeated, fault
-        return _split_reapplications(replay, range_key(boundary, tip), matches)
+        return _split_reapplications(replay, range_key(boundary, tip))
+
+
+def _path_only_reapplications(
+    replay: _ReplayEvidence, key: str
+) -> tuple[tuple[str, ...], Fault | None]:
+    """Use scanned paths when no tree matches; the prefix clause owns absent scans."""
+    if key not in replay.prefixes:
+        return (), None
+    return _split_reapplications(replay, key)
 
 
 def _split_reapplications(
-    replay: _ReplayEvidence, key: str, matches: tuple[str, ...]
+    replay: _ReplayEvidence, key: str
 ) -> tuple[tuple[str, ...], Fault | None]:
     """Refuse matching content whose intervening history is not a simple edit."""
     prefixes = replay.prefixes.get(key)
     commits = replay.contents[key].commits
     if prefixes is None or len(prefixes) != len(commits):
         return (), Fault("restoration prefix changes unavailable", "graph_read_failed")
-    unsafe = _ambiguous_matches(commits, prefixes, matches, replay.landing or {})
+    unsafe = _ambiguous_matches(commits, prefixes, replay.landing or {})
     return unsafe, None
 
 

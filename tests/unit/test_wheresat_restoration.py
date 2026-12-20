@@ -368,3 +368,32 @@ def _model_restoration(
     ambiguous = previous != current and _ambiguous_deviations(deviations)
     deviations.clear()
     return ambiguous
+
+
+@pytest.mark.parametrize("interwoven", [False, True])
+@pytest.mark.parametrize("simple", [False, True])
+def test_path_restoration_ignores_unrelated_child_work(
+    tmp_path: Path, *, interwoven: bool, simple: bool
+) -> None:
+    """Independent child paths cannot hide ambiguous reconstruction of landed work."""
+    shape = _squashed_parent(tmp_path)
+    git_repo_helpers.commit_file(
+        shape.repo, shape.root / "extra.txt", "child", "Child work first"
+    )
+    contents = (
+        [_CHILD_EDIT, _PARENT_WORK]
+        if simple
+        else [_CHILD_EDIT, "partial", _PARENT_WORK]
+    )
+    for index, content in enumerate(contents):
+        git_repo_helpers.commit_file(
+            shape.repo, shape.root / _PARENT_FILE, content, "Parent path edit"
+        )
+        if interwoven:
+            git_repo_helpers.commit_file(
+                shape.repo, shape.root / "extra.txt", str(index), "Independent work"
+            )
+    tip = shape.repo.head.commit.hexsha
+    facts = _facts(shape, candidate=shape.boundary, child_tip=tip)
+    wanted = GateOutcome.PASSED if simple else GateOutcome.FAILED
+    assert _gate_seven(shape, tip, facts).outcome is wanted, facts

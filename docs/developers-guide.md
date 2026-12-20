@@ -534,6 +534,17 @@ transport's `open_github_session()` accepts an injectable token source, with
 the default reading the environment and credential cache, so transport tests
 supply a token directly without mutating the environment.
 
+## Gate 7 restoration comparisons
+
+Gate 7 distinguishes a temporary edit followed by restoration from replayed
+parent work. `wheresat_patches` owns collection of the cumulative patch and
+per-path changes for each replay prefix. The scan is bounded by the run's
+heuristic window. `wheresat_facts` compares those prefixes with the landing
+changes and uses the path history to identify ambiguous reapplications. If
+prefix evidence is missing or incomplete, the comparison returns a fault so the
+range is not treated as clear. Keep Git reads in the patch adapter and the
+restoration decision in the facts layer.
+
 ## Shared stack-record internal API
 
 `git donkey`, `git plonk` and `git wheresat` share one versioned record of a
