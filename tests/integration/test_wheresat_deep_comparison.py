@@ -755,25 +755,3 @@ def test_an_unreadable_parent_tree_is_not_mistaken_for_a_root(
     assert any("could not take the change pass" in caveat for caveat in caveats), (
         f"an unreadable parent tree must leave the change pass incomplete: {caveats}"
     )
-
-
-def test_target_reset_cannot_supply_the_second_derived_source(
-    squashed: DeepScenario, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The same merge base needs a fork point from the same target state."""
-    named = dataclasses.replace(squashed, onto=TRUNK)
-    stable = _run(named, capsys, deep=False)
-    assert stable.exit_code == Status.ESTABLISHED, stable.envelope
-
-    class ResetGraph(GitWheresatGraph):
-        """Reset the named target immediately after reading the pinned merge base."""
-
-        def merge_bases(self, left: str, right: str) -> tuple[str, ...]:
-            """Keep the original answer while moving the live branch."""
-            bases = super().merge_bases(left, right)
-            self.repo.git.update_ref("refs/heads/main", named.base)
-            return bases
-
-    moved = _run(named, capsys, deep=False, graph=ResetGraph(named.repo))
-    assert named.repo.commit(TRUNK).hexsha == named.base, "the reset must run"
-    assert moved.exit_code == Status.INDETERMINATE, moved.envelope

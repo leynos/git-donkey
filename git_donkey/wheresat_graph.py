@@ -45,7 +45,12 @@ import typing as typ
 
 from git import GitCommandError, Repo
 
-from git_donkey import stack_record_git, wheresat_diffs, wheresat_objects
+from git_donkey import (
+    stack_record_git,
+    wheresat_diffs,
+    wheresat_fork_points,
+    wheresat_objects,
+)
 from git_donkey._constants import (
     GIT_ANSWERED_NO,
     GIT_ANSWERED_YES,
@@ -265,26 +270,9 @@ class GitWheresatGraph:
             If Git cannot answer.
 
         """
-        upstream = str(upstream_ref)
-        question = f"cannot trust a fork point of {head} and {upstream}"
-        self._refuse_if_shallow(question)
-        status, output, stderr = self.repo.git.merge_base(
-            "--fork-point",
-            "--end-of-options",
-            upstream,
-            head,
-            with_extended_output=True,
-            with_exceptions=False,
-            env=self._git_env(),
+        return wheresat_fork_points.fork_point(
+            self.repo, upstream_ref, head, offline=self.offline
         )
-        self._refuse_if_shallow(question)
-        if status not in {GIT_ANSWERED_YES, GIT_ANSWERED_NO}:
-            reported = failure_line(stderr, status)
-            msg = f"cannot find the fork point of {head} and {upstream}: {reported}"
-            raise WheresatGraphError(msg)
-        if status == GIT_ANSWERED_NO:
-            return None
-        return str(output).strip()
 
     def ref_name(self, rev: str) -> RefName | None:
         """Return the ref identifier a revision names, or ``None`` when it names none.
