@@ -34,7 +34,7 @@ from git_donkey.wheresat_faults import (
     Fault,
     strongest_tier,
 )
-from git_donkey.wheresat_patches import _patch_answers
+from git_donkey.wheresat_patches import _ambiguous_matches, _patch_answers
 from git_donkey.wheresat_records import (
     Ancestry,
     CommitRange,
@@ -441,29 +441,13 @@ class _TreeComparison:
 def _split_reapplications(
     replay: _ReplayEvidence, key: str, matches: tuple[str, ...]
 ) -> tuple[tuple[str, ...], Fault | None]:
-    """Keep matches reached after a prefix reset a landed path to its old state."""
+    """Refuse matching content whose intervening history is not a simple edit."""
     prefixes = replay.prefixes.get(key)
     commits = replay.contents[key].commits
     if prefixes is None or len(prefixes) != len(commits):
         return (), Fault("restoration prefix changes unavailable", "graph_read_failed")
-    reset = False
-    found: set[str] = set()
-    for commit, changes in zip(commits, prefixes, strict=True):
-        reset = reset or _resets_landing(changes, replay.landing)
-        if reset and commit in matches:
-            found.add(commit)
-    return tuple(commit for commit in matches if commit in found), None
-
-
-def _resets_landing(
-    changes: cabc.Mapping[str, PathChange],
-    landing: cabc.Mapping[str, PathChange] | None,
-) -> bool:
-    """Identify a prefix returning a landed path to its pre-integration state."""
-    return any(
-        path in changes and changes[path].after == change.before
-        for path, change in (landing or {}).items()
-    )
+    unsafe = _ambiguous_matches(commits, prefixes, matches, replay.landing or {})
+    return unsafe, None
 
 
 def _landing_comparison(

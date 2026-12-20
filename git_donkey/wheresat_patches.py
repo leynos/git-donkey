@@ -320,3 +320,46 @@ def _prefix_commits(
     if fault is not None:
         return None, fault
     return tuple(answer or ()), None
+
+
+def _ambiguous_matches(
+    commits: tuple[str, ...],
+    prefixes: tuple[cabc.Mapping[str, PathChange], ...],
+    matches: tuple[str, ...],
+    landing: cabc.Mapping[str, PathChange],
+) -> tuple[str, ...]:
+    """Retain matching trees whose bounded path histories could repeat the landing."""
+    states: dict[str, set[tuple[str, str] | None]] = {}
+    found: set[str] = set()
+    matching = frozenset(matches)
+    for commit, changes in zip(commits, prefixes, strict=True):
+        _record_intermediate_states(states, changes, landing)
+        if commit not in matching:
+            continue
+        if _ambiguous_restoration(states, landing):
+            found.add(commit)
+        states.clear()
+    return tuple(commit for commit in matches if commit in found)
+
+
+def _record_intermediate_states(
+    states: dict[str, set[tuple[str, str] | None]],
+    changes: cabc.Mapping[str, PathChange],
+    landing: cabc.Mapping[str, PathChange],
+) -> None:
+    """Keep distinct deviations on landed paths until a matching tree is reached."""
+    for path in changes.keys() & landing.keys():
+        state = changes[path].after
+        if state != landing[path].after:
+            states.setdefault(path, set()).add(state)
+
+
+def _ambiguous_restoration(
+    states: cabc.Mapping[str, set[tuple[str, str] | None]],
+    landing: cabc.Mapping[str, PathChange],
+) -> bool:
+    """Detect a reset or several states that cannot prove a simple child edit."""
+    return any(
+        len(observed) > 1 or landing[path].before in observed
+        for path, observed in states.items()
+    )

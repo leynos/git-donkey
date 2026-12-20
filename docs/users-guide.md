@@ -990,6 +990,9 @@ Gate 7 checks for repeated work. Restoring content already present at the
 boundary after a temporary edit does not by itself count as repeating the
 parent's work. Recreating landed content after returning a path to its
 pre-integration state, including across several commits, still blocks replay.
+Several different intermediate versions on a landed path also leave the
+restoration uncertain and conservatively refused. Separate temporary edits,
+each followed by restoration, remain permitted.
 
 Warnings change neither the verdict nor the exit status. The run warns when the
 worktree holding the branch has uncommitted changes, and when a rebase, merge,

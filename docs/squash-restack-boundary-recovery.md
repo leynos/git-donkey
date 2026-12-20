@@ -191,17 +191,22 @@ boundary under evaluation.
    first-parent path changes with the landing. Repeating an exact
    before-and-after change on any landed path still fails. A temporary edit
    followed by restoration alone does not. The collector also reuses the
-   bounded prefix path states to detect a return to a landed path's
-   pre-integration state before reaching the landed tree. Recreating the landed
-   file in several commits remains unsafe. Missing prefix evidence leaves that
-   restoration comparison unanswered. A missing tree or diff leaves the
-   comparison unanswered. The collector reads at most one additional diff per
-   distinct matching change, shared across ranges. The prefix check answers a
-   range that inherits the old parent's work beside its own — say an inherited
-   `a` beside a child `c` — which matches none of the whole-range signatures
-   even while the replay would re-apply `a`: the rewritten parent head reaches
-   none of the range, the range's patch is `a` plus `c` rather than `a`, and no
-   commit carries the landed tree `a` plus `b`. A prefix whose cumulative patch
+   bounded prefix path states between matching trees. The pure comparison in
+   `wheresat_patches` consumes the existing scan from `wheresat_facts` and
+   retains ambiguous matches. A simple restoration visits at most one distinct
+   changed state per landed path. Returning to the path's pre-integration
+   state, or visiting several intermediate states on that path, can rebuild
+   landed work and remains conservatively refused. Separate simple
+   edit-and-restore intervals remain permitted. Unrelated paths do not count
+   toward this comparison. Missing prefix evidence leaves that restoration
+   comparison unanswered. A missing tree or diff leaves the comparison
+   unanswered. The collector reads at most one additional diff per distinct
+   matching change, shared across ranges. The prefix check answers a range that
+   inherits the old parent's work beside its own — say an inherited `a` beside
+   a child `c` — which matches none of the whole-range signatures even while
+   the replay would re-apply `a`: the rewritten parent head reaches none of the
+   range, the range's patch is `a` plus `c` rather than `a`, and no commit
+   carries the landed tree `a` plus `b`. A prefix whose cumulative patch
    identifier equals the landing's fails the gate. A patch identifier alone
    does not catch a single prefix commit that combines landed work `a` with
    child work `c`, because the combined patch identifier differs from `a`; each

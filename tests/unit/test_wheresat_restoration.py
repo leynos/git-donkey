@@ -105,7 +105,11 @@ def test_a_boundary_outside_child_history_cannot_clear_a_tree_match(
 
 
 @settings(max_examples=12, deadline=None)
-@given(st.lists(st.sampled_from(["edit", "restore", "delete"]), min_size=1, max_size=5))
+@given(
+    st.lists(
+        st.sampled_from(["edit", "other", "restore", "delete"]), min_size=1, max_size=5
+    )
+)
 def test_generated_child_histories_keep_reapplications(
     actions: list[str],
 ) -> None:
@@ -116,7 +120,7 @@ def test_generated_child_histories_keep_reapplications(
     with tempfile.TemporaryDirectory() as directory:
         shape = _squashed_parent(Path(directory))
         expected = []
-        reset = False
+        deviations: set[str | None] = set()
         exists = True
         content = _PARENT_WORK
         for index, action in enumerate(actions):
@@ -124,13 +128,7 @@ def test_generated_child_histories_keep_reapplications(
             exists, content = _apply_action(shape.root / _PARENT_FILE, action)
             shape.repo.git.add("-A")
             shape.repo.git.commit("--allow-empty", "-m", f"Child action {index}")
-            reset = reset or not exists
-            current = (exists, content)
-            if (reset, previous != current, current) == (
-                True,
-                True,
-                (True, _PARENT_WORK),
-            ):
+            if _model_restoration(deviations, previous, (exists, content)):
                 expected.append(shape.repo.head.commit.hexsha)
         tip = git_repo_helpers.commit_file(
             shape.repo, shape.root / "extra.txt", "child", "Final child commit"
@@ -190,7 +188,7 @@ def _apply_action(path: Path, action: str) -> tuple[bool, str]:
     if action == "delete":
         path.unlink(missing_ok=True)
         return False, ""
-    content = _CHILD_EDIT if action == "edit" else _PARENT_WORK
+    content = {"edit": _CHILD_EDIT, "other": "partial"}.get(action, _PARENT_WORK)
     path.write_text(content, encoding="utf-8")
     return True, content
 
@@ -326,3 +324,47 @@ def _compare_nested_ranges(
         matches, fault = comparison.for_range(boundary, replay)
         assert matches, "each range must retain its shared exact reapplication"
         assert fault is None, fault
+
+
+@pytest.mark.parametrize("separate_restorations", [False, True])
+def test_multiple_intermediate_states_cannot_prove_simple_restoration(
+    tmp_path: Path, *, separate_restorations: bool
+) -> None:
+    """Overwriting and rebuilding content can split reapplication without a delete."""
+    shape = _squashed_parent(tmp_path)
+    contents = (
+        ["overwritten", _PARENT_WORK, "partial", _PARENT_WORK]
+        if separate_restorations
+        else ["overwritten", "partial", _PARENT_WORK]
+    )
+    for content in contents:
+        completed = git_repo_helpers.commit_file(
+            shape.repo, shape.root / _PARENT_FILE, content, "Child edit"
+        )
+    tip = git_repo_helpers.commit_file(
+        shape.repo, shape.root / "extra.txt", "child", "Child work"
+    )
+    facts = _facts(shape, candidate=shape.boundary, child_tip=tip)
+    wanted = GateOutcome.PASSED if separate_restorations else GateOutcome.FAILED
+    assert _gate_seven(shape, tip, facts).outcome is wanted, facts
+    assert (
+        completed in facts.landed_twins[range_key(shape.boundary, tip)]
+    ) is not separate_restorations, facts
+
+
+def _ambiguous_deviations(states: set[str | None]) -> bool:
+    """Model histories whose content visits absence or multiple other texts."""
+    return len(states) > 1 or None in states
+
+
+def _model_restoration(
+    deviations: set[str | None], previous: tuple[bool, str], current: tuple[bool, str]
+) -> bool:
+    """Classify one generated transition and close each restoration interval."""
+    content = current[1] if current[0] else None
+    if content != _PARENT_WORK:
+        deviations.add(content)
+        return False
+    ambiguous = previous != current and _ambiguous_deviations(deviations)
+    deviations.clear()
+    return ambiguous
