@@ -944,10 +944,13 @@ Options:
   including the parent. The anchor ref is separate.
 
 A refresh records the target commit selected for replay. If a squash already
-appeared in that target, the squash alone does not weaken the record. A later
-integration that excludes the boundary demotes the record and requires
-corroboration. Older records lack a target, so a squash that excludes the
-boundary can leave the answer indeterminate.
+appeared in that target, the squash alone does not weaken the record. A target
+that precedes the integration cannot prove whether refresh ran before or after
+the squash. That case, a divergent target, or an older record without a target
+leaves the ordering indeterminate. Independent evidence may still establish the
+same boundary. A pending rival with equally strong or stronger evidence
+prevents establishing a different boundary until the unanswered gates are
+resolved.
 
 Refresh a record when its anchor ref has been collected — the configuration
 still names the boundary, and the refresh writes the ref back — or when the

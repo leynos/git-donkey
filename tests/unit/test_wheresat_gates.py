@@ -515,7 +515,7 @@ def test_gate_eight_reports_the_ancestry_it_could_not_answer(
     ("snapshot", "included", "later", "verdict"),
     [
         (TARGET, Ancestry.ANCESTOR, Ancestry.NOT_ANCESTOR, Established),
-        (CHILD_BELOW, Ancestry.NOT_ANCESTOR, Ancestry.ANCESTOR, Unresolved),
+        (CHILD_BELOW, Ancestry.NOT_ANCESTOR, Ancestry.ANCESTOR, Indeterminate),
         (None, Ancestry.UNKNOWN, Ancestry.UNKNOWN, Indeterminate),
         (CHILD_BELOW, Ancestry.NOT_ANCESTOR, Ancestry.NOT_ANCESTOR, Indeterminate),
     ],
@@ -526,7 +526,7 @@ def test_squash_order_controls_record_eligibility(
     later: Ancestry,
     verdict: type[Established | Unresolved | Indeterminate],
 ) -> None:
-    """Only proven later integration demotes the sole attested candidate."""
+    """An old target cannot prove whether refresh preceded integration."""
     case = permissive()
     answers = dict(case.facts.ancestry)
     answers[OLD_BASE, LANDED] = Ancestry.NOT_ANCESTOR

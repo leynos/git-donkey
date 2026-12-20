@@ -451,14 +451,6 @@ def _integration_order(facts: GraphFacts, landed: str) -> _Clause:
                 GateOutcome.PASSED,
                 "the refresh target already included the parent's integration",
             )
-        if (
-            included is Ancestry.NOT_ANCESTOR
-            and _ancestry(facts, target, landed) is Ancestry.ANCESTOR
-        ):
-            return _Clause(
-                GateOutcome.FAILED,
-                "a later integration excludes the recorded boundary",
-            )
     return _Clause(
         GateOutcome.INDETERMINATE,
         "the integration order relative to the refresh target is unknown",

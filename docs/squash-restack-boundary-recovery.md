@@ -240,14 +240,17 @@ boundary under evaluation.
    recorded child tip must remain in the child's history. If the parent's
    integration excludes the boundary, the gate checks the replay target
    observed at refresh. A target containing the integration preserves the claim
-   after a squash. An integration strictly descending from that target
-   supersedes the claim. A discarded child tip or proven supersession demotes
-   the record to derived evidence, which needs independent corroboration.
-   Missing or divergent ordering evidence makes the clause indeterminate. An
-   unanswered record cannot establish a boundary or serve as demoted
-   corroboration. A sole pending claim yields an indeterminate verdict. An
-   independent pull request head can still establish the boundary without
-   citing that pending record.
+   after a squash. An integration descending from that target does not prove
+   whether refresh preceded integration, so the clause stays indeterminate. A
+   discarded child tip or proven supersession demotes the record to derived
+   evidence, which needs independent corroboration. Missing or divergent
+   ordering evidence makes the clause indeterminate. An unanswered record
+   cannot establish a boundary or serve as demoted corroboration. A sole
+   pending claim yields an indeterminate verdict. An independent pull request
+   head can still establish the boundary without citing that pending record
+   when it names the same boundary. A pending rival that could establish a
+   different boundary at the same or stronger rank prevents establishment until
+   its gates answer.
 
 An `Established` result requires every **applicable** gate to return `PASSED`.
 A gate whose subject the run never set out to use is not applicable and takes
@@ -380,10 +383,12 @@ Whether that can produce an incorrect full assessment has not been established:
 it is an unverified assessment risk, not a proven incorrect verdict, tracked in
 [#214](https://github.com/leynos/git-donkey/issues/214).
 
-Gate 8 orders commits relative to the selected target. A deliberately old
-`--onto` records that historical view. Commit dates and the time the command
-ran cannot establish graph ordering. The target has no retention ref of its
-own, so an unreachable target may eventually become unreadable.
+Gate 8 checks whether the selected target already contains the integration. A
+deliberately old `--onto` or stale target can precede integration in the graph
+even when refresh ran afterwards. Such ancestry cannot establish refresh-time
+ordering and leaves the gate indeterminate. Commit dates cannot resolve it. The
+target has no retention ref of its own, so an unreachable target may eventually
+become unreadable.
 
 Content comparison is not an oracle. Tree identity and cumulative patch
 identity can both match a commit that is not the boundary: an added change

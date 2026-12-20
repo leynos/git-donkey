@@ -483,6 +483,23 @@ def _originals(checked: cabc.Sequence[_Checked]) -> tuple[Candidate, ...]:
     return tuple(one.original for one in checked)
 
 
+def _pending_rival(
+    checked: cabc.Sequence[_Checked],
+    serving: cabc.Mapping[str, tuple[_Checked, ...]],
+    commit: str,
+) -> bool:
+    """Check whether unanswered evidence could establish a rival at this rank."""
+    rank = _rank(serving[commit])
+    possible = _grouped(tuple(one for one in checked if not one.refused))
+    return any(
+        rival != commit
+        and any(one.pending for one in supporters)
+        and may_establish(_supports(supporters))
+        and _rank(supporters) <= rank
+        for rival, supporters in possible.items()
+    )
+
+
 def _gates(checked: cabc.Sequence[_Checked]) -> tuple[GateResult, ...]:
     """Return every candidate's gates, in the canonical candidate order."""
     return tuple(gate for one in checked for gate in one.gates)
@@ -673,6 +690,8 @@ def assess(
     commits = _preferred(serving)
     match commits:
         case (commit,):
+            if _pending_rival(checked, serving, commit):
+                return _refusal(_originals(checked), _gates(checked), checked)
             return _established(request, facts, serving[commit], commit)
         case (_, *_):
             return _ambiguous(_originals(checked), _gates(checked), checked, commits)
