@@ -1039,9 +1039,12 @@ applicable rather than answering them.
 
 Before using refresh records from this release, stop older processes that write
 stack records. Concurrent old and new writers are unsupported. Existing
-released records remain readable. An interrupted refresh may leave a malformed
-publication marker; inspect and repair that record before retrying instead of
-using its incomplete observations. See the
+released records remain readable. A refresh commits when its primary evidence
+is published. Completion metadata is optional, and failure to add it leaves a
+successful record without an upper bound. An interruption before commit may
+leave a malformed marker that requires inspection and repair. An interruption
+after commit preserves the successful record. Inspect the record before
+retrying. See the
 [publication contract](stack-records.md#concurrent-refresh-publication).
 
 ## git donkey-template

@@ -91,13 +91,20 @@ bind the observations to independently stored identity fields. Readers reject a
 mismatch before exposing a target or interval to the domain. The tuple is
 reversible and independent of delimiter characters inside parent names.
 
-The start is captured before lock admission. Completion is captured after all
-non-evidence fields are written, while the invalid marker remains in place. One
-final evidence write publishes the complete bound record. Readers never consume
-a readable primary record while completion is pending. Malformed metadata,
-invalid UTC timestamps and mismatched identities make the record malformed. The
-complete observations participate in locked comparison and rollback with the
-tip.
+The start is captured before lock admission. After writing the identity fields,
+the writer publishes one evidence value with a null completion bound.
+Successful publication of that value is the primary commit point. The record is
+complete, readable and authoritative from then on, and is never rolled back
+afterwards. Caller-supplied completion bounds are discarded before primary
+publication.
+
+The writer samples completion only after this commit point, then attempts to
+annotate the bound while retaining the lock. The annotation is optional
+ordering metadata. A normal clock or annotation failure reports no error and
+leaves the successful start-only record intact. Missing completion cannot prove
+that integration followed the refresh. Keyboard interruption after commit
+propagates without rollback. Malformed metadata, invalid UTC timestamps and
+mismatched identities make a record malformed.
 
 Released bare birth, refreshed and unclassified kinds remain readable without
 migration and supply no target or interval. Delimiter-only extended spellings
@@ -425,19 +432,24 @@ malformed.
 
 After the anchor compare-and-swap succeeds, the writer publishes the reserved
 malformed evidence marker `stack-record-refreshed@` before changing any
-configuration fields. The evidence value is written once, after the parent,
-boundary, recorded child tip and completion bound are ready. A concurrent
-reader sees the previous record, a malformed in-flight record, or the complete
-new record. If completion fails while configuration is locked, the marker stays
-malformed even when the boundary is unchanged. The reader cannot apply an old
-bound interval to changed identity fields. Reader queries create no files and
-acquire no record mutation lock.
+configuration fields. The primary evidence value is written after the parent,
+boundary and recorded child tip. This successful write is the point of no
+return. Readers see the previous record, a malformed in-flight record, or the
+successful start-only record. A subsequent optional annotation may add the
+completion bound. Both readable versions bind observations to the same
+identity, so a reader cannot apply an old interval to changed fields. Reader
+queries create no files and acquire no record mutation lock.
 
-Rollback first restores the anchor by compare-and-swap, then publishes the same
-marker before restoring configuration. A differing anchor and boundary are
-inconsistent, while restoring the same anchor is a no-op. Previous evidence is
-restored last and only after every earlier restoration step succeeds. A failed
-restoration remains malformed. If the marker cannot be published, rollback
-stops configuration edits while preserving the attempted anchor restoration.
-The original write error remains the reported error. Creation keeps its
-existing publication order and uses the same guarded rollback path.
+If primary evidence cannot be written while configuration is locked, the marker
+stays malformed even when the boundary is unchanged. Before commit, rollback
+restores the anchor by compare-and-swap, then publishes the marker before
+restoring configuration. Previous evidence is restored last only after every
+earlier restoration step succeeds. If the marker cannot be published,
+configuration edits stop while preserving the attempted anchor restoration. An
+unrepaired pre-commit publication remains malformed.
+
+After commit there is no rollback. Ordinary completion-clock or annotation
+failures leave the successful start-only record and report no error. Keyboard
+interruption propagates while preserving that record. Operators should inspect
+the stored record before retrying an interrupted refresh. Creation keeps its
+existing publication order and pre-commit rollback path.

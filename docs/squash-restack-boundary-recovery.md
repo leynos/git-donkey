@@ -443,29 +443,28 @@ finding its parent after `git plonk --hard` deleted that parent's branch — is 
 
 ### Refresh observation time
 
-New refresh records store aware UTC start and completion observations in the
-reserved evidence value as `stack-record-refreshed@v1:<JSON>`. The reversible
-tuple binds boundary, recorded child tip and parent to the target and both
-observations. The start is captured before lock admission, including time spent
-waiting. After the anchor and non-evidence configuration fields are written,
-the writer captures the completion bound under the same lock. One final
-evidence write publishes the complete record. Released older records have no
-observations and need no migration. A bound tuple without completion cannot
-prove a later integration.
+New refresh records store typed UTC observations in the reserved value
+`stack-record-refreshed@v1:<JSON>`. The tuple binds boundary, recorded child
+tip and parent to the target and both observations. The start is captured
+before lock admission, including waiting. After the other identity fields are
+written, a start-only evidence write commits the successful primary record.
+Completion is sampled after that publication and annotated as optional metadata
+under the same lock. Released older records have no observations and need no
+migration. A bound tuple without completion cannot prove a later integration.
 
 When target ancestry cannot establish inclusion, Gate 8 compares the interval
-with the authoritative forge `merged_at` timestamp. This assumes the host and
-forge clocks are synchronized and rounds observations down to whole seconds. A
-strictly later integration demotes the record. An integration strictly before
-the start preserves the claim and makes the additional target query
-unnecessary. An integration during the write, a same-second comparison, or a
-missing or malformed observation leaves ordering indeterminate. Commit author
-and committer dates supply no ordering evidence. Clock skew can invalidate the
-chronological inference, so hosts recording boundaries must keep their clocks
-synchronized. Target inclusion remains independent evidence of prior landing.
-Read failures concerning only the known recorded boundary stay scoped to that
-boundary. Independent evidence may still establish it, while a pending rival at
-an equal or stronger rank blocks a different answer.
+with the validated forge `merge_instant` derived from `merged_at`. This assumes
+the host and forge clocks are synchronized and rounds observations down to
+whole seconds. A strictly later integration demotes the record. An integration
+strictly before the start preserves the claim and makes the additional target
+query unnecessary. An integration during the write, a same-second comparison,
+or a missing or malformed observation leaves ordering indeterminate. Commit
+author and committer dates supply no ordering evidence. Clock skew can
+invalidate the chronological inference, so hosts recording boundaries must keep
+their clocks synchronized. Target inclusion remains independent evidence of
+prior landing. Read failures concerning only the known recorded boundary stay
+scoped to that boundary. Independent evidence may still establish it, while a
+pending rival at an equal or stronger rank blocks a different answer.
 
 The precedence rules preserve the attested claim when the target includes the
 integration. Integration strictly after completion demotes the claim. An
@@ -494,8 +493,12 @@ domain receives the evidence kind, target, typed observations and explicit
 the timestamp parser. See [refresh interval bounds](#refresh-observation-time)
 for the storage and rollback contract.
 
-The invalid evidence marker remains published until the completion bound is
-captured and the final bound evidence can be written atomically. Interrupted
-publication remains malformed if rollback cannot restore the record. See the
+The invalid marker remains published until the primary evidence write succeeds.
+That write is the successful commit point. Completion is sampled afterwards. An
+optional annotation or clock failure leaves a successful start-only record and
+cannot cause an error or rollback. Such a record cannot prove that integration
+followed refresh. Target inclusion remains independent evidence that
+integration already existed. Cancellation before commit attempts rollback.
+Cancellation afterwards preserves the successful record. See the
 [publication contract](stack-records.md#concurrent-refresh-publication) for
-mixed-version writer restrictions and reader identity validation.
+writer restrictions and reader identity validation.

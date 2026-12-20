@@ -1,6 +1,7 @@
-"""Bound record refresh writes with UTC observations around the primary update.
+"""Bound successful record publication with optional UTC completion metadata.
 
-Use real Git repositories to verify completion metadata and rollback. Pair
+Use real Git repositories to verify the primary commit point, optional
+completion metadata and pre-commit rollback. Pair
 these writer tests with Gate 8 interval cases so a squash overlapping a refresh
 cannot acquire an invented before-or-after order from one sampled instant.
 """
@@ -33,7 +34,7 @@ if typ.TYPE_CHECKING:
 
 _START = dt.datetime(2026, 9, 1, 9, 29, tzinfo=dt.UTC)
 _END = dt.datetime(2026, 9, 1, 9, 31, tzinfo=dt.UTC)
-_COMPLETION_WRITE = 2
+_COMPLETION_WRITE = 3
 
 
 def _new_case(
@@ -61,8 +62,10 @@ def _completion_clock(repo: Repo, failure: str) -> cabc.Callable[[], dt.datetime
     def complete() -> dt.datetime:
         """Require primary records to expose no optimistic completion."""
         partial = make_writer(repo).read(CHILD)
-        assert isinstance(partial, stack_records.RecordMalformed), partial
-        assert "publication is in progress" in partial.reason, partial
+        assert isinstance(partial, stack_records.StackRecord), partial
+        assert partial.recorded_until is None, (
+            "the primary commit has no upper bound yet"
+        )
         if failure == "clock":
             message = "completion clock unavailable"
             raise RuntimeError(message)
@@ -72,8 +75,10 @@ def _completion_clock(repo: Repo, failure: str) -> cabc.Callable[[], dt.datetime
 
 
 @contextlib.contextmanager
-def _metadata_failure(failure: str) -> cabc.Generator[None]:
-    """Fail only the completion update and allow rollback writes to succeed."""
+def _metadata_failure(
+    failure: str, *, before_commit: bool = False
+) -> cabc.Generator[None]:
+    """Fail the selected primary or annotation write while allowing rollback."""
     original = stack_writes.GitStackRecordWriter._write_configuration
     calls = 0
 
@@ -85,7 +90,8 @@ def _metadata_failure(failure: str) -> cabc.Generator[None]:
         """Inject the selected failure in the metadata update."""
         nonlocal calls
         calls += 1
-        if calls == _COMPLETION_WRITE:
+        target = _COMPLETION_WRITE - 1 if before_commit else _COMPLETION_WRITE
+        if calls == target:
             if failure == "metadata":
                 message = "completion metadata unavailable"
                 raise stack_record_ports.StackRecordError(message)
@@ -113,26 +119,47 @@ def test_refresh_publishes_completion_after_the_primary_write(tmp_path: Path) ->
     )
 
 
-@pytest.mark.parametrize("failure", ["clock", "metadata", "interrupt"])
-def test_refresh_completion_failure_rolls_back_both_artefacts(
-    tmp_path: Path, failure: str
+@pytest.mark.parametrize("failure", ["clock", "metadata"])
+def test_optional_completion_failure_preserves_successful_primary(
+    tmp_path: Path,
+    failure: str,
 ) -> None:
-    """Completion failures restore configuration and the previously captured anchor."""
+    """Optional observation failure never rolls back the successful primary commit."""
     repo, old, update = _new_case(tmp_path)
     writer = stack_writes.GitStackRecordWriter(
         repo, refresh_clock=_completion_clock(repo, failure)
     )
-    expected_error = (
-        KeyboardInterrupt
-        if failure == "interrupt"
-        else stack_record_ports.StackRecordError
-    )
-    with _metadata_failure(failure), pytest.raises(expected_error):
+    with _metadata_failure(failure):
         writer.refresh(update, old.base, expected_record=old)
-    assert make_writer(repo).read(CHILD) == old, (
-        "a completion failure restores the original record"
+    assert make_writer(repo).read(CHILD) == update, (
+        "the committed start-only record survives"
     )
-    assert anchor(repo, CHILD) == old.base, "the primary anchor update is also restored"
+    assert anchor(repo, CHILD) == update.base, (
+        "the successful anchor is never rolled back"
+    )
+
+
+@pytest.mark.parametrize("before_commit", [False, True])
+def test_interrupt_preserves_the_publication_commit_point(
+    tmp_path: Path,
+    *,
+    before_commit: bool,
+) -> None:
+    """Cancellation rolls back only if primary evidence has not been published."""
+    repo, old, update = _new_case(tmp_path)
+    writer = stack_writes.GitStackRecordWriter(
+        repo, refresh_clock=_completion_clock(repo, "none")
+    )
+    with (
+        _metadata_failure("interrupt", before_commit=before_commit),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        writer.refresh(update, old.base, expected_record=old)
+    expected = old if before_commit else update
+    assert make_writer(repo).read(CHILD) == expected, (
+        "cancellation honours the point of no return"
+    )
+    assert anchor(repo, CHILD) == expected.base, "the record and anchor agree"
 
 
 def test_rollback_keeps_partial_restoration_visibly_malformed(tmp_path: Path) -> None:
@@ -158,6 +185,7 @@ def test_rollback_keeps_partial_restoration_visibly_malformed(tmp_path: Path) ->
             "_unset_configuration",
             read_before_tip_restore,
         ),
+        _metadata_failure("metadata", before_commit=True),
         pytest.raises(stack_record_ports.StackRecordError),
     ):
         writer.refresh(update, old.base, expected_record=old)
@@ -165,4 +193,17 @@ def test_rollback_keeps_partial_restoration_visibly_malformed(tmp_path: Path) ->
     assert isinstance(observed[0], stack_records.RecordMalformed), observed[0]
     assert make_writer(repo).read(CHILD) == old, (
         "the final evidence publishes the restored record"
+    )
+
+
+def test_primary_publication_discards_a_callers_completed_bound(tmp_path: Path) -> None:
+    """A caller cannot make an unobserved completion authoritative in the primary."""
+    repo, old, update = _new_case(tmp_path)
+    supplied = dataclasses.replace(update, recorded_until=_END + dt.timedelta(days=1))
+    writer = stack_writes.GitStackRecordWriter(
+        repo, refresh_clock=_completion_clock(repo, "clock")
+    )
+    writer.refresh(supplied, old.base, expected_record=old)
+    assert make_writer(repo).read(CHILD) == update, (
+        "only the adapter can annotate observed completion"
     )

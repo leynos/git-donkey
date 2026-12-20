@@ -698,9 +698,10 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   refresh, preserve (archiving an incompatible earlier tip as a generation
   first), clear, and the tombstone retirement a create performs (retaining an
   incompatible tip as a generation before deleting the primary ref).
-  `stack_record_refresh` owns the refresh completion transaction.
-  `stack_writes` calls it under the record lock; it publishes the completion
-  metadata and preserves rollback if either write or clock capture fails. The
+  `stack_record_refresh` owns primary publication and optional completion
+  annotation. `stack_writes` calls it under the record lock. Primary evidence
+  commits the record before completion is sampled. Only pre-commit failures
+  attempt rollback. Annotation failures preserve the successful record. The
   shared `utc_observations` module parses typed UTC instants for the
   stack-record and GitHub adapters. `stack_record_lock` owns the advisory lock
   those writes hold, placed in the repository's common directory so every

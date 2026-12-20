@@ -1,10 +1,10 @@
-"""Publish refresh completion metadata within the Git writer's mutation lock.
+"""Commit refreshed records before optional completion annotation.
 
-Primary fields, completion capture and final publication share one rollback
-boundary. A reserved malformed marker guards every intermediate field state.
-One final identity-bound evidence write exposes the complete interval. Failed
-or interrupted completion leaves the marker in place until rollback succeeds.
-``stack_writes`` invokes this transaction with the record lock already held.
+The invalid marker guards identity field updates until one start-only evidence
+write publishes the successful primary record. That write is the point of no
+return. Completion is sampled afterwards and annotated under the held lock as
+best-effort metadata. Annotation errors never roll back the committed primary.
+Cancellation propagates after commit while preserving its successful record.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ def refresh_locked(
     record: stack_records.StackRecord,
     values: cabc.Mapping[stack_record_git.RecordKey, str],
 ) -> None:
-    """Publish a primary refresh and its completion bound under the held lock.
+    """Commit primary evidence, then optionally annotate its completion bound.
 
     Parameters
     ----------
@@ -74,11 +74,13 @@ def refresh_locked(
     Raises
     ------
     StackRecordError
-        If capture, writing or completion fails. Partial writes are rolled back.
+        If capturing prior state or publishing primary evidence fails.
+        Pre-commit rollback is attempted before reporting the failure.
     StackRecordConflictError
         If the anchor changed before the primary write.
     KeyboardInterrupt
-        After rolling back an interrupted update.
+        Before commit, after attempting rollback. After commit, the successful
+        primary is preserved and cancellation propagates without rollback.
 
     """
     try:
@@ -95,31 +97,32 @@ def refresh_locked(
         primary = dict(values)
         evidence = primary.pop(stack_record_git.RecordKey.EVIDENCE)
         writer.write_values(record, primary)
-        _publish_refresh(writer, record, evidence)
+        writer.write_values(record, {stack_record_git.RecordKey.EVIDENCE: evidence})
     except stack_record_ports.StackRecordConflictError:
         raise
     except (stack_record_ports.StackRecordError, KeyboardInterrupt):
         writer.restore(previous)
         raise
 
+    _annotate_completion(writer, record)
 
-def _publish_refresh(
+
+def _annotate_completion(
     writer: RefreshTransaction,
     record: stack_records.StackRecord,
-    legacy_evidence: str,
 ) -> None:
-    """Publish the final evidence only after every primary field and bound exist."""
+    """Best-effort annotation after the primary commit, without rollback."""
     if record.recorded_at is None:
-        writer.write_values(
-            record, {stack_record_git.RecordKey.EVIDENCE: legacy_evidence}
-        )
         return
-    end = _capture_completion(writer, record.recorded_at)
-    completed = dataclasses.replace(record, recorded_until=end)
-    value = stack_record_git.record_values(completed)[
-        stack_record_git.RecordKey.EVIDENCE
-    ]
-    writer.write_values(completed, {stack_record_git.RecordKey.EVIDENCE: value})
+    try:
+        end = _capture_completion(writer, record.recorded_at)
+        completed = dataclasses.replace(record, recorded_until=end)
+        value = stack_record_git.record_values(completed)[
+            stack_record_git.RecordKey.EVIDENCE
+        ]
+        writer.write_values(completed, {stack_record_git.RecordKey.EVIDENCE: value})
+    except (stack_record_ports.StackRecordError, ValueError):
+        return
 
 
 def _capture_completion(

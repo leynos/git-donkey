@@ -8,6 +8,7 @@ interval, lock-admission and rollback suites.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime as dt
 import typing as typ
@@ -115,11 +116,38 @@ def test_read_after_boundary_write_never_reuses_previous_interval(
     )
 
 
+@contextlib.contextmanager
+def _locked_primary_evidence(
+    lock: Path,
+    observed: list[stack_records.RecordResult],
+) -> cabc.Generator[None]:
+    """Block the successful primary publication after all identity fields exist."""
+    original = stack_writes.GitStackRecordWriter._write_configuration
+
+    def write(
+        writer: stack_writes.GitStackRecordWriter,
+        record: stack_records.StackRecord,
+        values: cabc.Mapping[stack_record_git.RecordKey, str],
+    ) -> None:
+        """Lock Git configuration immediately before primary evidence publication."""
+        if tuple(values) == (stack_record_git.RecordKey.EVIDENCE,):
+            observed.append(
+                stack_store.GitStackRecordReader(writer.repo).read(record.branch)
+            )
+            lock.write_text("primary publication blocked", encoding="utf-8")
+        original(writer, record, values)
+
+    with mock.patch.object(
+        stack_writes.GitStackRecordWriter, "_write_configuration", write
+    ):
+        yield
+
+
 def test_failed_same_boundary_refresh_never_publishes_primary_evidence(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """An unwritable completion and rollback leave no authoritative new observation."""
+    """A blocked primary write and rollback leave no new authoritative record."""
     journey, prior = _prepare_journey(tmp_path)
     observed: list[stack_records.RecordResult] = []
     with journey.scenario.repo() as repo:
@@ -131,15 +159,15 @@ def test_failed_same_boundary_refresh_never_publishes_primary_evidence(
             recorded_until=None,
         )
 
-        def fail_publication() -> dt.datetime:
-            """Block final publication after the primary fields are written."""
-            observed.append(stack_store.GitStackRecordReader(repo).read(prior.branch))
-            lock.write_text("completion blocked by regression", encoding="utf-8")
-            return dt.datetime(2026, 9, 1, 10, 1, tzinfo=dt.UTC)
-
-        writer = stack_writes.GitStackRecordWriter(repo, refresh_clock=fail_publication)
+        writer = stack_writes.GitStackRecordWriter(
+            repo,
+            refresh_clock=lambda: dt.datetime(2026, 9, 1, 10, 1, tzinfo=dt.UTC),
+        )
         try:
-            with pytest.raises(stack_record_ports.StackRecordError):
+            with (
+                _locked_primary_evidence(lock, observed),
+                pytest.raises(stack_record_ports.StackRecordError),
+            ):
                 writer.refresh(update, prior.base, expected_record=prior)
         finally:
             lock.unlink(missing_ok=True)
@@ -207,3 +235,40 @@ def test_legacy_field_order_cannot_reuse_bound_interval(
     assert legacy.recorded_target is None, (
         "a completed legacy write supplies no interval"
     )
+
+
+def test_annotation_lock_failure_keeps_successful_start_only_record(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An optional annotation cannot invalidate an already committed primary."""
+    journey, prior = _prepare_journey(tmp_path)
+    with journey.scenario.repo() as repo:
+        lock = Path(repo.git_dir) / "config.lock"
+        update = dataclasses.replace(
+            prior,
+            recorded_from=journey.scenario.tip,
+            recorded_at=dt.datetime(2026, 9, 1, 10, tzinfo=dt.UTC),
+            recorded_until=None,
+        )
+
+        def fail_annotation() -> dt.datetime:
+            """Make configuration unwritable after observing primary success."""
+            assert stored_record(journey.scenario) == update, (
+                "the primary commit precedes annotation"
+            )
+            lock.write_text("annotation blocked", encoding="utf-8")
+            return dt.datetime(2026, 9, 1, 10, 1, tzinfo=dt.UTC)
+
+        writer = stack_writes.GitStackRecordWriter(repo, refresh_clock=fail_annotation)
+        try:
+            writer.refresh(update, prior.base, expected_record=prior)
+        finally:
+            lock.unlink(missing_ok=True)
+    assert stored_record(journey.scenario) == update, (
+        "the successful start-only record remains readable"
+    )
+    result = journey.run(
+        wheresat.WheresatOptions(parent=PULL_REQUEST, json=True), capsys
+    )
+    assert result.exit_code == Status.ESTABLISHED, result.envelope

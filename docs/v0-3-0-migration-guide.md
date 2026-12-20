@@ -111,11 +111,13 @@ See the [users' guide](users-guide.md#git-wheresat) for refresh usage and the
 New refresh records extend the evidence value to
 `stack-record-refreshed@v1:<JSON>`. Readers predating the extension may
 classify it as unknown or malformed. Older records remain readable without
-migration. The start is captured before lock admission and the completion bound
-after the primary write. Under synchronized host and forge clocks, integration
-after completion demotes the record and integration before the start preserves
-it. Overlapping or same-second observations remain indeterminate. Released
-older records have no interval and cannot prove a later integration. See the
+migration. The start is captured before lock admission. Publishing start-only
+evidence successfully commits the primary record. Completion is sampled after
+publication and annotated as optional metadata. Under synchronized host and
+forge clocks, integration after completion demotes the record and integration
+before the start preserves it. Overlapping or same-second observations remain
+indeterminate. Released older records have no interval and cannot prove a later
+integration. See the
 [recovery design](squash-restack-boundary-recovery.md#refresh-observation-time)
 for the full contract and limitations.
 
@@ -123,5 +125,8 @@ The new tuple binds observations to the stored parent, boundary and recorded
 child tip. Stop old record-writing processes before upgrading. Concurrent old
 and new writers are unsupported. Released bare evidence kinds need no
 migration. Unreleased delimiter-only extended forms are rejected. A pending
-marker from an interrupted write is malformed and requires inspection and
-repair. See [publication](stack-records.md#concurrent-refresh-publication).
+marker from an interrupted pre-commit write is malformed and requires
+inspection and repair. Clock or annotation failure after commit reports no
+error and preserves the successful start-only record. Cancellation after commit
+propagates without rollback. See
+[publication](stack-records.md#concurrent-refresh-publication).

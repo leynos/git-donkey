@@ -578,8 +578,9 @@ the behavioural contracts callers rely on are:
   update under the same lock. Malformed targets or timestamps make the record
   malformed. See the [stack-record design](stack-records.md) for the canonical
   format.
-- Refresh compares and rolls back the complete record, including the target
-  and child tip, under the shared lock. See the
+- Before primary commit, refresh compares the complete record under the shared
+  lock and attempts rollback if publication fails. Completion annotation runs
+  after commit and never rolls back the successful record. See the
   [stack-record design](stack-records.md) for the mutation contract.
 - Gate 8 asks one additional ancestry question when the landing excludes the
   boundary. The query planner takes completed initial answers as values before
@@ -1270,11 +1271,12 @@ they are not on `PATH`.
 
 `StackRecord.recorded_at` and `GraphFacts.recorded_at` carry the aware UTC
 start. `recorded_until` is the optional completion bound.
-`WheresatDependencies.clock` injects the start clock. Production uses the host
-UTC clock. The adapter codec in `stack_record_evidence` owns the evidence wire
-format. Compare-and-swap and rollback include both observations with every
-other record field. The pure gate compares this interval with forge `merged_at`
-at whole-second precision under the
+`WheresatDependencies.clock` injects both observation reads. Production uses
+the host UTC clock. The adapter codec in `stack_record_evidence` owns the
+evidence wire format. The primary commit includes a start-only observation. A
+completion bound is sampled after primary publication and annotated as optional
+metadata. The pure gate compares this interval with the validated forge
+`merge_instant` at whole-second precision under the
 [synchronized-clock assumption](squash-restack-boundary-recovery.md#refresh-observation-time).
 An integration after completion demotes the record. An integration strictly
 before the start preserves it. Overlapping and same-second observations remain
@@ -1306,20 +1308,25 @@ the timestamp parser. See
 [refresh interval bounds](stack-records.md#refresh-observation-time) for
 completion metadata and rollback.
 
-`stack_writes` calls `stack_record_refresh` while holding the record lock. That
-transaction writes fields under an invalid marker, captures its completion
-bound and publishes one identity-bound evidence value under the same lock.
-Failures attempt rollback and retain a malformed marker if repair cannot
-complete. `wheresat_facts` uses the pure `integration_time_outcome()` from
+`stack_writes` calls `stack_record_refresh` while holding the record lock. The
+transaction writes fields under an invalid marker, then publishes bound
+start-only evidence as the successful primary commit. A caller-supplied upper
+bound is discarded. Completion is sampled only after publication and annotated
+under the same lock, outside the rollback boundary. Normal clock and annotation
+failures report no error. Cancellation before commit attempts rollback, while
+cancellation after commit propagates without undoing the successful primary.
+
+`wheresat_facts` uses the pure `integration_time_outcome()` from
 `wheresat_ordering` to decide whether an extra target ancestry question is
 needed. `wheresat_gates` uses the same decision to apply Gate 8. The comparison
-assumes synchronized clocks. The canonical ownership map is the
+assumes synchronized clocks. A start without an upper bound cannot prove a
+later integration. The canonical ownership map is the
 [git-wheresat module-boundary guide](repository-layout.md#git-wheresat-module-boundaries).
 
-The wire codec binds interval observations to stored boundary, recorded child
-tip and parent. `record_fields` checks that binding before passing typed values
-to domain decisions. Stop older writers before using the new writer. Mixed
-concurrent writers are unsupported. Released bare kinds remain readable.
-Unreleased delimiter-only extended forms are rejected. A completion or final
-publication failure leaves the pending marker malformed when repair cannot
-write configuration.
+The wire codec binds interval observations to the stored boundary, recorded
+child tip and parent. `record_fields` checks that binding before passing typed
+values to domain decisions. Stop older writers before using the new writer.
+Released bare kinds remain readable. Unreleased delimiter-only extended forms
+are rejected. A failed primary publication leaves the marker malformed when
+repair cannot write configuration; failed annotation leaves a valid successful
+primary record.

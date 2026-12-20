@@ -15,7 +15,8 @@ under ``--record``.
 
 Creation requires an absent anchor. Refresh compares the complete record
 under the shared lock before Git compares the expected anchor (INV-7).
-A failed configuration write restores both artefacts before unlocking.
+A failed primary publication attempts rollback before unlocking. Completion
+annotation is optional and cannot roll back a successful primary commit.
 
 Deletion can be refused, so preserve the tip before deleting the branch
 and clear its record only after success. A sweep leaves live branches
@@ -280,7 +281,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         Parameters
         ----------
         record : stack_records.StackRecord
-            The record to store.
+            The record to store. Supplied completion bounds are discarded.
         expected_old : str
             The commit the caller observed in the anchor ref, or ``""`` when it
             observed no anchor at all.
@@ -293,12 +294,12 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             If the record changed, the anchor differs from ``expected_old``,
             or the anchor cannot be written. Nothing has been written.
         stack_record_ports.StackRecordError
-            If a configuration value cannot be written. The values and the
-            anchor are put back as this call found them, so a failed refresh
-            leaves the record unrefreshed rather than half updated.
+            If primary evidence cannot be published. Rollback is attempted.
+            Optional completion-clock or annotation failure leaves a successful
+            start-only record and reports no error.
         KeyboardInterrupt
-            If the process is interrupted after the anchor was moved. The same
-            repair runs before the interrupt is re-raised.
+            Before primary commit, after attempting rollback. After commit,
+            cancellation propagates while preserving the successful record.
         ValueError
             If the record is not one this package's reader reads back, or the
             branch name would be unsafe in a ref path. Nothing has been
