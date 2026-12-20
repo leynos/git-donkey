@@ -375,9 +375,11 @@ def test_full_suite_ci_jobs_grant_only_contents_read() -> None:
     ("recipe", "accepted"),
     [
         ("@printf '%s:1:15: error[invalid-assignment]' git_donkey/*.py; exit 1", True),
+        ("@printf '%s:1:15: error[invalid-argument]' git_donkey/*.py; exit 1", False),
+        ("@printf '%s:2:15: error[invalid-assignment]' git_donkey/*.py; exit 1", False),
         ("@true", False),
         ("@echo 'dependency unavailable'; exit 1", False),
-        ("@echo 'error[invalid-assignment] other.py'; exit 1", False),
+        ("@echo 'other.py:1:15: error[invalid-assignment]'; exit 1", False),
     ],
 )
 def test_hosted_type_error_control(
