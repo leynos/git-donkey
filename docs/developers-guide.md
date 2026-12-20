@@ -578,6 +578,12 @@ the behavioural contracts callers rely on are:
   the fetch after a cache miss, an accepted `--record` refresh, or boundary
   retention. An unresolved refresh or an already durable boundary needs no
   writer for that step.
+- `StackRecordRefresher.refresh` and `GitStackRecordWriter.refresh` require
+  keyword-only `expected_record`, the complete record observed before
+  assessment. The writer compares it under the shared mutation lock before the
+  anchor compare-and-swap and raises `StackRecordConflictError` on any
+  difference. `git wheresat --record` captures the record once as an explicit
+  value and reuses that observation.
 - Every completed `git plonk` cleanup run other than `--soft` (the default and
   hard modes) sweeps orphaned records and prunes expired tombstones, through
   `StackRecordWriter.sweep_outcome` (and its `preview_outcome` dry-run

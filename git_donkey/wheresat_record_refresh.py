@@ -120,7 +120,9 @@ def _recorded(
 ) -> stack_records.StackRecord:
     """Return the record ``branch`` has, which a refresh replaces."""
     try:
-        record = context.records.read(branch)
+        record = context.observed_record
+        if record is None:
+            record = context.records.read(branch)
     except stack_record_ports.StackRecordError as exc:
         observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_malformed")
         reason = (

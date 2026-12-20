@@ -1,0 +1,13 @@
+# serializer version: 1
+# name: test_configuration_changed_during_command_is_preserved[assessment]
+  '''
+  git-wheresat: the record for 'child' could not be refreshed: the stack record for 'child' changed during assessment
+  
+  '''
+# ---
+# name: test_configuration_changed_during_command_is_preserved[write]
+  '''
+  git-wheresat: the record for 'child' could not be refreshed: the stack record for 'child' changed during assessment
+  
+  '''
+# ---

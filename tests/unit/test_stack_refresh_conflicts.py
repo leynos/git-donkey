@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import dataclasses
+import tempfile
 import threading
-import typing as typ
+from pathlib import Path
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from git_donkey import stack_record_lock, stack_record_ports, wheresat
+from git_donkey import stack_record_lock, stack_record_ports, stack_records
 from tests.git_repo_helpers import config_section
 from tests.unit.stack_store_helpers import (
     CHILD,
@@ -17,9 +21,6 @@ from tests.unit.stack_store_helpers import (
     make_repo,
     make_writer,
 )
-
-if typ.TYPE_CHECKING:
-    from pathlib import Path
 
 
 def test_stale_refresh_preserves_a_new_tip_at_the_same_boundary(tmp_path: Path) -> None:
@@ -38,23 +39,6 @@ def test_stale_refresh_preserves_a_new_tip_at_the_same_boundary(tmp_path: Path) 
 
     assert store.read(CHILD) == winner, "the newer tip must survive"
     assert anchor(repo, CHILD) == base, "the anchor must stay put"
-
-
-def test_assessment_cannot_adopt_a_newer_record_mid_run(tmp_path: Path) -> None:
-    """A second read must not silently replace the first observation."""
-    repo = make_repo(tmp_path)
-    base = repo.head.commit.hexsha
-    repo.git.branch(CHILD, base)
-    store = make_writer(repo)
-    observed = make_record(CHILD, base)
-    store.create(observed)
-    reader = wheresat._RefreshReader(repo)
-    assert reader.read(CHILD) == observed, "the assessment begins at the old tip"
-    winner = make_record(CHILD, base, tip=advance(repo))
-    store.refresh(winner, expected_old=base, expected_record=observed)
-
-    with pytest.raises(stack_record_ports.StackRecordConflictError):
-        reader.read(CHILD)
 
 
 def test_refresh_requires_the_value_the_caller_expected(tmp_path: Path) -> None:
@@ -195,3 +179,60 @@ def test_refresh_with_an_empty_expectation_refuses_an_existing_anchor(
             expected_record=make_record(CHILD, base),
             expected_old="",
         )
+
+
+@pytest.mark.parametrize(
+    "field", ["branch", "parent", "base", "recorded_from", "evidence"]
+)
+@settings(max_examples=10)
+@given(
+    suffix=st.text(alphabet="abcdef0123456789", min_size=1, max_size=12),
+    repeat=st.booleans(),
+    number=st.one_of(st.none(), st.integers(min_value=1, max_value=9999)),
+)
+def test_complete_record_comparison_rejects_each_changed_field(
+    field: str, suffix: str, *, repeat: bool, number: int | None
+) -> None:
+    """Every decoded field participates in the guarded state transition."""
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        make_repo(Path(directory)) as repo,
+    ):
+        base = repo.head.commit.hexsha
+        if CHILD not in repo.heads:
+            repo.git.branch(CHILD, base)
+        store = make_writer(repo)
+        observed = dataclasses.replace(
+            make_record(CHILD, base),
+            parent=stack_records.StackParent(
+                branch=f"parent-{suffix}" if number is None else None,
+                pull_request=stack_records.PullRequestIdentity(
+                    "owner/repository", number
+                )
+                if number is not None
+                else None,
+            ),
+        )
+        store.create(observed)
+        alternatives = {
+            "branch": f"other-{suffix}",
+            "parent": stack_records.StackParent(
+                branch=f"other-parent-{suffix}", pull_request=None
+            ),
+            "base": "f" * 40,
+            "recorded_from": "e" * 40,
+            "evidence": f"other-{suffix}",
+        }
+        stale = dataclasses.replace(observed, **{field: alternatives[field]})
+        if repeat:
+            repo.git.config("--local", "--add", f"branch.{CHILD}.stackBase", base)
+        before = config_section(repo, CHILD)
+        with pytest.raises(stack_record_ports.StackRecordConflictError):
+            store.refresh(observed, expected_old=base, expected_record=stale)
+        assert config_section(repo, CHILD) == before, "the current values survive"
+        assert anchor(repo, CHILD) == base, "the anchor survives"
+        refreshed = dataclasses.replace(
+            observed, evidence=stack_records.EVIDENCE_REFRESHED
+        )
+        store.refresh(refreshed, expected_old=base, expected_record=observed)
+        assert store.read(CHILD) == refreshed, "equal decoded records permit refresh"

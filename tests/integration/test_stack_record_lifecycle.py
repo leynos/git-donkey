@@ -60,6 +60,7 @@ from hypothesis.stateful import (
 
 from git_donkey import (
     stack_record_git,
+    stack_record_ports,
     stack_records,
     stack_writes,
 )
@@ -361,6 +362,25 @@ class _Lifecycle(RuleBasedStateMachine):
             expected_record=observed,
         )
         self.reached.add("refresh")
+        self._settle()
+
+    @rule(branch=_recorded)
+    def stale_refresh(self, branch: _Branch) -> None:
+        """Refuse to overwrite a generation the second writer did not observe."""
+        observed = self.store.read(branch.name)
+        assert isinstance(observed, stack_records.StackRecord), "a record must exist"
+        branch.tip = git_repo_helpers.commit_on(self.repo, branch.name)
+        winner = _record(branch, evidence=_REFRESH_EVIDENCE)
+        self.store.refresh(
+            winner, expected_old=self._observed_anchor(branch), expected_record=observed
+        )
+        with pytest.raises(stack_record_ports.StackRecordConflictError):
+            self.store.refresh(
+                observed,
+                expected_old=self._observed_anchor(branch),
+                expected_record=observed,
+            )
+        assert self.store.read(branch.name) == winner, "the winning record survives"
         self._settle()
 
     @rule(branch=_recorded)

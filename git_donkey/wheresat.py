@@ -400,23 +400,17 @@ class _Resolved:
     target_ref: RefName | None
     records: stack_record_ports.StackRecordReader
     identified: wheresat_parents.ParentIdentification
+    observed_record: stack_records.RecordResult | None = None
 
 
-@dataclasses.dataclass(frozen=True)
-class _RefreshReader(stack_store.GitStackRecordReader):
-    """Keep the first record observed by this command until its guarded write."""
-
-    _observed: dict[str, stack_records.RecordResult] = dataclasses.field(
-        default_factory=dict, init=False, compare=False, repr=False
-    )
-
-    def read(self, branch: str) -> stack_records.RecordResult:
-        """Return the record used for parent identification and assessment."""
-        current = super().read(branch)
-        if self._observed.setdefault(branch, current) != current:
-            message = f"the stack record for {branch!r} changed during assessment"
-            raise stack_record_ports.StackRecordConflictError(message)
-        return current
+def _observe_record(
+    records: stack_record_ports.StackRecordReader, branch: str
+) -> stack_records.RecordResult:
+    """Capture a record or its read fault before any assessment."""
+    try:
+        return records.read(branch)
+    except stack_record_ports.StackRecordError as exc:
+        return stack_records.RecordMalformed(f"the record could not be read: {exc}")
 
 
 def _resolve(options: WheresatOptions, dependencies: WheresatDependencies) -> _Resolved:
@@ -438,8 +432,8 @@ def _resolve(options: WheresatOptions, dependencies: WheresatDependencies) -> _R
         questions,
         wheresat_checkout.GitWheresatCheckout(repository),
     )
-    reader = _RefreshReader if options.record else stack_store.GitStackRecordReader
-    records = reader(repository)
+    records = stack_store.GitStackRecordReader(repository)
+    observed = _observe_record(records, request.branch) if options.record else None
     identified = wheresat_parents.identify_parent(
         request,
         wheresat_parents.SearchBounds(
@@ -449,6 +443,7 @@ def _resolve(options: WheresatOptions, dependencies: WheresatDependencies) -> _R
         reads=wheresat_parents.LadderReads(
             graph=questions,
             records=records,
+            observed_record=observed,
             opener=wheresat_environment.forge_opener(
                 dependencies.github, offline=options.offline
             ),
@@ -462,6 +457,7 @@ def _resolve(options: WheresatOptions, dependencies: WheresatDependencies) -> _R
         target_ref=target_ref,
         records=records,
         identified=identified,
+        observed_record=observed,
     )
 
 
@@ -482,6 +478,7 @@ def _session(
             parent_head=_head(fetched),
             graph=resolved.graph,
             records=resolved.records,
+            observed_record=resolved.observed_record,
             shared_record=resolved.identified.shared_record,
         ),
         parent=resolved.identified,

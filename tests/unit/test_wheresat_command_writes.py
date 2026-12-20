@@ -108,7 +108,7 @@ class _RecordWriter:
         expected_record: stack_records.StackRecord,
     ) -> None:
         """Record one compare-and-swap refresh."""
-        assert expected_record.branch == record.branch, "guard the branch being written"
+        assert expected_record == _record(), "guard the complete observed record"
         self.refreshed.append((record, expected_old))
 
 
