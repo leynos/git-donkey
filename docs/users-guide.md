@@ -1040,12 +1040,18 @@ applicable rather than answering them.
 Before using refresh records from this release, stop older processes that write
 stack records. Concurrent old and new writers are unsupported. Existing
 released records remain readable. A refresh commits when its primary evidence
-is published. Completion metadata is optional, and failure to add it leaves a
-successful record without an upper bound. An interruption before commit may
-leave a malformed marker that requires inspection and repair. An interruption
-after commit preserves the successful record. Inspect the record before
-retrying. See the
+is published. Completion metadata is optional. Failure to add it leaves a
+successful record without an upper bound and prints a warning without changing
+the success status. An interruption before commit may leave a malformed marker
+that requires inspection and repair. An interruption after commit preserves the
+successful record. Inspect the record before retrying. See the
 [publication contract](stack-records.md#concurrent-refresh-publication).
+
+A failed acknowledgement after primary publication may still have committed the
+record. A confirmed commit returns success with a safe warning. An unverified
+outcome requires inspecting the record before retrying. Interrupts retain the
+successful primary when commit is confirmed and leave unknown outcomes
+untouched. Warnings omit underlying exception diagnostics.
 
 ## git donkey-template
 

@@ -701,23 +701,26 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   `stack_record_refresh` owns primary publication and optional completion
   annotation. `stack_writes` calls it under the record lock. Primary evidence
   commits the record before completion is sampled. Only pre-commit failures
-  attempt rollback. Annotation failures preserve the successful record. The
-  shared `utc_observations` module parses typed UTC instants for the
-  stack-record and GitHub adapters. `stack_record_lock` owns the advisory lock
-  those writes hold, placed in the repository's common directory so every
-  linked worktree of one repository contends for the same lock.
-  `stack_record_faults` maps refused record operations to the observability
-  failure vocabulary callers record, and holds the shared lock wrapper and
-  Git-failure line extractor the store, writes, and sweep use without importing
-  one another. `stack_record_sweep` is the two repository-wide operations,
-  sweeping orphaned records and pruning expired tombstones, each revalidating
-  at its mutation boundary because the list it classified is a claim about a
-  moment another command can overtake. An orphan sweep preserves a tip only
-  when the record's recorded tip still exists: after a plain `git branch -D`
-  the branch configuration and recorded tip are already gone, so sweeping the
-  orphaned anchor clears it without creating a tombstone. Not every orphan
-  sweep preserves a tip, and a branch recreated before its turn is reported as
-  skipped rather than cleared.
+  attempt rollback. Annotation failures preserve success and return a warning.
+  `stack_record_publication` probes failed acknowledgement under the same lock.
+  Confirmed commits are preserved and unknown outcomes are left for inspection.
+  The command composition root and standalone Git writer bind the named host
+  UTC adapter in `utc_clock` to explicit callable ports. The shared
+  `utc_observations` module parses typed UTC instants for the stack-record and
+  GitHub adapters. `stack_record_lock` owns the advisory lock those writes
+  hold, placed in the repository's common directory so every linked worktree of
+  one repository contends for the same lock. `stack_record_faults` maps refused
+  record operations to the observability failure vocabulary callers record, and
+  holds the shared lock wrapper and Git-failure line extractor the store,
+  writes, and sweep use without importing one another. `stack_record_sweep` is
+  the two repository-wide operations, sweeping orphaned records and pruning
+  expired tombstones, each revalidating at its mutation boundary because the
+  list it classified is a claim about a moment another command can overtake. An
+  orphan sweep preserves a tip only when the record's recorded tip still
+  exists: after a plain `git branch -D` the branch configuration and recorded
+  tip are already gone, so sweeping the orphaned anchor clears it without
+  creating a tombstone. Not every orphan sweep preserves a tip, and a branch
+  recreated before its turn is reported as skipped rather than cleared.
 - `git_donkey.wheresat_policy` reads gate results into a verdict, and is pure:
   no Git, filesystem, network, or process. `may_establish()` owns the
   corroboration rule, and the module owns precedence — candidates at the

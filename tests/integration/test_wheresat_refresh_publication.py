@@ -23,11 +23,13 @@ from git_donkey import (
     stack_records,
     stack_store,
     stack_writes,
+    utc_clock,
     wheresat,
 )
-from tests.integration.wheresat_helpers import Status
+from tests.integration.wheresat_helpers import Status, WheresatRun, in_directory
 from tests.integration.wheresat_record_helpers import stored_record
 from tests.integration.wheresat_scenarios import PULL_REQUEST, squashed
+from tests.unit.test_stack_refresh_acknowledgement import _AppliedFailure
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -272,3 +274,105 @@ def test_annotation_lock_failure_keeps_successful_start_only_record(
         wheresat.WheresatOptions(parent=PULL_REQUEST, json=True), capsys
     )
     assert result.exit_code == Status.ESTABLISHED, result.envelope
+
+
+def _record_with_clock(
+    journey: Journey,
+    prior: stack_records.StackRecord,
+    capsys: pytest.CaptureFixture[str],
+    clock: cabc.Callable[[], dt.datetime] | None = None,
+) -> WheresatRun:
+    """Record through the command composition root and capture its safe output."""
+    capsys.readouterr()
+    with in_directory(journey.directory):
+        code = wheresat.run_git_wheresat(
+            wheresat.WheresatOptions(
+                parent=PULL_REQUEST, record=True, expected_old=prior.base, json=True
+            ),
+            dependencies=wheresat.WheresatDependencies(
+                github=journey.forge, clock=clock
+            ),
+        )
+    captured = capsys.readouterr()
+    return WheresatRun(code, captured.out, captured.err)
+
+
+def test_completion_warning_reaches_the_command_without_exception_details(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A committed record and safe warning survive a failing completion clock."""
+    journey, prior = _prepare_journey(tmp_path)
+    calls = 0
+
+    def clock() -> dt.datetime:
+        """Fail only the post-commit clock sample with a private diagnostic."""
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            diagnostic = "private-completion-clock-diagnostic"
+            raise RuntimeError(diagnostic)
+        return dt.datetime(2026, 9, 1, 10, tzinfo=dt.UTC)
+
+    result = _record_with_clock(journey, prior, capsys, clock)
+    warnings = typ.cast("list[str]", result.envelope["warnings"])
+    assert result.exit_code == Status.ESTABLISHED, result.envelope
+    assert warnings, "the completion outcome reaches the existing warnings path"
+    assert "committed" in warnings[0], warnings
+    assert "completion metadata" in warnings[0], warnings
+    assert "private-completion-clock-diagnostic" not in result.stdout + result.stderr, (
+        "clock exception details must not reach command output"
+    )
+    assert stored_record(journey.scenario).recorded_until is None, (
+        "the primary remains committed without annotation"
+    )
+
+
+def test_default_clock_is_bound_at_command_composition(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Composition supplies the named default to both observation reads."""
+    journey, prior = _prepare_journey(tmp_path)
+    observed = dt.datetime(2026, 9, 1, 10, tzinfo=dt.UTC)
+    monkeypatch.setattr(utc_clock, "utc_now", lambda: observed)
+    result = _record_with_clock(journey, prior, capsys)
+    assert result.exit_code == Status.ESTABLISHED, result.envelope
+    stored = stored_record(journey.scenario)
+    assert stored.recorded_at == observed, (
+        "the composition root supplied the start port"
+    )
+    assert stored.recorded_until == observed, "the same named port supplies completion"
+
+
+@pytest.mark.parametrize("verified", [False, True])
+def test_command_distinguishes_confirmed_and_unknown_primary_publication(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    verified: bool,
+) -> None:
+    """Command output distinguishes committed writes from uncertain publication."""
+    journey, prior = _prepare_journey(tmp_path)
+    with _AppliedFailure("error", not verified).install():
+        result = _record_with_clock(
+            journey,
+            prior,
+            capsys,
+            lambda: dt.datetime(2026, 9, 1, 10, tzinfo=dt.UTC),
+        )
+    if verified:
+        assert result.exit_code == Status.ESTABLISHED, result.envelope
+        warnings = typ.cast("list[str]", result.envelope["warnings"])
+        assert warnings, "confirmed publication supplies a safe warning"
+        assert "confirmed committed" in warnings[0], warnings
+    else:
+        assert result.exit_code == Status.UNUSABLE, result.envelope
+        assert "could not be verified" in str(result.envelope["error"]), result.envelope
+    assert "private probe diagnostic" not in result.stdout + result.stderr, (
+        "probe exceptions stay private"
+    )
+    assert stored_record(journey.scenario).recorded_until is None, (
+        "no committed record was rolled back"
+    )

@@ -1313,7 +1313,8 @@ transaction writes fields under an invalid marker, then publishes bound
 start-only evidence as the successful primary commit. A caller-supplied upper
 bound is discarded. Completion is sampled only after publication and annotated
 under the same lock, outside the rollback boundary. Normal clock and annotation
-failures report no error. Cancellation before commit attempts rollback, while
+failures return a safe warning while preserving the success status.
+Cancellation before a known incomplete commit attempts rollback, while
 cancellation after commit propagates without undoing the successful primary.
 
 `wheresat_facts` uses the pure `integration_time_outcome()` from
@@ -1330,3 +1331,17 @@ Released bare kinds remain readable. Unreleased delimiter-only extended forms
 are rejected. A failed primary publication leaves the marker malformed when
 repair cannot write configuration; failed annotation leaves a valid successful
 primary record.
+
+`StackRecordRefresher.refresh` preserves `None` for ordinary success and may
+return a static warning for a committed primary whose completion annotation is
+unavailable. `refresh_record` appends it to the existing warnings tuple. The
+return type permits existing writer implementations that return `None`.
+Warnings include no exception details. `stack_record_publication` probes a
+failed primary acknowledgement, preserving observed or unknown publication and
+rolling back only a known pending marker.
+
+The command composition root binds `utc_clock.utc_now` when the public clock
+dependency is omitted. `_PortFactories.clock` and the transaction's completion
+clock are explicit callables. Standalone Git writers bind that same named
+adapter when composing their transaction. Lower write helpers read only these
+ports and contain no wall-clock fallback.

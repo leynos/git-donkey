@@ -53,6 +53,7 @@ from git_donkey import (
     stack_record_sweep,
     stack_records,
     stack_store,
+    utc_clock,
 )
 
 if typ.TYPE_CHECKING:
@@ -270,7 +271,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         expected_old: str,
         *,
         expected_record: stack_records.StackRecord,
-    ) -> None:
+    ) -> str | None:
         """Update a record, requiring the anchor to still hold ``expected_old``.
 
         The anchor is written first, with Git's compare-and-swap enforcing the
@@ -288,15 +289,22 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         expected_record : stack_records.StackRecord
             Complete record observed by the caller before assessment.
 
+        Returns
+        -------
+        str | None
+            A safe post-commit warning, or ordinary success without a warning.
+
         Raises
         ------
+        stack_record_ports.StackRecordPublicationUncertainError
+            If final acknowledgement fails and publication cannot be verified.
         stack_record_ports.StackRecordConflictError
             If the record changed, the anchor differs from ``expected_old``,
             or the anchor cannot be written. Nothing has been written.
         stack_record_ports.StackRecordError
             If primary evidence cannot be published. Rollback is attempted.
-            Optional completion-clock or annotation failure leaves a successful
-            start-only record and reports no error.
+            Optional clock or annotation failure preserves primary success
+            and returns a safe warning.
         KeyboardInterrupt
             Before primary commit, after attempting rollback. After commit,
             cancellation propagates while preserving the successful record.
@@ -314,7 +322,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                     f"the stack record for {record.branch!r} changed during assessment"
                 )
                 raise stack_record_ports.StackRecordConflictError(message)
-            self._refresh_locked(record, values, expected_old=expected_old)
+            return self._refresh_locked(record, values, expected_old=expected_old)
 
     def _refresh_locked(
         self,
@@ -322,7 +330,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         values: cabc.Mapping[stack_record_git.RecordKey, str],
         *,
         expected_old: str,
-    ) -> None:
+    ) -> str | None:
         """Update ``record`` with the record lock already held."""
         transaction = stack_record_refresh.RefreshTransaction(
             capture=functools.partial(self._branch_config, record.branch),
@@ -334,9 +342,14 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             restore=lambda previous: self._undo_write(
                 record, expected_old=expected_old, previous=previous
             ),
-            completion_clock=self.refresh_clock,
+            read_current=functools.partial(
+                stack_store.GitStackRecordReader(self.repo).read, record.branch
+            ),
+            completion_clock=self.refresh_clock
+            if self.refresh_clock is not None
+            else utc_clock.utc_now,
         )
-        stack_record_refresh.refresh_locked(transaction, record, values)
+        return stack_record_refresh.refresh_locked(transaction, record, values)
 
     def sweep(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
         """Clear the records of branches that no longer exist.
@@ -423,17 +436,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         record: stack_records.StackRecord,
         values: cabc.Mapping[stack_record_git.RecordKey, str],
     ) -> None:
-        """Write selected configuration values and invalidate the cached listing.
-
-        Both primary refresh and completion metadata writes use this method.
-        The caller restores the anchor and configuration if a write fails.
-
-        Raises
-        ------
-        stack_record_ports.StackRecordError
-            If a value cannot be written, with Git's own explanation.
-
-        """
+        """Write selected values after invalidating the cached listing."""
         self._forget_config_entries()
         for key, value in values.items():
             try:

@@ -3,8 +3,9 @@
 The invalid marker guards identity field updates until one start-only evidence
 write publishes the successful primary record. That write is the point of no
 return. Completion is sampled afterwards and annotated under the held lock as
-best-effort metadata. Annotation errors never roll back the committed primary.
-Cancellation propagates after commit while preserving its successful record.
+best-effort metadata. Ordinary annotation errors return a safe warning without
+rolling back the committed primary. Cancellation propagates after commit while
+preserving its successful record.
 """
 
 from __future__ import annotations
@@ -17,9 +18,15 @@ import typing as typ
 from git import GitCommandError
 
 from git_donkey import stack_record_faults, stack_record_git, stack_record_ports
+from git_donkey.stack_record_publication import resolve_primary_failure
 
 if typ.TYPE_CHECKING:
     from git_donkey import stack_records
+
+
+_COMPLETION_UNAVAILABLE = (
+    "the refresh was committed but completion metadata could not be confirmed"
+)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -38,8 +45,10 @@ class RefreshTransaction:
         Write selected configuration values for the supplied record.
     restore : collections.abc.Callable
         Restore the captured configuration and expected anchor after failure.
-    completion_clock : collections.abc.Callable | None, optional
-        Read the UTC completion observation, defaulting to the host clock.
+    read_current : collections.abc.Callable
+        Fresh record read for checking uncertain publication under the held lock.
+    completion_clock : collections.abc.Callable
+        Explicit UTC completion clock bound at writer composition.
 
     """
 
@@ -52,14 +61,15 @@ class RefreshTransaction:
     restore: cabc.Callable[
         [cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]]], None
     ]
-    completion_clock: cabc.Callable[[], dt.datetime] | None = None
+    read_current: cabc.Callable[[], stack_records.RecordResult]
+    completion_clock: cabc.Callable[[], dt.datetime]
 
 
 def refresh_locked(
     writer: RefreshTransaction,
     record: stack_records.StackRecord,
     values: cabc.Mapping[stack_record_git.RecordKey, str],
-) -> None:
+) -> str | None:
     """Commit primary evidence, then optionally annotate its completion bound.
 
     Parameters
@@ -71,8 +81,15 @@ def refresh_locked(
     values : collections.abc.Mapping[RecordKey, str]
         Validated primary configuration values.
 
+    Returns
+    -------
+    str | None
+        Safe post-commit warning, or no warning on ordinary success.
+
     Raises
     ------
+    StackRecordPublicationUncertainError
+        If final acknowledgement fails and publication cannot be verified.
     StackRecordError
         If capturing prior state or publishing primary evidence fails.
         Pre-commit rollback is attempted before reporting the failure.
@@ -91,29 +108,33 @@ def refresh_locked(
             f"{stack_record_faults.git_failure(exc)}"
         )
         raise stack_record_ports.StackRecordError(message) from exc
+    publication_attempted = False
     try:
         writer.write_anchor()
         writer.mark_pending()
         primary = dict(values)
         evidence = primary.pop(stack_record_git.RecordKey.EVIDENCE)
         writer.write_values(record, primary)
+        publication_attempted = True
         writer.write_values(record, {stack_record_git.RecordKey.EVIDENCE: evidence})
     except stack_record_ports.StackRecordConflictError:
         raise
-    except (stack_record_ports.StackRecordError, KeyboardInterrupt):
+    except (stack_record_ports.StackRecordError, KeyboardInterrupt) as exc:
+        if publication_attempted:
+            return resolve_primary_failure(writer, record, previous, exc)
         writer.restore(previous)
         raise
 
-    _annotate_completion(writer, record)
+    return _annotate_completion(writer, record)
 
 
 def _annotate_completion(
     writer: RefreshTransaction,
     record: stack_records.StackRecord,
-) -> None:
+) -> str | None:
     """Best-effort annotation after the primary commit, without rollback."""
     if record.recorded_at is None:
-        return
+        return None
     try:
         end = _capture_completion(writer, record.recorded_at)
         completed = dataclasses.replace(record, recorded_until=end)
@@ -122,7 +143,8 @@ def _annotate_completion(
         ]
         writer.write_values(completed, {stack_record_git.RecordKey.EVIDENCE: value})
     except (stack_record_ports.StackRecordError, ValueError):
-        return
+        return _COMPLETION_UNAVAILABLE
+    return None
 
 
 def _capture_completion(
@@ -131,11 +153,7 @@ def _capture_completion(
 ) -> dt.datetime:
     """Require a successful UTC clock read before publishing a completion bound."""
     try:
-        end = (
-            writer.completion_clock()
-            if writer.completion_clock
-            else dt.datetime.now(dt.UTC)
-        )
+        end = writer.completion_clock()
         valid = end.utcoffset() == dt.timedelta(0) and end >= started
     except Exception as exc:
         message = f"cannot capture refresh completion: {exc}"

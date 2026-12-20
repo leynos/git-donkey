@@ -126,7 +126,13 @@ child tip. Stop old record-writing processes before upgrading. Concurrent old
 and new writers are unsupported. Released bare evidence kinds need no
 migration. Unreleased delimiter-only extended forms are rejected. A pending
 marker from an interrupted pre-commit write is malformed and requires
-inspection and repair. Clock or annotation failure after commit reports no
-error and preserves the successful start-only record. Cancellation after commit
-propagates without rollback. See
+inspection and repair. Clock or annotation failure after commit preserves
+primary success and adds a safe warning about the missing completion bound.
+Cancellation after commit propagates without rollback. See
 [publication](stack-records.md#concurrent-refresh-publication).
+
+A reported final-write error is checked against the stored primary. Confirmed
+publication returns success with a warning. Unknown publication is reported
+explicitly and requires inspection before retrying. Neither case rolls back a
+possibly committed record. Cancellation keeps its original exception and a safe
+note about the observed publication state.

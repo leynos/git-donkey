@@ -130,7 +130,10 @@ def test_optional_completion_failure_preserves_successful_primary(
         repo, refresh_clock=_completion_clock(repo, failure)
     )
     with _metadata_failure(failure):
-        writer.refresh(update, old.base, expected_record=old)
+        warning = writer.refresh(update, old.base, expected_record=old)
+    assert isinstance(warning, str), "optional metadata failure reaches the caller"
+    assert "committed" in warning, "the warning confirms the primary commit"
+    assert "completion metadata" in warning, "the warning names the missing observation"
     assert make_writer(repo).read(CHILD) == update, (
         "the committed start-only record survives"
     )

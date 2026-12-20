@@ -496,9 +496,10 @@ for the storage and rollback contract.
 The invalid marker remains published until the primary evidence write succeeds.
 That write is the successful commit point. Completion is sampled afterwards. An
 optional annotation or clock failure leaves a successful start-only record and
-cannot cause an error or rollback. Such a record cannot prove that integration
-followed refresh. Target inclusion remains independent evidence that
-integration already existed. Cancellation before commit attempts rollback.
-Cancellation afterwards preserves the successful record. See the
+returns a safe warning without changing the success status or rolling back.
+Such a record cannot prove that integration followed refresh. Target inclusion
+remains independent evidence that integration already existed. Cancellation
+before commit attempts rollback. Cancellation afterwards preserves the
+successful record. See the
 [publication contract](stack-records.md#concurrent-refresh-publication) for
 writer restrictions and reader identity validation.

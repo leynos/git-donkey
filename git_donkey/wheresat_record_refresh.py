@@ -68,7 +68,8 @@ def refresh_record(
     Returns
     -------
     tuple[str, ...]
-        One warning naming why nothing was recorded, or an empty tuple.
+        Warnings for an unwritten record or unavailable post-commit metadata,
+        or an empty tuple on ordinary success.
 
     Raises
     ------
@@ -78,13 +79,13 @@ def refresh_record(
     """
     match assessment:
         case wheresat_records.Established(support=support) if _attested(support):
-            _refresh(
+            warning = _refresh(
                 assessment,
                 expected,
                 context=context,
                 records_factory=records_factory,
             )
-            return ()
+            return (warning,) if warning is not None else ()
         case wheresat_records.Established():
             observe(_RECORD_OPERATION, "rejected")
             return (_UNATTESTED_TO_RECORD,)
@@ -99,7 +100,7 @@ def _refresh(
     *,
     context: wheresat_collect.CollectionContext,
     records_factory: cabc.Callable[[], stack_record_ports.StackRecordRefresher],
-) -> None:
+) -> str | None:
     """Write the established boundary into the branch's stack record."""
     branch = context.request.branch
     existing = _recorded(branch, context=context)
@@ -122,7 +123,7 @@ def _refresh(
         recorded_target=context.request.target,
         recorded_at=context.refresh_time,
     )
-    _write_record(record, expected_old, existing, records=records_factory())
+    return _write_record(record, expected_old, existing, records=records_factory())
 
 
 def _recorded(
@@ -187,12 +188,19 @@ def _write_record(
     existing: stack_records.StackRecord,
     *,
     records: stack_record_ports.StackRecordRefresher,
-) -> None:
+) -> str | None:
     """Write ``record`` through the injected record writer."""
     observe(_RECORD_OPERATION, "started")
     with observability.get_recorder().span(_RECORD_OPERATION):
         try:
-            records.refresh(record, expected_old, expected_record=existing)
+            warning = records.refresh(record, expected_old, expected_record=existing)
+        except stack_record_ports.StackRecordPublicationUncertainError as exc:
+            observe(_RECORD_OPERATION, "failure")
+            message = (
+                "the refresh publication outcome could not be verified. "
+                "Inspect the record before retrying"
+            )
+            raise WheresatUsageError(message) from exc
         except stack_record_ports.StackRecordConflictError as exc:
             observe(_RECORD_OPERATION, "failure", error_kind="stack_record_conflict")
             msg = f"the record for {record.branch!r} could not be refreshed: {exc}"
@@ -202,6 +210,7 @@ def _write_record(
             msg = f"the record for {record.branch!r} could not be written: {exc}"
             raise WheresatUsageError(msg) from exc
     observe(_RECORD_OPERATION, "success")
+    return warning
 
 
 def _attested(support: cabc.Sequence[wheresat_records.Establishing]) -> bool:

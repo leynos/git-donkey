@@ -41,8 +41,25 @@ class StackRecordRefresher(typ.Protocol):
         expected_old: str,
         *,
         expected_record: stack_records.StackRecord,
-    ) -> None:
-        """Update an existing record, requiring the observed record and anchor."""
+    ) -> str | None:
+        """Update a record and optionally report a committed metadata warning.
+
+        Parameters
+        ----------
+        record : stack_records.StackRecord
+            New primary record to publish.
+        expected_old : str
+            Anchor object identity the caller observed.
+        expected_record : stack_records.StackRecord
+            Complete record observed before assessment.
+
+        Returns
+        -------
+        str | None
+            A safe warning for committed publication or completion metadata,
+            or no warning on ordinary success.
+
+        """
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -157,3 +174,7 @@ class StackRecordReader(typ.Protocol):
             is not in the past, which is how Git reads an expression it cannot
             parse and is therefore a typo rather than a window.
         """
+
+
+class StackRecordPublicationUncertainError(StackRecordError):
+    """A failed acknowledgement whose primary publication could not be verified."""

@@ -83,6 +83,7 @@ from git_donkey import (
     stack_records,
     stack_store,
     stack_writes,
+    utc_clock,
     wheresat_checkout,
     wheresat_collect,
     wheresat_environment,
@@ -253,7 +254,7 @@ class _PortFactories:
     ref_reader: cabc.Callable[[Repo], WheresatRefReader]
     ref_writer: cabc.Callable[[Repo], WheresatRefWriter]
     record_writer: cabc.Callable[[Repo], stack_record_ports.StackRecordRefresher]
-    clock: cabc.Callable[[], dt.datetime] | None = None
+    clock: cabc.Callable[[], dt.datetime]
 
 
 def run_git_wheresat(
@@ -288,16 +289,19 @@ def run_git_wheresat(
 
     """
     selected = dependencies if dependencies is not None else WheresatDependencies()
+    observation_clock = (
+        selected.clock if selected.clock is not None else utc_clock.utc_now
+    )
     factories = _PortFactories(
         ref_reader=selected.ref_reader or wheresat_refs.GitWheresatRefReader,
         ref_writer=selected.ref_writer or wheresat_refs.GitWheresatRefWriter,
         record_writer=(
             selected.record_writer
             or functools.partial(
-                stack_writes.GitStackRecordWriter, refresh_clock=selected.clock
+                stack_writes.GitStackRecordWriter, refresh_clock=observation_clock
             )
         ),
-        clock=selected.clock,
+        clock=observation_clock,
     )
     try:
         result = _perform(options, selected, factories)

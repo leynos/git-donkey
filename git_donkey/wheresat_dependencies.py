@@ -56,7 +56,8 @@ class WheresatDependencies:
         ``None`` uses the Git-backed writer.
 
     clock : collections.abc.Callable[[], datetime.datetime] | None, optional
-        UTC refresh observation clock. Omitted, the write adapter reads UTC.
+        UTC refresh observation port. ``None`` selects the named production UTC
+        adapter at command composition without reading the clock yet.
 
     """
 
