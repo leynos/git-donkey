@@ -260,7 +260,7 @@ def test_a_head_the_ladder_recovered_is_left_to_the_rungs_that_read_refs(
     """
     repo = git_repo_helpers.seed_repo(tmp_path / "repo")
     branch = parent_pull_request().head_ref
-    repo.create_head(branch, repo.head.commit)
+    repo.git.branch("--create-reflog", branch, repo.head.commit.hexsha)
     head = _head(repo, ref=f"refs/heads/{branch}")
     context = _context(repo, parent=parent_pull_request(), head=head)
 

@@ -371,9 +371,12 @@ and after asking Git for the fork point. A mismatch or unreadable ref leaves
 this derived source unanswered. The original ref still selects the reflog. The
 Git adapter also compares the reflog commits, selectors and messages before and
 after the query. A changed or unreadable reflog leaves this source unanswered,
-including a target that moves away and back through ordinary Git updates.
-Independent edits that restore the exact reflog contents between observations
-remain outside this guarantee.
+including a target that moves away and back through ordinary Git updates. An
+absent reflog supplies no fork-point candidate because identical empty
+snapshots cannot establish consistency. Independent evidence may still
+establish a boundary; otherwise the uncorroborated candidate remains
+unresolved. Independent edits that restore the exact reflog contents between
+observations remain outside this guarantee.
 
 Gate 8 infers supersession from ancestry rather than integration timing. A
 stack record stores no integration time, so the gate treats a parent's landed

@@ -1,4 +1,20 @@
-"""Read fork-point evidence while detecting changes to its live reflog."""
+"""Read fork-point evidence while detecting changes to its live reflog.
+
+A live reflog can move during a query and supply a fork point from a different
+state than the pinned merge base. For issue #214, this adapter compares the
+upstream reflog before and after the query, raising ``WheresatGraphError`` if
+it changes. ``None`` means that an unchanged reflog supplies no fork point,
+or that no reflog exists to establish consistency across the query. A ref
+without a reflog can move away and back without leaving an observable trace.
+
+``wheresat_graph.GitWheresatGraph`` delegates its graph-port query here. The
+collector in ``wheresat_collect`` consumes the answer as corroborating evidence
+and brackets named-target queries with checks against the pinned target.
+Tombstone refs keep their own identity. This module depends on
+``wheresat_errors`` for failures, ``wheresat_git_failures`` for Git diagnostics,
+and ``wheresat_shallowness`` to refuse incomplete history. Pure policy and
+domain-error modules must use the graph port without importing this adapter.
+"""
 
 from __future__ import annotations
 
@@ -34,7 +50,7 @@ def fork_point(
     Returns
     -------
     str | None
-        Fork-point commit, or ``None`` when the stable reflog supplies none.
+        Fork-point commit, or ``None`` when the reflog is absent or supplies none.
 
     Raises
     ------
@@ -65,7 +81,7 @@ def fork_point(
         reported = failure_line(stderr, status)
         msg = f"cannot find the fork point of {head} and {upstream}: {reported}"
         raise WheresatGraphError(msg)
-    if status == GIT_ANSWERED_NO:
+    if status == GIT_ANSWERED_NO or not before:
         return None
     return str(output).strip()
 
