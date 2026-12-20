@@ -388,27 +388,48 @@ def _tree_answers(
     if fault is not None:
         return _TreeAnswers(twins={}, faults=(fault,))
 
-    repeats_landing = _landing_comparison(context, replay.landing)
+    comparison = _TreeComparison(
+        context, tree, trees, _landing_comparison(context, replay.landing)
+    )
     twins: dict[str, tuple[str, ...]] = {}
     faults: list[Fault] = []
     for boundary, tier in _tiered_commits(evidence):
         key = range_key(boundary, context.request.child_tip)
         if key not in replay.contents:
             continue
-        compared, fault = _twins(context, tree, replay.contents[key].commits, trees)
-        if (
-            compared
-            and replay.ancestry.answers.get((boundary, context.request.child_tip))
-            is Ancestry.ANCESTOR
-        ):
-            inherited, fault = _tree_of(context, boundary, trees)
-            if inherited == tree:
-                compared, fault = _reapplications(compared, repeats_landing)
+        compared, fault = comparison.for_range(boundary, replay)
         if fault is not None:
             faults.append(dataclasses.replace(fault, tier=tier))
         else:
             twins[key] = compared
     return _TreeAnswers(twins=twins, faults=tuple(faults))
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _TreeComparison:
+    """The landed tree and answers shared across one run's nested ranges."""
+
+    context: CollectionContext
+    tree: str
+    trees: dict[str, str]
+    repeats: cabc.Callable[[str], tuple[bool, Fault | None]]
+
+    def for_range(
+        self, boundary: str, replay: _ReplayEvidence
+    ) -> tuple[tuple[str, ...], Fault | None]:
+        """Retain a match unless the child demonstrably inherited its content."""
+        tip = self.context.request.child_tip
+        listed = replay.contents[range_key(boundary, tip)]
+        matches, fault = _twins(self.context, self.tree, listed.commits, self.trees)
+        if (
+            not matches
+            or replay.ancestry.answers.get((boundary, tip)) is not Ancestry.ANCESTOR
+        ):
+            return matches, fault
+        inherited, fault = _tree_of(self.context, boundary, self.trees)
+        if inherited != self.tree:
+            return matches, fault
+        return _reapplications(matches, self.repeats)
 
 
 def _landing_comparison(
