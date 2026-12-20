@@ -41,6 +41,7 @@ from tests.integration.wheresat_helpers import (
     run_wheresat_in,
     stacked_child,
 )
+from tests.integration.wheresat_record_helpers import stored_record
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -56,7 +57,6 @@ pytestmark = [
 
 
 _RECORDED_FROM: typ.Final = stack_record_git.RecordKey.RECORDED_FROM.value
-_EVIDENCE: typ.Final = stack_record_git.RecordKey.EVIDENCE.value
 _PARENT: typ.Final = stack_record_git.RecordKey.PARENT.value
 
 _NOTHING_TO_RECORD: typ.Final = (
@@ -314,7 +314,7 @@ def the_record_names_the_refresh(scenario: RecordScenario) -> None:
     the command against a checkout, and it is read back as attested evidence, so
     naming the wrong kind would either overstate the record or lose its weight.
     """
-    written = _values(scenario)[_EVIDENCE].partition("@")[0]
+    written = stored_record(scenario.checkout).evidence
 
     assert written == stack_records.EVIDENCE_REFRESHED, (
         f"expected the refresh to record the evidence kind "

@@ -9,6 +9,7 @@ or unknown provider metadata. This module reads no clock and performs no I/O.
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 
 def parse_utc_observation(value: str | None) -> dt.datetime | None:
@@ -32,7 +33,9 @@ def parse_utc_observation(value: str | None) -> dt.datetime | None:
     True
 
     """
-    if value is None:
+    # CPython can normalize a nonzero fractional offset to UTC when its
+    # whole seconds are zero. Check the original zone before trusting it.
+    if value is None or not re.search(r"(?:Z|[+-]00(?::?00){0,2}(?:[.,]0+)?)\Z", value):
         return None
     try:
         observed = dt.datetime.fromisoformat(value)

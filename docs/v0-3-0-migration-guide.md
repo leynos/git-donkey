@@ -138,3 +138,8 @@ publication returns success with a warning. Unknown publication is reported
 explicitly and requires inspection before retrying. Neither case rolls back a
 possibly committed record. Cancellation keeps its original exception and a safe
 note about the observed publication state.
+
+Failed writes now report incomplete rollback explicitly while retaining the
+primary error. If the diagnostic says `Rollback incomplete`, inspect the stack
+record before retrying. This adds operator guidance and bounded telemetry,
+without changing the command's failure status or successful publication rules.

@@ -482,3 +482,29 @@ leaves possible publication untouched. Recovery outcomes use the bounded
 `rejected` for a pending marker and `unverified` for an unreadable or cancelled
 probe. Its span times the lock-held read without exposing branch names, object
 identities, paths or diagnostics.
+
+### Restoration outcomes
+
+`restore_configuration()` and the Git writer's `_undo_write()` return a boolean
+restoration outcome. It is true only when the anchor and every required
+configuration step complete. An anchor refusal, an unwritable invalid marker,
+or any failed unset or add makes the result false. Evidence stays unpublished
+when an earlier restoration step failed. An unavailable marker stops further
+configuration edits after the anchor repair was attempted.
+
+Create and refresh consume that result without replacing the original write
+failure. `StackRecordError.restoration_complete` is `None` when no rollback ran,
+`True` after complete restoration and `False` after incomplete restoration.
+The original exception object, arguments and cause remain intact. Incomplete
+restoration adds static inspection guidance to its rendering and exception
+notes. `KeyboardInterrupt` retains its identity and gets the same static note.
+A new interruption during repair still propagates. These outcomes describe
+completion of the repair steps, not an independent verification against writers
+that ignore the lock.
+
+The `stack_record_restore` observation reports `success` or `failure`, with
+`stack_record_rollback_incomplete` for incomplete repair. No repair diagnostic,
+branch, path or object identity enters the observation. The primary operation
+still fails; rollback never converts a failed write to success or changes a
+successfully committed write. Operators must inspect an incomplete repair
+before retrying, including when its unchanged fields happen to remain readable.

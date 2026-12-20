@@ -4,22 +4,42 @@ Fresh record and marker reads distinguish committed, incomplete and unknown
 outcomes under the writer's existing lock. Only a known incomplete publication
 may be rolled back. Ordinary unavailable probes retain the original failure.
 Cancellation during a probe propagates without rollback. Confirmed publication
-after a reported Git error produces a safe warning. Recovery records only fixed
-outcome labels and times its read through the existing observability adapter.
+after a reported Git error produces a safe warning. The narrow recovery port
+exposes only capture, read and restore operations. The existing failure adapter
+observes the read separately; incomplete restoration remains visible on the
+original error instead of being discarded by recovery policy.
 """
 
 from __future__ import annotations
 
+import functools
 import typing as typ
 
-from git_donkey import observability, stack_record_git, stack_record_ports
+from git import GitCommandError
+
+from git_donkey import stack_record_faults, stack_record_git, stack_record_ports
 from git_donkey.stack_record_evidence import REFRESH_IN_PROGRESS
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from git_donkey import stack_records
-    from git_donkey.stack_record_refresh import RefreshTransaction
+
+
+class RecordRecovery(typ.Protocol):
+    """Read and restore an attempted publication without publishing new records."""
+
+    def capture(self) -> cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]]:
+        """Read the current raw record configuration."""
+
+    def read_current(self) -> stack_records.RecordResult:
+        """Read the current record with no stale configuration listing."""
+
+    def restore(
+        self, previous: cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]], /
+    ) -> bool:
+        """Restore captured state and report whether every step completed."""
+
 
 _PUBLICATION_CONFIRMED = (
     "the primary refresh was confirmed committed after a write error. "
@@ -32,7 +52,7 @@ _PUBLICATION_UNKNOWN = (
 
 
 def resolve_primary_failure(
-    writer: RefreshTransaction,
+    writer: RecordRecovery,
     record: stack_records.StackRecord,
     previous: cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]],
     failure: stack_record_ports.StackRecordError | KeyboardInterrupt,
@@ -41,7 +61,7 @@ def resolve_primary_failure(
 
     Parameters
     ----------
-    writer : RefreshTransaction
+    writer : RecordRecovery
         Bound writer operations with the record lock held.
     record : StackRecord
         Expected primary record with no completion annotation.
@@ -66,9 +86,12 @@ def resolve_primary_failure(
         interruption of the probe, which propagates without rollback.
 
     """
-    state = _observed_publication_state(writer, record)
+    state = stack_record_faults.observe_publication_probe(
+        functools.partial(_publication_state, writer, record)
+    )
     if state is False:
-        writer.restore(previous)
+        restored = writer.restore(previous)
+        stack_record_faults.report_restoration(failure, complete=restored)
         raise failure
     if isinstance(failure, KeyboardInterrupt):
         failure.add_note(
@@ -82,22 +105,8 @@ def resolve_primary_failure(
     ) from failure
 
 
-def _observed_publication_state(
-    writer: RefreshTransaction, record: stack_records.StackRecord
-) -> bool | None:
-    """Time the probe and observe its bounded result without consuming cancellation."""
-    try:
-        with observability.get_recorder().span("stack_record_recovery"):
-            state = _publication_state(writer, record)
-    except KeyboardInterrupt:
-        _observe_recovery(state=None)
-        raise
-    _observe_recovery(state=state)
-    return state
-
-
 def _publication_state(
-    writer: RefreshTransaction,
+    writer: RecordRecovery,
     record: stack_records.StackRecord,
 ) -> bool | None:
     """Distinguish a committed primary, pending marker and unknown probe result."""
@@ -107,22 +116,6 @@ def _publication_state(
         fields = stack_record_git.record_fields(writer.capture())
         if fields.evidence == REFRESH_IN_PROGRESS:
             return False
-    except Exception:  # ruff: ignore[blind-except] - preserve the original write failure
+    except (stack_record_ports.StackRecordError, GitCommandError, ValueError):
         return None
     return None
-
-
-def _observe_recovery(*, state: bool | None) -> None:
-    """Record only the bounded acknowledgement state, without repository values."""
-    outcomes: dict[bool | None, observability.Outcome] = {
-        True: "success",
-        False: "rejected",
-        None: "unverified",
-    }
-    observability.get_recorder().record(
-        observability.Observation(
-            operation="stack_record_recovery",
-            outcome=outcomes[state],
-            error_kind="stack_record_publication_unverified" if state is None else None,
-        )
-    )

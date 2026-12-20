@@ -702,7 +702,9 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   annotation. `stack_writes` calls it under the record lock. Primary evidence
   commits the record before completion is sampled. Only pre-commit failures
   attempt rollback. Annotation failures preserve success and return a warning.
-  `stack_record_publication` probes failed acknowledgement under the same lock.
+  `stack_record_publication` probes failed acknowledgement under the same lock
+  through the narrow `RecordRecovery` capability. `stack_record_faults` owns
+  the separate observation wrapper and reports explicit restoration outcomes.
   Confirmed commits are preserved and unknown outcomes are left for inspection.
   The command composition root and standalone Git writer bind the named host
   UTC adapter in `utc_clock` to explicit callable ports. The shared

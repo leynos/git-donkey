@@ -37,7 +37,6 @@ from its own reflog.
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import functools
 import typing as typ
@@ -257,13 +256,21 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                 self._retire_tombstone(record.branch, record.base, old_tip)
         except stack_record_ports.StackRecordConflictError:
             raise
-        except (stack_record_ports.StackRecordError, KeyboardInterrupt):
-            self._undo_write(record, expected_old="", previous={})
-            if old_tip is not None:
-                # Restore the tombstone only if no writer has replaced it.
-                with contextlib.suppress(stack_record_ports.StackRecordError):
-                    self._preserve_tip(record.branch, old_tip, expected_old="")
+        except (stack_record_ports.StackRecordError, KeyboardInterrupt) as exc:
+            restored = self._undo_write(record, expected_old="", previous={})
+            restored = self._restore_tombstone(record.branch, old_tip) and restored
+            stack_record_faults.report_restoration(exc, complete=restored)
             raise
+
+    def _restore_tombstone(self, branch: str, tip: str | None) -> bool:
+        """Restore a retired tombstone only if no writer has replaced it."""
+        if tip is None:
+            return True
+        try:
+            self._preserve_tip(branch, tip, expected_old="")
+        except stack_record_ports.StackRecordError:
+            return False
+        return True
 
     def refresh(
         self,
@@ -474,26 +481,10 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         *,
         expected_old: str,
         previous: cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]],
-    ) -> None:
-        """Put a branch's record back as a write that then failed found it.
-
-        Restore the anchor by compare-and-swap before marking configuration
-        invalid. An unwritable marker stops configuration edits. Evidence is
-        restored last, after every preceding step succeeds.
-
-        Parameters
-        ----------
-        record : stack_records.StackRecord
-            The record the failed write was writing.
-        expected_old : str
-            The anchor value the failed write required, which is the value the
-            anchor held before it.
-        previous : cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]]
-            The record's configuration before the failed write, keyed without
-            the ``branch.<name>.`` prefix. Repeated values are restored in
-            order.
-
-        """
+    ) -> bool:
+        """Restore prior state and report whether every repair step completed."""
+        # Restore the anchor first even if configuration is unwritable, then
+        # publish the guard before editing fields. Evidence is restored last.
         restored = True
         ref = stack_record_git.base_ref_path(record.branch)
         try:
@@ -506,8 +497,8 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         try:
             self._invalidate_record(record.branch)
         except stack_record_ports.StackRecordError:
-            return
-        stack_record_refresh.restore_configuration(
+            return False
+        return stack_record_refresh.restore_configuration(
             previous,
             unset=lambda key: self._unset_configuration(
                 f"branch.{record.branch}.{key}"

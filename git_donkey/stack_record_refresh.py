@@ -5,7 +5,9 @@ write publishes the successful primary record. That write is the point of no
 return. Completion is sampled afterwards and annotated under the held lock as
 best-effort metadata. Ordinary annotation errors return a safe warning without
 rolling back the committed primary. Cancellation propagates after commit while
-preserving its successful record.
+preserving its successful record. Before commit, an explicit restoration
+outcome reaches the original failure and bounded recorder rather than being
+discarded inside repair helpers.
 """
 
 from __future__ import annotations
@@ -44,7 +46,7 @@ class RefreshTransaction:
     write_values : collections.abc.Callable
         Write selected configuration values for the supplied record.
     restore : collections.abc.Callable
-        Restore the captured configuration and expected anchor after failure.
+        Restore captured state and report whether every step completed.
     read_current : collections.abc.Callable
         Fresh record read for checking uncertain publication under the held lock.
     completion_clock : collections.abc.Callable
@@ -59,7 +61,7 @@ class RefreshTransaction:
         [stack_records.StackRecord, cabc.Mapping[stack_record_git.RecordKey, str]], None
     ]
     restore: cabc.Callable[
-        [cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]]], None
+        [cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]]], bool
     ]
     read_current: cabc.Callable[[], stack_records.RecordResult]
     completion_clock: cabc.Callable[[], dt.datetime]
@@ -122,7 +124,8 @@ def refresh_locked(
     except (stack_record_ports.StackRecordError, KeyboardInterrupt) as exc:
         if publication_attempted:
             return resolve_primary_failure(writer, record, previous, exc)
-        writer.restore(previous)
+        restored = writer.restore(previous)
+        stack_record_faults.report_restoration(exc, complete=restored)
         raise
 
     return _annotate_completion(writer, record)
@@ -170,7 +173,7 @@ def restore_configuration(
     unset: cabc.Callable[[str], None],
     add: cabc.Callable[[str, str], None],
     can_publish: bool,
-) -> None:
+) -> bool:
     """Restore captured fields while keeping failures visibly malformed.
 
     Parameters
@@ -184,6 +187,12 @@ def restore_configuration(
     can_publish : bool
         Whether restoration of the anchor succeeded.
 
+    Returns
+    -------
+    bool
+        Whether the anchor and every configuration restoration step succeeded.
+        False leaves evidence unpublished after an incomplete restoration.
+
     """
     configured: dict[str, tuple[str, ...]] = {}
     entries = previous.items() if isinstance(previous, cabc.Mapping) else previous
@@ -194,6 +203,7 @@ def restore_configuration(
             break
         restored = _restore_key(key.value, configured.get(key.value, ()), unset, add)
         can_publish = restored and can_publish
+    return can_publish
 
 
 def _restore_key(
@@ -211,6 +221,6 @@ def _restore_key(
     for value in values:
         try:
             add(key, value)
-        except GitCommandError:
+        except (GitCommandError, stack_record_ports.StackRecordError):
             restored = False
     return restored

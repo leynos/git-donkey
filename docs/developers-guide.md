@@ -1377,3 +1377,30 @@ judge the assembled facts. The command's `evidence_collection` span covers all
 collection, including this optional query. Recovery and collection spans carry
 only fixed operation names and durations. No branch names, paths, commit
 identities, timestamps or exception messages become observation labels.
+
+### Stack-record restoration results
+
+The adapter's `restore_configuration()` and `_undo_write()` return a boolean
+covering every attempted anchor, marker and configuration restoration step.
+Both create and refresh consume it. A create also accounts for restoration of a
+tombstone retired by that attempt. The original error remains the raised object
+with its arguments and cause. `StackRecordError.restoration_complete` exposes
+complete, incomplete or unattempted repair; incomplete repair adds a static
+note and rendering suffix. Cancellation keeps its original exception and the
+static note. Successful writes and command exit statuses are unchanged.
+
+`RecordRecovery` is a purpose-shaped internal protocol with capture, fresh read
+and restore operations. Publication recovery receives that capability rather
+than the full `RefreshTransaction` write and clock surface. The transaction
+still coordinates one commit boundary; no second command hierarchy is needed.
+Its restore callback now requires an explicit boolean result. Expected probe
+read failures remain unknown, while unexpected implementation errors and
+cancellation propagate without optimistic rollback.
+
+`stack_record_faults` owns the bounded recovery observation wrapper separately
+from publication recovery policy. It also maps incomplete restoration to
+`stack_record_rollback_incomplete`. The `stack_record_restore` operation
+records success or failure, and the command's write observation preserves that
+error kind. Exception details and record identities are never observation
+attributes. See [restoration outcomes](stack-records.md#restoration-outcomes)
+for the operator contract and the conservative meaning of an incomplete result.

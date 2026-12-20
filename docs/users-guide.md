@@ -1054,6 +1054,11 @@ outcome requires inspecting the record before retrying. Interrupts retain the
 successful primary when commit is confirmed and leave unknown outcomes
 untouched. Warnings omit underlying exception diagnostics.
 
+A failed write that also reports `Rollback incomplete` retains the primary
+failure and adds guidance to inspect the stack record before retrying. The
+attempted repair could not complete every step, so the record's state needs
+inspection even if some original fields remain readable.
+
 ## git donkey-template
 
 Display and create the template directory for the current repository. Template

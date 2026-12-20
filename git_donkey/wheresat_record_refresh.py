@@ -13,6 +13,7 @@ import typing as typ
 
 from git_donkey import (
     observability,
+    stack_record_faults,
     stack_record_ports,
     stack_records,
     wheresat_collect,
@@ -210,7 +211,11 @@ def _write_record(
             msg = f"the record for {record.branch!r} could not be refreshed: {exc}"
             raise WheresatUsageError(msg) from exc
         except (stack_record_ports.StackRecordError, ValueError) as exc:
-            observe(_RECORD_OPERATION, "failure")
+            observe(
+                _RECORD_OPERATION,
+                "failure",
+                error_kind=stack_record_faults.refusal_kind(exc),
+            )
             msg = f"the record for {record.branch!r} could not be written: {exc}"
             raise WheresatUsageError(msg) from exc
     observe(

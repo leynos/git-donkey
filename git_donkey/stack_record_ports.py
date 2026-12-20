@@ -98,8 +98,32 @@ class StackRecordClock(typ.Protocol):
         """Return the instant ``expire`` names, in seconds since the epoch."""
 
 
+INCOMPLETE_ROLLBACK_NOTE = (
+    "Rollback incomplete. Inspect the stack record before retrying."
+)
+"""Static operator guidance when a failed write cannot restore every step."""
+
+
 class StackRecordError(RuntimeError):
-    """A stack record could not be read or written as the caller required."""
+    """A stack record could not be read or written as the caller required.
+
+    Attributes
+    ----------
+    restoration_complete : bool | None
+        Whether attempted rollback completed, or none when no rollback ran.
+        Incomplete rollback adds static guidance without replacing the original
+        exception object, arguments or cause.
+
+    """
+
+    restoration_complete: bool | None = None
+
+    def __str__(self) -> str:
+        """Render the original failure and any incomplete-rollback guidance."""
+        original = super().__str__()
+        if self.restoration_complete is False:
+            return f"{original}. {INCOMPLETE_ROLLBACK_NOTE}"
+        return original
 
 
 class StackRecordConflictError(StackRecordError):

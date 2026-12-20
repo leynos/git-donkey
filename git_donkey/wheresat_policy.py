@@ -472,6 +472,11 @@ def _candidate_reason(checked: _Checked) -> str:
             f"{commit} was demoted by {_gate_summary(checked.gates)}, leaving "
             "derived evidence that needs a source of another kind"
         )
+    if isinstance(support, AttestedCandidate):
+        return (
+            f"{commit} has sufficient attested evidence, but an unresolved rival "
+            "prevents selection"
+        )
     return (
         f"{commit} rests on one source of derived evidence, {support.kind.value}, "
         "which needs a source of another kind"

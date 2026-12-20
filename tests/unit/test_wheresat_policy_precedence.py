@@ -190,6 +190,13 @@ def test_pending_record_only_allows_independent_agreement(
     assessment = assessment_of(case)
     expected = Established if rival == OLD_BASE else Indeterminate
     assert isinstance(assessment, expected), assessment
+    if isinstance(assessment, Indeterminate):
+        cleared = next(
+            reason for reason in assessment.reasons if reason.startswith(short(rival))
+        )
+        assert "attested" in cleared, cleared
+        assert "rival" in cleared, cleared
+        assert "derived" not in cleared, cleared
 
 
 @pytest.mark.parametrize("corroborated", [False, True])
