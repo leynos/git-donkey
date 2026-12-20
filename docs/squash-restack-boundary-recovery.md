@@ -190,7 +190,11 @@ boundary under evaluation.
    already held that tree. In that case the collector compares the commit's
    first-parent path changes with the landing. Repeating an exact
    before-and-after change on any landed path still fails. A temporary edit
-   followed by restoration alone does not. A missing tree or diff leaves the
+   followed by restoration alone does not. The collector also reuses the
+   bounded prefix path states to detect a return to a landed path's
+   pre-integration state before reaching the landed tree. Recreating the landed
+   file in several commits remains unsafe. Missing prefix evidence leaves that
+   restoration comparison unanswered. A missing tree or diff leaves the
    comparison unanswered. The collector reads at most one additional diff per
    distinct matching change, shared across ranges. The prefix check answers a
    range that inherits the old parent's work beside its own — say an inherited

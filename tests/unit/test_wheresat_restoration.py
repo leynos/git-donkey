@@ -15,6 +15,7 @@ from git_donkey import (
     wheresat_facts,
     wheresat_gates,
     wheresat_graph,
+    wheresat_records,
 )
 from git_donkey.wheresat_errors import WheresatGraphError
 from git_donkey.wheresat_records import BoundaryRequest, GateOutcome, range_key
@@ -29,6 +30,7 @@ from tests.unit.test_wheresat_facts import (
     _fault_text,
     _gate_seven,
     _squashed_parent,
+    _SquashedParent,
 )
 from tests.unit.wheresat_helpers import DEFAULT_WINDOW
 
@@ -104,33 +106,45 @@ def test_a_boundary_outside_child_history_cannot_clear_a_tree_match(
 
 @settings(max_examples=12, deadline=None)
 @given(st.lists(st.sampled_from(["edit", "restore", "delete"]), min_size=1, max_size=5))
-def test_generated_child_histories_keep_exact_reapplications(
+def test_generated_child_histories_keep_reapplications(
     actions: list[str],
 ) -> None:
-    """The tree clause agrees with independently observed first-parent diffs."""
+    """A reset followed by landed content remains unsafe across generated histories."""
     import tempfile
     from pathlib import Path
 
     with tempfile.TemporaryDirectory() as directory:
         shape = _squashed_parent(Path(directory))
         expected = []
+        reset = False
         exists = True
         content = _PARENT_WORK
         for index, action in enumerate(actions):
-            path = shape.root / _PARENT_FILE
             previous = (exists, content)
-            exists, content = _apply_action(path, action)
+            exists, content = _apply_action(shape.root / _PARENT_FILE, action)
             shape.repo.git.add("-A")
             shape.repo.git.commit("--allow-empty", "-m", f"Child action {index}")
-            if (not previous[0], exists, content) == (True, True, _PARENT_WORK):
+            reset = reset or not exists
+            current = (exists, content)
+            if (reset, previous != current, current) == (
+                True,
+                True,
+                (True, _PARENT_WORK),
+            ):
                 expected.append(shape.repo.head.commit.hexsha)
-        tip = git_repo_helpers.advance(shape.repo, message="Final child commit")
-        facts = _facts(shape, candidate=shape.boundary, child_tip=tip)
-        assert facts.landed_twins[range_key(shape.boundary, tip)] == tuple(expected), (
-            facts
+        tip = git_repo_helpers.commit_file(
+            shape.repo, shape.root / "extra.txt", "child", "Final child commit"
         )
+        facts = _facts(shape, candidate=shape.boundary, child_tip=tip)
+        assert bool(facts.landed_twins[range_key(shape.boundary, tip)]) == bool(
+            expected
+        ), facts
         tree = wheresat_gates._tree_clause(shape.boundary, tip, facts)
         assert (tree.outcome is GateOutcome.FAILED) == bool(expected), tree
+        tree = _gate_seven(shape, tip, facts)
+        assert tree.outcome is (
+            GateOutcome.FAILED if expected else GateOutcome.PASSED
+        ), tree
 
 
 def test_repeated_matching_commit_comparisons_agree(tmp_path: Path) -> None:
@@ -203,3 +217,112 @@ def test_tree_matches_require_proven_inherited_content(
 
     assert restored in facts.landed_twins[range_key(shape.boundary, tip)], facts
     assert _gate_seven(shape, tip, facts).outcome is not GateOutcome.PASSED, facts
+
+
+@pytest.mark.parametrize("window", [1, DEFAULT_WINDOW])
+def test_a_split_reapplication_cannot_clear_the_tree_clause(
+    tmp_path: Path, window: int
+) -> None:
+    """Recreating the landed file across two commits still repeats the landing."""
+    shape = _squashed_parent(tmp_path)
+    shape.repo.git.rm(_PARENT_FILE)
+    shape.repo.git.commit("-m", "Delete inherited path")
+    git_repo_helpers.commit_file(
+        shape.repo, shape.root / _PARENT_FILE, "partial", "Partial addition"
+    )
+    completed = git_repo_helpers.commit_file(
+        shape.repo, shape.root / _PARENT_FILE, _PARENT_WORK, "Complete addition"
+    )
+    tip = git_repo_helpers.commit_file(
+        shape.repo, shape.root / "extra.txt", "child", "Child work"
+    )
+    collected = _collected(
+        shape, candidate=shape.boundary, child_tip=tip, window=window
+    )
+    facts = collected.facts
+    if window == 1:
+        assert range_key(shape.boundary, tip) not in facts.landed_twins, facts
+        assert any(
+            "restoration prefix changes unavailable" in _fault_text(one)
+            for one in collected.faults
+        ), collected
+    else:
+        assert completed in facts.landed_twins[range_key(shape.boundary, tip)], facts
+    assert _gate_seven(shape, tip, facts).outcome is not GateOutcome.PASSED, facts
+
+
+def test_cache_shares_first_parent_diffs_across_nested_ranges(tmp_path: Path) -> None:
+    """Two replay ranges inspect their shared matching commit only once."""
+    shape = _squashed_parent(tmp_path)
+    second = git_repo_helpers.advance(shape.repo, message="Second boundary")
+    shape.repo.git.rm(_PARENT_FILE)
+    shape.repo.git.commit("-m", "Delete inherited path")
+    restored = git_repo_helpers.commit_file(
+        shape.repo, shape.root / _PARENT_FILE, _PARENT_WORK, "Restore"
+    )
+    tip = git_repo_helpers.commit_file(
+        shape.repo, shape.root / "extra.txt", "child", "Child work"
+    )
+    calls: list[tuple[str, str]] = []
+
+    class CountFirstParent(wheresat_graph.GitWheresatGraph):
+        """Observe diff reads while Git supplies every answer."""
+
+        def changed_paths(self, base: str, tip: str) -> cabc.Mapping[str, PathChange]:
+            """Record the operands of each actual diff read."""
+            calls.append((base, tip))
+            return super().changed_paths(base, tip)
+
+    _compare_nested_ranges(
+        shape, (shape.boundary, second), tip, CountFirstParent(shape.repo)
+    )
+    assert calls.count((f"{restored}^", restored)) == 1, calls
+
+
+def _compare_nested_ranges(
+    shape: _SquashedParent,
+    boundaries: tuple[str, str],
+    tip: str,
+    graph: wheresat_ports.WheresatGraph,
+) -> None:
+    """Exercise the shared comparison cache through two real replay ranges."""
+    context = wheresat_collect.CollectionContext(
+        request=BoundaryRequest(
+            branch=_CHILD,
+            child_tip=tip,
+            target=shape.target,
+            parent=None,
+            deep=False,
+            heuristic_window=DEFAULT_WINDOW,
+            offline=False,
+        ),
+        target_ref=None,
+        parent=None,
+        graph=graph,
+        records=stack_store.GitStackRecordReader(shape.repo),
+    )
+    landing = graph.changed_paths(f"{shape.landed}^", shape.landed)
+    comparison = wheresat_facts._TreeComparison(
+        context,
+        graph.tree_of(shape.landed),
+        {},
+        wheresat_facts._landing_comparison(context, landing),
+    )
+    replay = wheresat_facts._ReplayEvidence(
+        {
+            range_key(boundary, tip): wheresat_records.CommitRange(
+                graph.commits_in_range(boundary, tip)
+            )
+            for boundary in boundaries
+        },
+        landing,
+        wheresat_facts._AncestryAnswers({
+            (boundary, tip): wheresat_records.Ancestry.ANCESTOR
+            for boundary in boundaries
+        }),
+        {},
+    )
+    for boundary in boundaries:
+        matches, fault = comparison.for_range(boundary, replay)
+        assert matches, "each range must retain its shared exact reapplication"
+        assert fault is None, fault

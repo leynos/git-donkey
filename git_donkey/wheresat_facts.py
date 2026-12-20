@@ -153,7 +153,9 @@ def assemble_facts(
     trees = _tree_answers(
         context,
         evidence,
-        _ReplayEvidence(ranges.contents, patches.landed_changes, ancestry),
+        _ReplayEvidence(
+            ranges.contents, patches.landed_changes, ancestry, patches.prefix_changes
+        ),
     )
     merges = _merge_answers(context, evidence)
     return CollectedFacts(
@@ -339,6 +341,7 @@ class _ReplayEvidence:
     contents: cabc.Mapping[str, CommitRange]
     landing: cabc.Mapping[str, PathChange] | None
     ancestry: _AncestryAnswers
+    prefixes: cabc.Mapping[str, tuple[cabc.Mapping[str, PathChange], ...]]
 
 
 def _tree_answers(
@@ -429,7 +432,38 @@ class _TreeComparison:
         inherited, fault = _tree_of(self.context, boundary, self.trees)
         if inherited != self.tree:
             return matches, fault
-        return _reapplications(matches, self.repeats)
+        repeated, fault = _reapplications(matches, self.repeats)
+        if repeated or fault is not None:
+            return repeated, fault
+        return _split_reapplications(replay, range_key(boundary, tip), matches)
+
+
+def _split_reapplications(
+    replay: _ReplayEvidence, key: str, matches: tuple[str, ...]
+) -> tuple[tuple[str, ...], Fault | None]:
+    """Keep matches reached after a prefix reset a landed path to its old state."""
+    prefixes = replay.prefixes.get(key)
+    commits = replay.contents[key].commits
+    if prefixes is None or len(prefixes) != len(commits):
+        return (), Fault("restoration prefix changes unavailable", "graph_read_failed")
+    reset = False
+    found: set[str] = set()
+    for commit, changes in zip(commits, prefixes, strict=True):
+        reset = reset or _resets_landing(changes, replay.landing)
+        if reset and commit in matches:
+            found.add(commit)
+    return tuple(commit for commit in matches if commit in found), None
+
+
+def _resets_landing(
+    changes: cabc.Mapping[str, PathChange],
+    landing: cabc.Mapping[str, PathChange] | None,
+) -> bool:
+    """Identify a prefix returning a landed path to its pre-integration state."""
+    return any(
+        path in changes and changes[path].after == change.before
+        for path, change in (landing or {}).items()
+    )
 
 
 def _landing_comparison(
