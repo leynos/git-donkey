@@ -19,6 +19,10 @@ if typ.TYPE_CHECKING:
     import datetime as dt
 
 
+REFRESH_IN_PROGRESS: typ.Final = f"{stack_records.EVIDENCE_REFRESHED}@"
+"""Reserved malformed evidence while record fields are being published."""
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class DecodedEvidence:
     """Evidence values translated from storage, including any decoding failure.
@@ -99,6 +103,8 @@ def decode_refresh_evidence(value: str | None) -> DecodedEvidence:
     'stack-record-birth'
 
     """
+    if value == REFRESH_IN_PROGRESS:
+        return DecodedEvidence(value, error="refresh publication is in progress")
     if not value or not value.startswith(f"{stack_records.EVIDENCE_REFRESHED}@"):
         return DecodedEvidence(value)
     kind, _, remainder = value.partition("@")

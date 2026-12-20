@@ -36,7 +36,6 @@ from its own reflog.
 
 from __future__ import annotations
 
-import collections.abc as cabc
 import contextlib
 import dataclasses
 import functools
@@ -45,6 +44,7 @@ import typing as typ
 from git import GitCommandError
 
 from git_donkey import (
+    stack_record_evidence,
     stack_record_faults,
     stack_record_git,
     stack_record_ports,
@@ -55,6 +55,7 @@ from git_donkey import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import datetime as dt
 
     from git import Repo
@@ -126,16 +127,6 @@ class StackRecordWriter(
 
     def prune(self, expire: str) -> tuple[str, ...]:
         """Delete tombstones older than ``expire``; return those deleted."""
-
-
-def _grouped_values(
-    entries: cabc.Sequence[tuple[str, str]],
-) -> dict[str, tuple[str, ...]]:
-    """Group repeated configuration entries while preserving their order."""
-    grouped: dict[str, tuple[str, ...]] = {}
-    for key, value in entries:
-        grouped[key] = (*grouped.get(key, ()), value)
-    return grouped
 
 
 def _is_ancestor(repo: Repo, ancestor: str, descendant: str) -> bool:
@@ -337,6 +328,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             write_anchor=functools.partial(
                 self._write_anchor, record, expected_old=expected_old
             ),
+            mark_pending=functools.partial(self._invalidate_record, record.branch),
             write_values=self._write_configuration,
             restore=lambda previous: self._undo_write(
                 record, expected_old=expected_old, previous=previous
@@ -457,6 +449,23 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                 )
                 raise stack_record_ports.StackRecordError(msg) from exc
 
+    def _invalidate_record(self, branch: str) -> None:
+        """Publish an invalid evidence value before changing record fields."""
+        self._forget_config_entries()
+        try:
+            self.repo.git.config(
+                "--local",
+                "--replace-all",
+                f"branch.{branch}.{stack_record_git.RecordKey.EVIDENCE.value}",
+                stack_record_evidence.REFRESH_IN_PROGRESS,
+            )
+        except GitCommandError as exc:
+            message = (
+                f"cannot invalidate the stack record for {branch!r}: "
+                f"{stack_record_faults.git_failure(exc)}"
+            )
+            raise stack_record_ports.StackRecordError(message) from exc
+
     def _undo_write(
         self,
         record: stack_records.StackRecord,
@@ -466,24 +475,9 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
     ) -> None:
         """Put a branch's record back as a write that then failed found it.
 
-        The record keys are cleared and ``previous`` is restored in their
-        place: empty for a create, whose branch had no record, and the branch's
-        own values for a refresh. The anchor is moved back to ``expected_old``
-        under the commit this call wrote, so the repair cannot undo a writer
-        that followed it, and an empty ``expected_old`` — a create — asks for
-        the anchor this call made to be deleted instead.
-
-        The repair is best effort. A failure here is not reported, because the
-        caller is already being told its write failed and a second error would
-        replace that one; what it leaves is a record the next read reports as
-        malformed, which is the state this call exists to avoid. Every step is
-        repaired on its own for the same reason: a step that fails leaves the
-        rest repaired rather than abandoning the record part way back, and the
-        anchor is moved before the values are restored so that the boundary a
-        reader needs is the repair that is attempted first. Both the Git error
-        and the record error this class reports it as are suppressed, because a
-        ref moved by hand and a value Git refuses to unset are the same thing
-        here: a step this call could not repair.
+        Restore the anchor by compare-and-swap before marking configuration
+        invalid. An unwritable marker stops configuration edits. Evidence is
+        restored last, after every preceding step succeeds.
 
         Parameters
         ----------
@@ -498,26 +492,29 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             order.
 
         """
+        restored = True
         ref = stack_record_git.base_ref_path(record.branch)
-        with contextlib.suppress(GitCommandError):
+        try:
             if expected_old:
                 self.repo.git.update_ref(ref, expected_old, record.base)
             else:
                 self.repo.git.update_ref("-d", ref, record.base)
-        configured = (
-            dict(previous)
-            if isinstance(previous, cabc.Mapping)
-            else _grouped_values(previous)
+        except GitCommandError:
+            restored = False
+        try:
+            self._invalidate_record(record.branch)
+        except stack_record_ports.StackRecordError:
+            return
+        stack_record_refresh.restore_configuration(
+            previous,
+            unset=lambda key: self._unset_configuration(
+                f"branch.{record.branch}.{key}"
+            ),
+            add=lambda key, value: self.repo.git.config(
+                "--local", "--add", f"branch.{record.branch}.{key}", value
+            ),
+            can_publish=restored,
         )
-        for key in stack_record_git.RecordKey:
-            key_path = f"branch.{record.branch}.{key.value}"
-            with contextlib.suppress(
-                GitCommandError, stack_record_ports.StackRecordError
-            ):
-                self._unset_configuration(key_path)
-            for value in configured.get(key.value, ()):
-                with contextlib.suppress(GitCommandError):
-                    self.repo.git.config("--local", "--add", key_path, value)
 
     def preserve_tip(self, branch: str, tip: str) -> None:
         """Write the tombstone ref for ``branch``, with a reflog to age it by.

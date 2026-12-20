@@ -667,8 +667,14 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   the "cannot tell is not no" rule once: an ancestry question Git could not
   answer never becomes `FAILED`, so no refusal can rest on a question that was
   never put. Gate 7 is evaluated through `wheresat_landed`.
+- `git_donkey.wheresat_ordering` owns the pure `integration_time_outcome()`
+  comparison between a refresh interval and a forge integration instant. Both
+  `wheresat_gates` and the `wheresat_facts` ancestry-question planner use this
+  decision, which assumes synchronized UTC clocks and leaves overlapping or
+  same-second observations indeterminate.
 - `git_donkey.stack_records`, `git_donkey.stack_record_git`,
   `git_donkey.stack_record_ports`, `git_donkey.stack_store`,
+  `git_donkey.stack_record_evidence`, `git_donkey.stack_record_refresh`,
   `git_donkey.stack_writes`, `git_donkey.stack_record_lock`,
   `git_donkey.stack_record_faults` and `git_donkey.stack_record_sweep` split
   the shared stack record into domain, vocabulary and storage adapters.
@@ -686,24 +692,31 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   tombstones, and retained tombstone generations, and parses the configuration
   section; it writes nothing, and its expiry check takes current time and
   cutoffs through an injected clock whose default adapter uses the host clock
-  and Git date grammar. `stack_writes` is the write boundary: create, refresh,
-  preserve (archiving an incompatible earlier tip as a generation first),
-  clear, and the tombstone retirement a create performs (retaining an
+  and Git date grammar. `stack_record_evidence` encodes and decodes the
+  evidence field at the storage boundary, keeping timestamp and target spelling
+  out of the domain model. `stack_writes` is the write boundary: create,
+  refresh, preserve (archiving an incompatible earlier tip as a generation
+  first), clear, and the tombstone retirement a create performs (retaining an
   incompatible tip as a generation before deleting the primary ref).
-  `stack_record_lock` owns the advisory lock those writes hold, placed in the
-  repository's common directory so every linked worktree of one repository
-  contends for the same lock. `stack_record_faults` maps refused record
-  operations to the observability failure vocabulary callers record, and holds
-  the shared lock wrapper and Git-failure line extractor the store, writes, and
-  sweep use without importing one another. `stack_record_sweep` is the two
-  repository-wide operations, sweeping orphaned records and pruning expired
-  tombstones, each revalidating at its mutation boundary because the list it
-  classified is a claim about a moment another command can overtake. An orphan
-  sweep preserves a tip only when the record's recorded tip still exists: after
-  a plain `git branch -D` the branch configuration and recorded tip are already
-  gone, so sweeping the orphaned anchor clears it without creating a tombstone.
-  Not every orphan sweep preserves a tip, and a branch recreated before its
-  turn is reported as skipped rather than cleared.
+  `stack_record_refresh` owns the refresh completion transaction.
+  `stack_writes` calls it under the record lock; it publishes the completion
+  metadata and preserves rollback if either write or clock capture fails. The
+  shared `utc_observations` module parses typed UTC instants for the
+  stack-record and GitHub adapters. `stack_record_lock` owns the advisory lock
+  those writes hold, placed in the repository's common directory so every
+  linked worktree of one repository contends for the same lock.
+  `stack_record_faults` maps refused record operations to the observability
+  failure vocabulary callers record, and holds the shared lock wrapper and
+  Git-failure line extractor the store, writes, and sweep use without importing
+  one another. `stack_record_sweep` is the two repository-wide operations,
+  sweeping orphaned records and pruning expired tombstones, each revalidating
+  at its mutation boundary because the list it classified is a claim about a
+  moment another command can overtake. An orphan sweep preserves a tip only
+  when the record's recorded tip still exists: after a plain `git branch -D`
+  the branch configuration and recorded tip are already gone, so sweeping the
+  orphaned anchor clears it without creating a tombstone. Not every orphan
+  sweep preserves a tip, and a branch recreated before its turn is reported as
+  skipped rather than cleared.
 - `git_donkey.wheresat_policy` reads gate results into a verdict, and is pure:
   no Git, filesystem, network, or process. `may_establish()` owns the
   corroboration rule, and the module owns precedence — candidates at the

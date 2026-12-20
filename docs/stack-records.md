@@ -412,3 +412,22 @@ domain receives the evidence kind, target, typed observations and explicit
 the timestamp parser. Completion-clock failures, metadata write failures and
 interruption restore the previous record and anchor before releasing the
 mutation lock.
+
+### Concurrent refresh publication
+
+After the anchor compare-and-swap succeeds, the writer publishes the reserved
+malformed evidence marker `stack-record-refreshed@` before changing any
+configuration fields. The primary evidence value is written last, after the
+parent, boundary and recorded child tip. A concurrent reader can therefore see
+the previous record, a malformed in-flight record, or the new primary record.
+It cannot apply the previous interval to a newly published boundary. Reader
+queries create no files and acquire no record mutation lock.
+
+Rollback first restores the anchor by compare-and-swap, then publishes the same
+marker before restoring configuration. A differing anchor and boundary are
+inconsistent, while restoring the same anchor is a no-op. Previous evidence is
+restored last and only after every earlier restoration step succeeds. A failed
+restoration remains malformed. If the marker cannot be published, rollback
+stops configuration edits while preserving the attempted anchor restoration.
+The original write error remains the reported error. Creation keeps its
+existing publication order and uses the same guarded rollback path.

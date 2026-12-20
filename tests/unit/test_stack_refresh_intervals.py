@@ -135,3 +135,36 @@ def test_refresh_completion_failure_rolls_back_both_artefacts(
         "a completion failure restores the original record"
     )
     assert anchor(repo, CHILD) == old.base, "the primary anchor update is also restored"
+
+
+def test_rollback_keeps_partial_restoration_visibly_malformed(tmp_path: Path) -> None:
+    """Restoring a boundary cannot publish the failed refresh's evidence with it."""
+    repo, old, update = _new_case(tmp_path)
+    observed: list[stack_records.RecordResult] = []
+    original = stack_writes.GitStackRecordWriter._unset_configuration
+
+    def read_before_tip_restore(
+        store: stack_writes.GitStackRecordWriter, key: str
+    ) -> None:
+        """Read after restoring the boundary and before restoring the child tip."""
+        if key.endswith(stack_record_git.RecordKey.RECORDED_FROM.value):
+            observed.append(make_writer(repo).read(CHILD))
+        original(store, key)
+
+    writer = stack_writes.GitStackRecordWriter(
+        repo, refresh_clock=_completion_clock(repo, "clock")
+    )
+    with (
+        mock.patch.object(
+            stack_writes.GitStackRecordWriter,
+            "_unset_configuration",
+            read_before_tip_restore,
+        ),
+        pytest.raises(stack_record_ports.StackRecordError),
+    ):
+        writer.refresh(update, old.base, expected_record=old)
+    assert observed, "the regression read between restoration of boundary and tip"
+    assert isinstance(observed[0], stack_records.RecordMalformed), observed[0]
+    assert make_writer(repo).read(CHILD) == old, (
+        "the final evidence publishes the restored record"
+    )

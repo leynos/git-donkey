@@ -13,7 +13,10 @@ import datetime as dt
 import pytest
 
 from git_donkey import stack_record_git, stack_records
-from git_donkey.stack_record_evidence import encode_refresh_evidence
+from git_donkey.stack_record_evidence import (
+    REFRESH_IN_PROGRESS,
+    encode_refresh_evidence,
+)
 
 _SEED = "0" * 40
 _OTHER = "1" * 40
@@ -83,3 +86,30 @@ def test_invalid_completion_bound_is_malformed(completion: str) -> None:
         "child", _fields(evidence=encoded), _SEED, branch_exists=True
     )
     assert isinstance(result, stack_records.RecordMalformed), result
+
+
+def test_pending_publication_is_explicitly_malformed() -> None:
+    """The reserved marker cannot be mistaken for unclassified usable evidence."""
+    result = stack_records.reconcile(
+        "child", _fields(evidence=REFRESH_IN_PROGRESS), _SEED, branch_exists=True
+    )
+    assert isinstance(result, stack_records.RecordMalformed), result
+    assert "publication is in progress" in result.reason, result
+
+
+def test_primary_record_publishes_evidence_last() -> None:
+    """The final evidence field can only describe already published record values."""
+    record = stack_records.StackRecord(
+        "child",
+        stack_records.StackParent("parent", None),
+        _SEED,
+        _OTHER,
+        stack_records.EVIDENCE_BIRTH,
+    )
+    values = stack_record_git.record_values(record)
+    assert (
+        tuple(stack_record_git.RecordKey)[-1] is stack_record_git.RecordKey.EVIDENCE
+    ), "rollback restores evidence last"
+    assert tuple(values)[-1] is stack_record_git.RecordKey.EVIDENCE, (
+        "evidence publishes the complete primary record"
+    )

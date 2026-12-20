@@ -466,6 +466,12 @@ Read failures concerning only the known recorded boundary stay scoped to that
 boundary. Independent evidence may still establish it, while a pending rival at
 an equal or stronger rank blocks a different answer.
 
+The precedence decision is explicit: target inclusion preserves the attested
+claim; an integration strictly after the completed refresh demotes it; an
+overlapping or unorderable integration leaves its tier unchanged and Gate 8
+indeterminate. This keeps a known timing ambiguity from being treated as proof
+that the record was superseded.
+
 ### Typed UTC observations
 
 The shared timestamp codec in `git_donkey.utc_observations` belongs to the

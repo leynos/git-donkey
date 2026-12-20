@@ -1305,3 +1305,12 @@ domain receives the evidence kind, target, typed observations and explicit
 the timestamp parser. See
 [refresh interval bounds](stack-records.md#refresh-interval-bounds) for
 completion metadata and rollback.
+
+`stack_writes` calls `stack_record_refresh` while holding the record lock. That
+transaction writes the primary refresh, captures its completion bound and
+publishes the metadata under the same lock, restoring the prior record if any
+step fails. `wheresat_facts` uses the pure `integration_time_outcome()` from
+`wheresat_ordering` to decide whether an extra target ancestry question is
+needed. `wheresat_gates` uses the same decision to apply Gate 8. The comparison
+assumes synchronized clocks. The canonical ownership map is the
+[git-wheresat module-boundary guide](repository-layout.md#git-wheresat-module-boundaries).
