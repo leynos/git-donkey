@@ -537,14 +537,22 @@ supply a token directly without mutating the environment.
 ## Gate 7 restoration comparisons
 
 Gate 7 distinguishes a temporary edit followed by restoration from replayed
-parent work. `wheresat_patches` collects cumulative patch identifiers and
-per-path changes for each replay prefix within the heuristic window. Its pure
-`_ambiguous_matches` comparison tracks each landed path's restoration
-intervals, and `_ambiguous_restoration` classifies those intervals.
-`wheresat_facts` assembles that evidence and issues graph reads through
-`_landing_comparison` and `_tree_of` for matching commits and boundary trees.
-The graph adapter implements those reads. Missing or incomplete evidence
-remains unanswered. The prefix clause also independently checks replay safety.
+parent work. For each prefix within the heuristic window, compare the
+cumulative patch and track each landed path separately until it returns to its
+landed state. A reset or several intermediate states can indicate reapplication
+even if unrelated child edits prevent a whole-tree match. Missing evidence
+leaves the comparison unanswered. The prefix clause also checks replay safety
+independently. See the
+[module boundaries](repository-layout.md#git-wheresat-module-boundaries) for
+the division between graph reads and pure comparisons.
+
+Within one run, `_ReplayEvidence` groups the ranges, landing changes, ancestry
+answers and prefix changes. `_TreeComparison` shares tree lookups and cached
+comparisons across those ranges. Each distinct matching commit costs at most
+one extra first-parent diff. The cache retains the decision or fault for the
+rest of the run. See
+[Gate 7 in the boundary recovery design](squash-restack-boundary-recovery.md#gates)
+for the refusal criteria.
 
 ## Shared stack-record internal API
 
