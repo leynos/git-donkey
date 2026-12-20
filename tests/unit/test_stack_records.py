@@ -301,3 +301,42 @@ def test_an_abbreviated_refresh_target_is_malformed() -> None:
     fields = _fields(evidence=f"{stack_records.EVIDENCE_REFRESHED}@abcd")
     result = stack_records.reconcile("child", fields, _SEED, branch_exists=True)
     assert isinstance(result, stack_records.RecordMalformed), result
+
+
+@pytest.mark.parametrize(
+    ("kind", "target"),
+    [(stack_records.EVIDENCE_REFRESHED, _OTHER), ("legacy-evidence", None)],
+)
+def test_refresh_evidence_codec_round_trips(kind: str, target: str | None) -> None:
+    """Storage encoding and the shared parser retain the complete evidence."""
+    fields = _fields(evidence=stack_records.encode_refresh_evidence(kind, target))
+    record = stack_records.reconcile("child", fields, _SEED, branch_exists=True)
+    assert isinstance(record, stack_records.StackRecord), record
+    assert (record.evidence, record.recorded_target) == (kind, target), record
+
+
+@pytest.mark.parametrize(
+    "observed", ["", "broken", "2026-09-01T10:00:00", "2026-09-01T10:00:00+01:00"]
+)
+def test_refresh_time_requires_aware_utc(observed: str) -> None:
+    """Malformed and local clock values cannot become chronology evidence."""
+    encoded = stack_records.encode_refresh_evidence(
+        stack_records.EVIDENCE_REFRESHED, _OTHER, observed
+    )
+    result = stack_records.reconcile(
+        "child", _fields(evidence=encoded), _SEED, branch_exists=True
+    )
+    assert isinstance(result, stack_records.RecordMalformed), result
+
+
+def test_refresh_observation_codec_round_trip() -> None:
+    """The observation clock survives persistence together with the target."""
+    observed = "2026-09-01T09:30:00+00:00"
+    encoded = stack_records.encode_refresh_evidence(
+        stack_records.EVIDENCE_REFRESHED, _OTHER, observed
+    )
+    record = stack_records.reconcile(
+        "child", _fields(evidence=encoded), _SEED, branch_exists=True
+    )
+    assert isinstance(record, stack_records.StackRecord), record
+    assert record.recorded_at == observed, record

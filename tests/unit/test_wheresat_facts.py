@@ -393,7 +393,7 @@ def test_ordering_a_squash_against_an_earlier_refresh_target(tmp_path: Path) -> 
     earlier = dataclasses.replace(shape, recorded_target=before)
     facts = _facts(earlier, candidate=shape.boundary, child_tip=tip)
     assert facts.ancestry[shape.landed, before] is Ancestry.NOT_ANCESTOR, facts
-    assert facts.ancestry[before, shape.landed] is Ancestry.ANCESTOR, facts
+    assert (before, shape.landed) not in facts.ancestry, facts
 
 
 def test_a_commit_that_applies_nothing_is_not_a_twin(tmp_path: Path) -> None:

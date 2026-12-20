@@ -9,6 +9,7 @@ real-repository integration suites remain the end-to-end checks.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import typing as typ
 
 import pytest
@@ -201,6 +202,7 @@ def _writes(
         context,
         make_ref_writer,
         make_record_writer,
+        clock=lambda: dt.datetime(2026, 9, 1, tzinfo=dt.UTC),
     )
 
 
@@ -215,7 +217,10 @@ def test_a_record_refresh_is_written_through_the_record_writer_port() -> None:
 
     assert not result, "a successful refresh leaves no warning"
     refreshed = dataclasses.replace(
-        _record(), evidence=stack_records.EVIDENCE_REFRESHED, recorded_target=TARGET
+        _record(),
+        evidence=stack_records.EVIDENCE_REFRESHED,
+        recorded_target=TARGET,
+        recorded_at="2026-09-01T00:00:00+00:00",
     )
     assert record_writer.refreshed == [(refreshed, OLD_BASE)], (
         "the refresh is one compare-and-swap through the record writer port"

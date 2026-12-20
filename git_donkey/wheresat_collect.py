@@ -159,6 +159,7 @@ class CollectionContext:
     shared_record: wheresat_shared_record.SharedRecordResult = dataclasses.field(
         default_factory=wheresat_shared_record.SharedRecordAbsent
     )
+    refresh_time: str | None = None
     observed_record: stack_records.RecordResult | None = None
     parent_head: ParentHead | None = None
     scan: wheresat_deep.Scan = dataclasses.field(default_factory=wheresat_deep.Scan)
@@ -227,6 +228,7 @@ class CollectedEvidence:
     capped: bool = False
     rung_outcomes: tuple[RungOutcome, ...] = ()
     recorded_target: str | None = None
+    recorded_at: str | None = None
 
 
 def _record_evidence(context: CollectionContext) -> CollectionResult:
@@ -528,6 +530,7 @@ def collect_evidence(
     )
     return CollectedEvidence(
         recorded_target=record.recorded_target if record else None,
+        recorded_at=record.recorded_at if record else None,
         candidates=kept,
         parent_head=prepared.parent_head,
         recorded_from=record.recorded_from if record else None,

@@ -120,6 +120,7 @@ def _refresh(
         recorded_from=context.request.child_tip,
         evidence=stack_records.EVIDENCE_REFRESHED,
         recorded_target=context.request.target,
+        recorded_at=context.refresh_time,
     )
     _write_record(record, expected_old, existing, records=records_factory())
 

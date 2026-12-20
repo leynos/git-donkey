@@ -24,7 +24,7 @@ import typing as typ
 
 import pytest
 
-from git_donkey.wheresat_gates import ancestry_outcome, short_commit
+from git_donkey.wheresat_gates import ancestry_outcome, gate_results, short_commit
 from git_donkey.wheresat_records import (
     GATE_NAMES,
     Ancestry,
@@ -54,6 +54,7 @@ from tests.unit.wheresat_helpers import (
     Case,
     assessment_of,
     failed_gates,
+    parent_pull_request,
     permissive,
     undecided_gates,
 )
@@ -540,3 +541,38 @@ def test_squash_order_controls_record_eligibility(
     )
 
     assert isinstance(result, verdict), result
+
+
+@pytest.mark.parametrize(
+    ("observed", "merged", "outcome"),
+    [
+        ("2026-09-01T09:29:00+00:00", "2026-09-01T09:30:00Z", GateOutcome.FAILED),
+        ("2026-09-01T09:31:00+00:00", "2026-09-01T09:30:00Z", GateOutcome.PASSED),
+        (
+            "2026-09-01T09:30:00.900000+00:00",
+            "2026-09-01T09:30:00Z",
+            GateOutcome.INDETERMINATE,
+        ),
+        (None, "2026-09-01T09:30:00Z", GateOutcome.INDETERMINATE),
+        ("2026-09-01T09:29:00+00:00", "invalid", GateOutcome.INDETERMINATE),
+        ("2026-09-01T09:29:00", "2026-09-01T09:30:00Z", GateOutcome.INDETERMINATE),
+    ],
+)
+def test_only_strict_utc_observation_orders_integration(
+    observed: str | None,
+    merged: str,
+    outcome: GateOutcome,
+) -> None:
+    """Forge timestamps and observation clocks use conservative second precision."""
+    case = permissive()
+    answers = dict(case.facts.ancestry)
+    answers[OLD_BASE, LANDED] = Ancestry.NOT_ANCESTOR
+    case = dataclasses.replace(
+        case,
+        facts=dataclasses.replace(case.facts, ancestry=answers, recorded_at=observed),
+        parent=parent_pull_request(merged_at=merged),
+        candidates=(attested(OLD_BASE),),
+    )
+    gates = gate_results(case.request, case.candidates[0], case.facts, case.parent)
+    gate = next(one for one in gates if one.name is GateName.RECORD_NOT_SUPERSEDED)
+    assert gate.outcome is outcome, gate

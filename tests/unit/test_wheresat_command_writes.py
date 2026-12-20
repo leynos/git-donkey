@@ -12,6 +12,7 @@ about Git history.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import typing as typ
 from unittest import mock
 
@@ -263,6 +264,7 @@ def _run_with(repo: Repo, setup: _Setup) -> _RunOutcome:
                 ref_reader=make_ref_reader,
                 ref_writer=make_ref_writer,
                 record_writer=make_record_writer,
+                clock=lambda: dt.datetime(2026, 9, 1, tzinfo=dt.UTC),
             ),
         )
     return _RunOutcome(
@@ -404,7 +406,10 @@ def test_a_record_refresh_uses_the_injected_record_writer(
         "a durable boundary leaves the ref writer factory uncalled"
     )
     refreshed = dataclasses.replace(
-        _record(), evidence=stack_records.EVIDENCE_REFRESHED, recorded_target=TARGET
+        _record(),
+        evidence=stack_records.EVIDENCE_REFRESHED,
+        recorded_target=TARGET,
+        recorded_at="2026-09-01T00:00:00+00:00",
     )
     assert record_writer.refreshed == [(refreshed, OLD_BASE)], (
         "the refresh is one compare-and-swap through the record writer port"

@@ -943,14 +943,19 @@ Options:
   [four stored configuration values](v0-3-0-migration-guide.md#inspect-a-stack-record),
   including the parent. The anchor ref is separate.
 
-A refresh records the target commit selected for replay. If a squash already
-appeared in that target, the squash alone does not weaken the record. A target
-that precedes the integration cannot prove whether refresh ran before or after
-the squash. That case, a divergent target, or an older record without a target
-leaves the ordering indeterminate. Independent evidence may still establish the
-same boundary. A pending rival with equally strong or stronger evidence
-prevents establishing a different boundary until the unanswered gates are
-resolved.
+A refresh records the replay target and the host's UTC time. A squash already
+included in that target does not weaken the record. An earlier target alone
+cannot prove when the squash happened. Gate 8 can compare the forge merge time
+with the refresh time if the clocks are synchronized. A later squash that
+excludes the boundary demotes the record to derived evidence. Both text and
+JSON reports retain the source kind and show its effective tier.
+
+Missing timestamps and observations in the same second leave the order unknown
+when inclusion cannot be established. Independent evidence may still establish
+the same boundary. A pending rival with equally strong or stronger evidence
+prevents establishing a different boundary. See the
+[recovery design](squash-restack-boundary-recovery.md#refresh-observation-time)
+for the clock assumption.
 
 Refresh a record when its anchor ref has been collected — the configuration
 still names the boundary, and the refresh writes the ref back — or when the

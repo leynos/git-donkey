@@ -39,6 +39,7 @@ partition it builds are stated in the same terms the gates use.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import typing as typ
 
 from git_donkey import stack_records
@@ -386,7 +387,9 @@ def _record_superseded_gate(inputs: _GateInputs) -> GateResult:
     child_tip = inputs.request.child_tip
     clause = _deciding(
         _recorded_from_clause(inputs.facts, child_tip, recorded_from),
-        _landed_since_record_clause(inputs.facts, commit),
+        _landed_since_record_clause(
+            inputs.facts, commit, inputs.parent.merged_at if inputs.parent else None
+        ),
     )
     return GateResult(name, clause.outcome, clause.detail)
 
@@ -418,6 +421,7 @@ def _recorded_from_clause(
 def _landed_since_record_clause(
     facts: GraphFacts,
     commit: str,
+    merged_at: str | None,
 ) -> _Clause:
     """Check integration ordering only if the landing excludes the boundary."""
     landed = facts.landed
@@ -438,19 +442,32 @@ def _landed_since_record_clause(
             ancestry_outcome(observed, expect=Ancestry.ANCESTOR),
             _ancestry_detail(observed, left=commit, right=landed),
         )
-    return _integration_order(facts, landed)
+    return _integration_order(facts, landed, merged_at)
 
 
-def _integration_order(facts: GraphFacts, landed: str) -> _Clause:
+def _integration_order(
+    facts: GraphFacts, landed: str, merged_at: str | None
+) -> _Clause:
     """Compare graph positions without assuming that commit dates order writes."""
-    target = facts.recorded_target
-    if target is not None:
-        included = _ancestry(facts, landed, target)
-        if target == landed or included is Ancestry.ANCESTOR:
+    if _target_includes_integration(facts, landed):
+        return _Clause(
+            GateOutcome.PASSED,
+            "the refresh target already included the parent's integration",
+        )
+    observed = _utc_second(facts.recorded_at)
+    merged = _utc_second(merged_at)
+    if observed is not None and merged is not None:
+        if observed == merged:
             return _Clause(
-                GateOutcome.PASSED,
-                "the refresh target already included the parent's integration",
+                GateOutcome.INDETERMINATE,
+                "the refresh and integration observations share one second",
             )
+        return _Clause(
+            GateOutcome.FAILED if merged > observed else GateOutcome.PASSED,
+            "the forge integration followed the refresh observation"
+            if merged > observed
+            else "the refresh observation followed the forge integration",
+        )
     return _Clause(
         GateOutcome.INDETERMINATE,
         "the integration order relative to the refresh target is unknown",
@@ -530,3 +547,24 @@ def _parent_required(
 
     """
     return request.parent is not None or parent is not None
+
+
+def _utc_second(value: str | None) -> dt.datetime | None:
+    """Read an aware UTC observation conservatively at whole-second precision."""
+    if value is None:
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.utcoffset() != dt.timedelta(0):
+        return None
+    return parsed.replace(microsecond=0)
+
+
+def _target_includes_integration(facts: GraphFacts, landed: str) -> bool:
+    """Read target inclusion without guessing chronology from older targets."""
+    target = facts.recorded_target
+    if target is None:
+        return False
+    return target == landed or _ancestry(facts, landed, target) is Ancestry.ANCESTOR

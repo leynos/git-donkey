@@ -12,9 +12,11 @@ its write is actually needed.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import typing as typ
 
 from git_donkey.wheresat_boundary_retention import retain_boundary
+from git_donkey.wheresat_errors import WheresatUsageError
 from git_donkey.wheresat_record_refresh import refresh_record
 
 if typ.TYPE_CHECKING:
@@ -40,12 +42,15 @@ class WheresatWrites:
     records_factory : collections.abc.Callable[[], StackRecordRefresher]
         Builds the record writer a refresh needs. It is invoked only when a
         record is actually written.
+    clock : collections.abc.Callable[[], datetime.datetime] | None, optional
+        UTC observation clock used only when recording is requested.
 
     """
 
     context: wheresat_collect.CollectionContext
     writer_factory: cabc.Callable[[], WheresatRefWriter]
     records_factory: cabc.Callable[[], stack_record_ports.StackRecordRefresher]
+    clock: cabc.Callable[[], dt.datetime] | None = None
 
     def record(
         self,
@@ -60,7 +65,10 @@ class WheresatWrites:
         return refresh_record(
             assessment,
             expected=expected,
-            context=self.context,
+            context=dataclasses.replace(
+                self.context,
+                refresh_time=_observation_time(self.clock),
+            ),
             records_factory=self.records_factory,
         )
 
@@ -74,3 +82,12 @@ class WheresatWrites:
             context=self.context,
             writer_factory=self.writer_factory,
         )
+
+
+def _observation_time(clock: cabc.Callable[[], dt.datetime] | None) -> str:
+    """Reject non-UTC clocks before constructing a record for the writer."""
+    observed = clock() if clock is not None else dt.datetime.now(dt.UTC)
+    if observed.utcoffset() != dt.timedelta(0):
+        message = "the refresh clock must return an aware UTC observation"
+        raise WheresatUsageError(message)
+    return observed.isoformat()

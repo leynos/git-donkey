@@ -67,6 +67,7 @@ class _AncestryQuestion:
     left: str
     right: str
     tier: EvidenceTier | None = None
+    boundaries: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -174,6 +175,7 @@ def assemble_facts(
             landed_changes=patches.landed_changes,
             prefix_changes=patches.prefix_changes,
             recorded_target=evidence.recorded_target,
+            recorded_at=evidence.recorded_at,
             record_recorded_from=evidence.recorded_from,
             range_merges=merges.answers,
         ),
@@ -239,58 +241,72 @@ def _ancestry_answers(
         the mapping reads as unknown, never as a negative answer.
 
     """
+    initial = _answer_ancestry(context, _ancestry_pairs(context, evidence))
+    ordering = _answer_ancestry(
+        context, _ordering_questions(context, evidence, initial.answers)
+    )
+    return _AncestryAnswers(
+        answers={**initial.answers, **ordering.answers},
+        faults=initial.faults + ordering.faults,
+    )
+
+
+def _answer_ancestry(
+    context: CollectionContext, questions: cabc.Iterable[_AncestryQuestion]
+) -> _AncestryAnswers:
+    """Ask a fixed collection of questions and return a fresh answer mapping."""
     answers: dict[tuple[str, str], Ancestry] = {}
     faults: list[Fault] = []
-    for question in _ordered_questions(context, evidence, answers):
+    for question in questions:
         left, right = question.left, question.right
         answer, fault = ask(
             f"cannot tell whether {left} is an ancestor of {right}",
             functools.partial(context.graph.is_ancestor, left, right),
         )
         if fault is not None:
-            faults.append(dataclasses.replace(fault, tier=question.tier))
+            faults.append(
+                dataclasses.replace(
+                    fault, tier=question.tier, boundaries=question.boundaries
+                )
+            )
         elif answer is not None:
             answers[left, right] = answer
     return _AncestryAnswers(answers=answers, faults=tuple(faults))
 
 
-def _needs_ordering(
+def _ordering_questions(
+    context: CollectionContext,
+    evidence: CollectedEvidence,
+    answers: cabc.Mapping[tuple[str, str], Ancestry],
+) -> tuple[_AncestryQuestion, ...]:
+    """Plan refresh ordering from the completed initial answers without mutation."""
+    target = evidence.recorded_target
+    landed = _landed(context)
+    if target is None or landed is None:
+        return ()
+    if target == landed:
+        return ()
+    if not _missing_record_boundary(evidence, answers, landed):
+        return ()
+    if (landed, target) in answers:
+        return ()
+    boundaries = tuple(
+        sorted({one.commit for one in evidence.candidates if is_record_kind(one.kind)})
+    )
+    return (_AncestryQuestion(landed, target, boundaries=boundaries),)
+
+
+def _missing_record_boundary(
     evidence: CollectedEvidence,
     answers: cabc.Mapping[tuple[str, str], Ancestry],
     landed: str,
 ) -> bool:
-    """Return whether a record needs additional ancestry questions for ordering."""
-    if evidence.recorded_target == landed:
-        return False
+    """Check whether a completed query excludes a recorded boundary."""
     return any(
         is_record_kind(one.kind)
         and answers.get((one.commit, landed)) is Ancestry.NOT_ANCESTOR
         for one in evidence.candidates
     )
-
-
-def _ordered_questions(
-    context: CollectionContext,
-    evidence: CollectedEvidence,
-    answers: cabc.Mapping[tuple[str, str], Ancestry],
-) -> cabc.Iterator[_AncestryQuestion]:
-    """Ask about refresh ordering only when the landing excludes the boundary."""
-    initial = _ancestry_pairs(context, evidence)
-    yield from initial
-    target = evidence.recorded_target
-    landed = _landed(context)
-    if target is None or landed is None:
-        return
-    if not _needs_ordering(evidence, answers, landed):
-        return
-    asked = {(one.left, one.right) for one in initial}
-    if (landed, target) not in asked:
-        yield _AncestryQuestion(landed, target)
-    if (
-        answers.get((landed, target)) is Ancestry.NOT_ANCESTOR
-        and (target, landed) not in asked
-    ):
-        yield _AncestryQuestion(target, landed)
 
 
 def _replay_ranges(

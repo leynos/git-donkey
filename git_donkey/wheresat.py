@@ -109,6 +109,7 @@ from git_donkey.wheresat_graph import GitWheresatGraph
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import datetime as dt
 
     from git import Repo
 
@@ -251,6 +252,7 @@ class _PortFactories:
     ref_reader: cabc.Callable[[Repo], WheresatRefReader]
     ref_writer: cabc.Callable[[Repo], WheresatRefWriter]
     record_writer: cabc.Callable[[Repo], stack_record_ports.StackRecordRefresher]
+    clock: cabc.Callable[[], dt.datetime] | None = None
 
 
 def run_git_wheresat(
@@ -289,6 +291,7 @@ def run_git_wheresat(
         ref_reader=selected.ref_reader or wheresat_refs.GitWheresatRefReader,
         ref_writer=selected.ref_writer or wheresat_refs.GitWheresatRefWriter,
         record_writer=(selected.record_writer or stack_writes.GitStackRecordWriter),
+        clock=selected.clock,
     )
     try:
         result = _perform(options, selected, factories)
@@ -511,6 +514,7 @@ def _apply_writes(
         session.context,
         ref_writer,
         record_writer,
+        factories.clock,
     )
     if not session.options.record:
         return writes.retain(assessment), ()

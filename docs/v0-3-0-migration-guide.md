@@ -89,3 +89,30 @@ order shown above. A missing key has no value below its label.
 All commands available in 0.2.0 remain available with their existing names and
 defaults. `--reviewed-pid` adds an explicit process-inspection review option to
 `git scratch migrate`, `update` and `clean`.
+
+## Stack-record refresh targets
+
+`git wheresat --record` now captures the resolved refresh target and UTC time in
+`branch.<branch>.stackBaseEvidence`. Older readers treat this extended value
+as unclassified evidence, which may change precedence. Birth and legacy records
+remain readable.
+
+A squash already included in the refresh target does not demote the record. An
+absent, ancestral, divergent or unreadable target alone cannot establish
+refresh ordering. A pending rival with equal or stronger evidence blocks
+establishment of a different boundary. An old `--onto` alone cannot prove
+whether the squash happened before or after refresh.
+
+See the [users' guide](users-guide.md) for refresh usage and the
+[stack-record design](stack-records.md) for the storage format.
+
+### Refresh observation time
+
+New refresh records extend the evidence value to
+`stack-record-refreshed@<target>@<UTC-time>`. Readers predating the extension
+may classify it as unknown or malformed. Older records remain readable without
+migration. The observation can establish refresh ordering against the forge
+merge time, assuming synchronized clocks. Same-second observations remain
+indeterminate. See the
+[recovery design](squash-restack-boundary-recovery.md#refresh-observation-time)
+for the contract and limitations.

@@ -28,6 +28,7 @@ than a private format per command.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import enum
 import re
 import typing as typ
@@ -159,6 +160,8 @@ class StackRecord:
         The evidence kind that established the boundary.
     recorded_target : str | None, optional
         Resolved replay target at refresh, absent on birth and legacy records.
+    recorded_at : str | None, optional
+        Aware UTC observation captured at refresh, absent on legacy records.
 
     """
 
@@ -168,6 +171,7 @@ class StackRecord:
     recorded_from: str
     evidence: str
     recorded_target: str | None = None
+    recorded_at: str | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -396,16 +400,57 @@ def _missing_fields(fields: RecordFields) -> list[str]:
     return [name for name, has_value in present.items() if not has_value]
 
 
+def encode_refresh_evidence(
+    kind: str, target: str | None, recorded_at: str | None = None
+) -> str:
+    """Encode a record evidence kind and optional refresh target.
+
+    Parameters
+    ----------
+    kind : str
+        Evidence kind, including unclassified legacy values.
+    target : str | None
+        Full object ID captured at refresh, or no refresh target.
+    recorded_at : str | None, optional
+        Aware UTC refresh observation in ISO 8601 format.
+
+    Returns
+    -------
+    str
+        The stored evidence value, decoded by the record parser.
+
+    Examples
+    --------
+    >>> encode_refresh_evidence("stack-record-birth", None)
+    'stack-record-birth'
+
+    """
+    value = kind if target is None else f"{kind}@{target}"
+    return value if recorded_at is None else f"{value}@{recorded_at}"
+
+
 def _refresh_evidence(
     branch: str, value: str | None
-) -> tuple[str, str | None] | RecordMalformed:
+) -> tuple[str, str | None, str | None] | RecordMalformed:
     """Separate and validate the target only for the reserved refreshed kind."""
     if value and value.startswith(f"{EVIDENCE_REFRESHED}@"):
-        kind, _, target = value.partition("@")
+        kind, _, remainder = value.partition("@")
+        target, separator, recorded_at = remainder.partition("@")
         if not is_object_id(target):
             return RecordMalformed(f"invalid refresh target for {branch!r}")
-        return kind, target
-    return value or "", None
+        if separator and not _valid_refresh_time(recorded_at):
+            return RecordMalformed(f"invalid UTC refresh time for {branch!r}")
+        return kind, target, recorded_at if separator else None
+    return value or "", None, None
+
+
+def _valid_refresh_time(value: str) -> bool:
+    """Require an aware UTC observation without interpreting local clock values."""
+    try:
+        observed = dt.datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return observed.utcoffset() == dt.timedelta(0)
 
 
 def _parse_record(branch: str, fields: RecordFields) -> StackRecord | RecordMalformed:
@@ -435,7 +480,7 @@ def _parse_record(branch: str, fields: RecordFields) -> StackRecord | RecordMalf
     decoded = _refresh_evidence(branch, fields.evidence)
     if isinstance(decoded, RecordMalformed):
         return decoded
-    evidence, target = decoded
+    evidence, target, recorded_at = decoded
     return StackRecord(
         branch=branch,
         parent=fields.parent,
@@ -443,6 +488,7 @@ def _parse_record(branch: str, fields: RecordFields) -> StackRecord | RecordMalf
         recorded_from=recorded_from,
         evidence=evidence,
         recorded_target=target,
+        recorded_at=recorded_at,
     )
 
 

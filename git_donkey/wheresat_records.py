@@ -498,6 +498,7 @@ class GraphFacts:
     landed_patch: str | None
     record_recorded_from: str | None
     recorded_target: str | None = None
+    recorded_at: str | None = None
     # Merge commits per replay range, keyed the way the ranges are. A range key
     # absent here was never read for merges, which is every case but a run that
     # established a boundary and is about to print a replay plan.

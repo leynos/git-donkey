@@ -570,6 +570,23 @@ stack-record API are documented in the
 [repository layout guide](repository-layout.md#git-wheresat-module-boundaries);
 the behavioural contracts callers rely on are:
 
+- `StackRecord.recorded_target` contains the resolved replay target captured
+  at refresh and is `None` for birth and legacy records. The shared parser and
+  `encode_refresh_evidence` in `stack_records` own the evidence format
+  `stack-record-refreshed@<target>@<UTC-time>`. The optional `recorded_at`
+  observation comes from `WheresatDependencies.clock` or the system UTC clock.
+  Malformed targets or timestamps make the record malformed. See the
+  [stack-record design](stack-records.md) for the canonical format.
+- Refresh compares and rolls back the complete record, including the target
+  and child tip, under the shared lock. See the
+  [stack-record design](stack-records.md) for the mutation contract.
+- Gate 8 asks one additional ancestry question when the landing excludes the
+  boundary. The query planner takes completed initial answers as values before
+  executing the extra question. A missing, ancestral, divergent or unreadable
+  target needs independent UTC observations to order the events. Both renderers
+  use the effective tier after demotion. A pending rival of equal or stronger
+  rank blocks establishment of a different boundary. See the
+  [recovery design](squash-restack-boundary-recovery.md) for the verdict policy.
 - `git_donkey.stack_record_lock` owns the advisory lock every record mutation
   holds, placed in the repository's common directory so every linked worktree
   contends for the same lock; no other module locks a record directly.
@@ -1247,3 +1264,18 @@ change what the lint reports). CI installs the same pinned versions with the
 `install-yaml-lint` action of `leynos/shared-actions` before it runs
 `make lint`. The `YAMLLINT` and `ACTIONLINT` variables name the commands when
 they are not on `PATH`.
+
+### Refresh observation time
+
+`StackRecord.recorded_at` and `GraphFacts.recorded_at` carry an optional aware
+UTC observation. `WheresatDependencies.clock` injects the write clock.
+Production uses the host UTC clock. The evidence encoder and parser in
+`stack_records` own the optional timestamp suffix. Compare-and-swap and
+rollback include the observation with every other record field.
+
+The pure gate compares this observation with forge `merged_at` at whole-second
+precision under the
+[synchronized-clock assumption](squash-restack-boundary-recovery.md#refresh-observation-time).
+Read failures carry known boundary scope in `Fault.boundaries`, so independent
+same-boundary evidence survives an unreadable refresh target. The pure query
+planner consumes completed answer mappings and never reads consumer mutations.

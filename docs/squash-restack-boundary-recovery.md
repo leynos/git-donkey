@@ -241,16 +241,17 @@ boundary under evaluation.
    integration excludes the boundary, the gate checks the replay target
    observed at refresh. A target containing the integration preserves the claim
    after a squash. An integration descending from that target does not prove
-   whether refresh preceded integration, so the clause stays indeterminate. A
-   discarded child tip or proven supersession demotes the record to derived
-   evidence, which needs independent corroboration. Missing or divergent
-   ordering evidence makes the clause indeterminate. An unanswered record
-   cannot establish a boundary or serve as demoted corroboration. A sole
-   pending claim yields an indeterminate verdict. An independent pull request
-   head can still establish the boundary without citing that pending record
-   when it names the same boundary. A pending rival that could establish a
-   different boundary at the same or stronger rank prevents establishment until
-   its gates answer.
+   whether refresh preceded integration. A valid UTC observation and forge
+   merge time may establish ordering under the synchronized-clock assumption
+   described below. Otherwise the clause stays indeterminate. A discarded child
+   tip or proven supersession demotes the record to derived evidence, which
+   needs independent corroboration. Missing or divergent ordering evidence
+   makes the clause indeterminate. An unanswered record cannot establish a
+   boundary or serve as demoted corroboration. A sole pending claim yields an
+   indeterminate verdict. An independent pull request head can still establish
+   the boundary without citing that pending record when it names the same
+   boundary. A pending rival that could establish a different boundary at the
+   same or stronger rank prevents establishment until its gates answer.
 
 An `Established` result requires every **applicable** gate to return `PASSED`.
 A gate whose subject the run never set out to use is not applicable and takes
@@ -386,9 +387,9 @@ it is an unverified assessment risk, not a proven incorrect verdict, tracked in
 Gate 8 checks whether the selected target already contains the integration. A
 deliberately old `--onto` or stale target can precede integration in the graph
 even when refresh ran afterwards. Such ancestry cannot establish refresh-time
-ordering and leaves the gate indeterminate. Commit dates cannot resolve it. The
-target has no retention ref of its own, so an unreachable target may eventually
-become unreadable.
+ordering without a synchronized UTC observation. Commit dates cannot resolve
+it. The target has no retention ref of its own, so an unreachable target may
+eventually become unreadable.
 
 Content comparison is not an oracle. Tree identity and cumulative patch
 identity can both match a commit that is not the boundary: an added change
@@ -439,3 +440,27 @@ remaining unresolved, a fork-based parent, a shallow clone, and a run that
 leaves the repository unchanged. The interoperability journey — a child still
 finding its parent after `git plonk --hard` deleted that parent's branch — is in
 `tests/integration/features/git_plonk_stack.feature`.
+
+### Refresh observation time
+
+New refresh records also store an aware UTC observation timestamp in the
+reserved evidence value as `stack-record-refreshed@<target>@<UTC-time>`. The
+command accepts an injected clock through `WheresatDependencies.clock`. In
+production the default reads the host UTC clock. Birth and older records have
+no timestamp and require no migration. The parser rejects malformed or non-UTC
+timestamps. The complete record, including this observation, participates in
+comparison and rollback under the shared mutation lock.
+
+When target ancestry cannot establish inclusion, Gate 8 compares the recorded
+observation with the authoritative forge `merged_at` timestamp. This assumes
+the host and forge clocks are synchronized. A strictly later integration
+demotes the record. An earlier integration preserves the claim. Observations
+within the same second, or a missing or malformed time, leave ordering
+indeterminate. Commit author and committer dates supply no ordering evidence.
+Clock skew can invalidate the chronological inference, so hosts recording
+boundaries must keep their clocks synchronized. Existing records without an
+observation retain the conservative graph-only behaviour.
+
+A failed query concerning only the known recorded boundary stays scoped to that
+boundary. Independent evidence may still establish the same boundary. A pending
+rival at an equal or stronger rank continues to block a different answer.

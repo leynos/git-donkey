@@ -256,6 +256,7 @@ def _facts(
     return GraphFacts(
         parent_head=draw(st.one_of(st.none(), st.sampled_from(commits))),
         landed=landed,
+        recorded_target=draw(st.one_of(st.none(), st.sampled_from(commits))),
         ancestry=_ancestry(commits, draw),
         range_contents=contents,
         range_minus_parent=_without_some(contents, draw),
