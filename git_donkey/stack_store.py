@@ -211,11 +211,18 @@ class GitStackRecordReader:
 
         Raises
         ------
+        stack_record_ports.StackRecordError
+            If Git cannot read the anchor ref.
         ValueError
             If the branch name would be unsafe in a ref path.
 
         """
-        return self._ref_value(stack_record_git.base_ref_path(branch))
+        try:
+            return self._ref_value(stack_record_git.base_ref_path(branch))
+        except GitCommandError as exc:
+            detail = stack_record_faults.git_failure(exc)
+            message = f"cannot read the anchor for {branch!r}: {detail}"
+            raise stack_record_ports.StackRecordError(message) from exc
 
     def tombstone(self, branch: str) -> str | None:
         """Return the tip preserved for ``branch``, or ``None`` when unrecorded.

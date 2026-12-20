@@ -51,6 +51,7 @@ from tests.integration.wheresat_record_helpers import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
     from git import Repo
@@ -554,8 +555,13 @@ def test_configuration_changed_during_command_is_preserved(
 
 
 @pytest.mark.parametrize("git_error", [False, True])
+@pytest.mark.parametrize("json_output", [False, True])
 def test_observation_read_failure_prevents_refresh(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], *, git_error: bool
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    git_error: bool,
+    json_output: bool,
 ) -> None:
     """An unreadable observation remains unavailable even if a retry would work."""
     scenario = stacked_child(tmp_path)
@@ -579,11 +585,81 @@ def test_observation_read_failure_prevents_refresh(
         return original(reader, branch)
 
     with mock.patch.object(stack_store.GitStackRecordReader, "read", fail_first):
-        run = run_record(scenario, capsys, expected=scenario.boundary)
+        run = run_wheresat_in(
+            scenario,
+            wheresat.WheresatOptions(
+                record=True, expected_old=scenario.boundary, json=json_output
+            ),
+            capsys,
+        )
 
     assert run.exit_code == Status.INDETERMINATE, run
-    assert "initial record observation unavailable" in run.stdout, run
+    if json_output:
+        assert run.envelope["verdict"] == "indeterminate", run
+        assert run.envelope["exitCode"] == Status.INDETERMINATE, run
+        assert "initial record observation unavailable" in str(run.envelope), run
+    else:
+        assert "initial record observation unavailable" in run.stdout, run
     assert reads == 1, "the command must preserve the failed observation"
     assert not before.differences(reading(scenario)), (
         "a failed observation writes nothing"
     )
+
+
+@pytest.mark.parametrize("phase", ["anchor", "rollback"])
+def test_rollback_capture_read_failure_preserves_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], phase: str
+) -> None:
+    """Refuse before writing when validation passes but rollback capture fails."""
+    scenario = stacked_child(tmp_path)
+    before = reading(scenario)
+    original = stack_writes.GitStackRecordWriter._refresh_locked
+    capture_attempted = False
+
+    def fail_capture(
+        writer: stack_writes.GitStackRecordWriter,
+        record: stack_records.StackRecord,
+        values: cabc.Mapping[stack_record_git.RecordKey, str],
+        *,
+        expected_old: str,
+    ) -> None:
+        """Fail Git's configuration listing after the lock-held comparison."""
+        nonlocal capture_attempted
+        capture_attempted = True
+        error = GitCommandError(
+            ["git", "config"], 128, stderr="rollback configuration unavailable"
+        )
+        with mock.patch.object(Git, "config", side_effect=error, create=True):
+            original(writer, record, values, expected_old=expected_old)
+
+    def fail_anchor(
+        reader: stack_store.GitStackRecordReader, branch: str
+    ) -> str | None:
+        """Fail the refresh expectation read before constructing a writer."""
+        nonlocal capture_attempted
+        capture_attempted = True
+        error = GitCommandError(
+            ["git", "for-each-ref"], 128, stderr="rollback configuration unavailable"
+        )
+        with mock.patch.object(Git, "for_each_ref", side_effect=error, create=True):
+            return original_anchor(reader, branch)
+
+    original_anchor = stack_store.GitStackRecordReader.anchor
+    target, name, replacement = (
+        (stack_store.GitStackRecordReader, "anchor", fail_anchor)
+        if phase == "anchor"
+        else (stack_writes.GitStackRecordWriter, "_refresh_locked", fail_capture)
+    )
+    with mock.patch.object(target, name, replacement):
+        run = run_wheresat_in(
+            scenario,
+            wheresat.WheresatOptions(
+                record=True, json=True, expected_old=scenario.boundary
+            ),
+            capsys,
+        )
+
+    assert capture_attempted, "the validated refresh reached rollback-state capture"
+    assert run.exit_code == Status.UNUSABLE, run
+    assert "rollback configuration unavailable" in str(run.envelope["error"]), run
+    assert not before.differences(reading(scenario)), "no artefact changed"

@@ -321,7 +321,12 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         expected_old: str,
     ) -> None:
         """Update ``record`` with the record lock already held."""
-        previous = self._branch_config(record.branch)
+        try:
+            previous = self._branch_config(record.branch)
+        except GitCommandError as exc:
+            detail = stack_record_faults.git_failure(exc)
+            message = f"cannot capture the stack record for {record.branch!r}: {detail}"
+            raise stack_record_ports.StackRecordError(message) from exc
         # The anchor and the values are one commit boundary. A failed anchor
         # CAS changed nothing and must not undo a concurrent writer's record, so
         # that refusal is re-raised before the rollback handler.

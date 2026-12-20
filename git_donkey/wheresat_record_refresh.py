@@ -103,7 +103,15 @@ def _refresh(
     """Write the established boundary into the branch's stack record."""
     branch = context.request.branch
     existing = _recorded(branch, context=context)
-    anchor = context.records.anchor(branch)
+    try:
+        anchor = context.records.anchor(branch)
+    except stack_record_ports.StackRecordError as exc:
+        observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_malformed")
+        message = (
+            f"the anchor for {branch!r} cannot be read, so it "
+            f"cannot be refreshed: {exc}"
+        )
+        raise WheresatUsageError(message) from exc
     expected_old = _expected_old(branch, anchor, expected)
     record = stack_records.StackRecord(
         branch=branch,

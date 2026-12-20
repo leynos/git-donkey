@@ -581,7 +581,9 @@ the behavioural contracts callers rely on are:
 - `GitStackRecordReader.read` translates Git ref and configuration failures
   into `StackRecordError`, retaining the cause and Git's diagnostic detail.
   Command code captures that domain error as a malformed observation without
-  depending on GitPython exceptions.
+  depending on GitPython exceptions. Anchor reads and the writer's rollback
+  capture also translate failed Git reads before any refresh mutation. The
+  command reports those refusals with their diagnostic detail.
 - `StackRecordRefresher.refresh` and `GitStackRecordWriter.refresh` require
   keyword-only `expected_record`, the complete record observed before
   assessment. The writer compares it under the shared mutation lock before the
