@@ -364,13 +364,13 @@ is not recovered. This is why fork-point output is a derived candidate
 requiring corroboration, never an answer, and why the preserved tip supplies
 one such candidate when it is the fork point the child actually used.
 
-Fork-point and merge-base evidence can describe different target states. The
-collector resolves the target commit for merge-base evidence when the request
-is resolved, while fork-point evidence reads a live ref and its reflog. A reset
-between the two reads can make those inputs refer to different target states.
-Whether that can produce an incorrect full assessment has not been established:
-it is an unverified assessment risk, not a proven incorrect verdict, tracked in
-[#214](https://github.com/leynos/git-donkey/issues/214).
+A reset after the merge-base read can leave a live reflog that corroborates the
+old merge base and establishes a boundary across two target states. The
+collector compares the named target with the resolved commit immediately before
+and after asking Git for the fork point. A mismatch or unreadable ref leaves
+this derived source unanswered. The original ref still selects the reflog.
+These checks cannot detect a ref that moves away and back between observations
+or an independent rewrite of its reflog.
 
 Gate 8 infers supersession from ancestry rather than integration timing. A
 stack record stores no integration time, so the gate treats a parent's landed

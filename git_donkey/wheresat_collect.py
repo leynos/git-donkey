@@ -375,30 +375,33 @@ def _merge_base_evidence(context: CollectionContext) -> CollectionResult:
     return _result(candidates, faults)
 
 
+def _fork_point(context: CollectionContext, ref: RefName) -> str | None:
+    """Bracket the live reflog query with checks against the pinned target."""
+
+    def check_target() -> None:
+        """Reject a moved target without imposing its identity on tombstones."""
+        if (
+            ref == context.target_ref
+            and context.graph.resolve(ref) != context.request.target
+        ):
+            message = f"target {ref} moved during fork-point collection"
+            raise WheresatGraphError(message)
+
+    check_target()
+    answer = context.graph.fork_point(ref, context.request.child_tip)
+    check_target()
+    return answer
+
+
 def _fork_point_evidence(context: CollectionContext) -> CollectionResult:
-    """Return the commits the surviving reflogs say the child forked from.
-
-    A fork point is read out of a reflog, so every question this rung asks is
-    asked about a *ref*: the target when it was resolved from one, and the
-    tombstone ref when the parent's head came from one. A ref whose reflog has
-    expired yields no fork point, which is an answer and not a fault — the
-    reflog's absence is precisely what makes this rung derived evidence
-    requiring corroboration.
-
-    Returns
-    -------
-    CollectionResult
-        One candidate per reflog that named a fork point, each named by the ref
-        it was read from, or the reason a question could not be put.
-
-    """
+    """Collect derived evidence from target and tombstone reflogs."""
     child_tip = context.request.child_tip
     candidates: list[Candidate] = []
     faults: list[Fault] = []
     for ref in _fork_point_refs(context):
         answer, fault = ask(
             f"cannot find the fork point of {child_tip} and {ref}",
-            functools.partial(context.graph.fork_point, ref, child_tip),
+            functools.partial(_fork_point, context, ref),
         )
         if fault is not None:
             faults.append(fault)
