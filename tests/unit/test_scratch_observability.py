@@ -11,14 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from git_donkey import observability, scratch, scratch_runtime
+from git_donkey import observability, scratch, scratch_observability, scratch_runtime
 from tests.observability_helpers import RecordingRecorder, declared_attribute_values
 
 
-def test_scratch_storage_spans(
-    tmp_path: Path, recording_recorder: RecordingRecorder
-) -> None:
+def test_scratch_storage_spans(tmp_path: Path) -> None:
     """Storage and lock timings must never include user-provided identifiers."""
+    recording_recorder = RecordingRecorder()
     proc = tmp_path / "proc"
     (proc / "self/fd").mkdir(parents=True)
     (proc / "self/mountinfo").touch()
@@ -33,7 +32,12 @@ def test_scratch_storage_spans(
         ["migrate", "active", "private-import", str(payload), "--purpose", "secret"],
     ]
     for args in args_list:
-        scratch.main(args, inputs=inputs, locate=lambda: tmp_path / "repo")
+        scratch.main(
+            args,
+            inputs=inputs,
+            recorder=recording_recorder,
+            locate=lambda: tmp_path / "repo",
+        )
     operations = {span.operation for span in recording_recorder.spans}
     assert {
         "scratch_create",
@@ -56,7 +60,7 @@ def test_scratch_storage_spans(
 def test_lock_failure(tmp_path: Path, recording_recorder: RecordingRecorder) -> None:
     """A refused lock reports a bounded failure without emitting the exception text."""
 
-    def refuse(_fd: int, _flags: int) -> typ.Never:
+    def refuse(_fd: int) -> typ.Never:
         """Refuse the injected acquisition without touching other locks."""
         raise PermissionError(str(tmp_path))
 
@@ -64,8 +68,8 @@ def test_lock_failure(tmp_path: Path, recording_recorder: RecordingRecorder) -> 
         pytest.raises(PermissionError),
         scratch_runtime.locked(
             tmp_path,
-            acquire=lambda fd: scratch._acquire(
-                fd, recorder=recording_recorder, flock=refuse
+            acquire=lambda fd: scratch_observability._acquire(
+                fd, recorder=recording_recorder, acquire=refuse
             ),
         ),
     ):

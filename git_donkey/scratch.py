@@ -10,7 +10,6 @@ on standard output and reports operational errors on standard error.
 import collections.abc as cabc
 import dataclasses
 import datetime as dt
-import fcntl
 import functools
 import getpass
 import json
@@ -23,12 +22,14 @@ from cyclopts import App, Parameter
 from git import GitError, Repo
 
 from git_donkey import observability
+from git_donkey.scratch_cleanup import _Event, _Review, _review_task
 from git_donkey.scratch_inspect import Inspection, inspect_source
 from git_donkey.scratch_inventory import Reader, list_entries
 from git_donkey.scratch_inventory import scan as _scan
 from git_donkey.scratch_observability import (
+    _acquire,
     _event,
-    _ObservedRemoval,
+    _timed,
     _transaction,
     _withdraw_event,
 )
@@ -36,19 +37,15 @@ from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_remove import Withdrawal
 from git_donkey.scratch_render import (
     _cleanup_report,
-    _ConfirmationRefusalError,
     _diagnostic,
     _inventory_report,
     _report,
 )
 from git_donkey.scratch_review import (
-    ConfirmationError,
     Inventory,
-    Preview,
-    Receipt,
     Review,
 )
-from git_donkey.scratch_runtime import Runtime, locked, validated_root
+from git_donkey.scratch_runtime import Runtime, _exclusive, locked, validated_root
 from git_donkey.scratch_store import Task
 from git_donkey.scratch_token import confirmation as _confirmation
 from git_donkey.scratch_transactions import create, update
@@ -57,7 +54,6 @@ type _Scan = cabc.Callable[[Path, dt.datetime, Reader], Inventory]
 type _Withdraw = cabc.Callable[
     [Path, Inspection, cabc.Callable[[Path], Inspection]], None
 ]
-type _Event = cabc.Callable[[Category, str], None]
 type _Confirmation = cabc.Callable[[Path, str], str]
 type _Locator = cabc.Callable[[], Path]
 
@@ -129,43 +125,6 @@ def _root(root: Path | None, locate: _Locator) -> Path:
     return validated_root(path)
 
 
-def _withdraw(
-    path: Path,
-    reviewed: Inspection,
-    inspect: cabc.Callable[[Path], Inspection],
-    *,
-    recorder: observability.Recorder,
-) -> None:
-    """Time the filesystem command at the composition boundary."""
-    with recorder.span("scratch_withdraw"):
-        Withdrawal(_withdraw_event).withdraw(path, reviewed, inspect)
-
-
-def _inspect(
-    path: Path,
-    *,
-    inputs: Inputs,
-    reviewed_pids: tuple[int, ...],
-    recorder: observability.Recorder,
-) -> Inspection:
-    """Time the read adapter using the command's process scope."""
-    with recorder.span("scratch_inspect"):
-        return inspect_source(
-            path, procfs=inputs.procfs, uid=inputs.uid, reviewed_pids=reviewed_pids
-        )
-
-
-def _acquire(
-    fd: int,
-    *,
-    recorder: observability.Recorder,
-    flock: cabc.Callable[[int, int], None] = fcntl.flock,
-) -> None:
-    """Measure only the wait for exclusive access."""
-    with _transaction(recorder, "scratch_lock_wait"):
-        flock(fd, fcntl.LOCK_EX)
-
-
 def _runtime(
     inputs: Inputs,
     recorder: observability.Recorder,
@@ -175,11 +134,19 @@ def _runtime(
     return Runtime(
         inputs.now,
         inputs.owner,
-        functools.partial(
-            _inspect, inputs=inputs, reviewed_pids=reviewed_pids, recorder=recorder
+        _timed(
+            recorder,
+            "scratch_inspect",
+            functools.partial(
+                inspect_source,
+                procfs=inputs.procfs,
+                uid=inputs.uid,
+                reviewed_pids=reviewed_pids,
+            ),
         ),
         lock=functools.partial(
-            locked, acquire=functools.partial(_acquire, recorder=recorder)
+            locked,
+            acquire=functools.partial(_acquire, recorder=recorder, acquire=_exclusive),
         ),
     )
 
@@ -205,16 +172,6 @@ class _Update(_Migration):
 _UPDATE_DEFAULT = _Update()
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class _Review:
-    """Separate preview from item-specific confirmation."""
-
-    root: Path | None = None
-    reviewed_pid: tuple[int, ...] = ()
-    confirm: str | None = None
-    authorize_recovery: bool = False
-
-
 _REVIEW_DEFAULT = _Review()
 
 
@@ -222,7 +179,9 @@ _REVIEW_DEFAULT = _Review()
 class _Ports:
     """Compose the inventory and review services for one command."""
 
-    recorder: observability.Recorder
+    recorder: observability.Recorder = dataclasses.field(
+        default_factory=observability.get_recorder
+    )
     inventory: _Inventory = list_entries
     scan: _Scan = _scan
     withdraw: _Withdraw | None = None
@@ -246,7 +205,9 @@ def _service(ports: _Ports, runtime: Runtime) -> Review[Path, Inspection]:
         runtime.lock,
         ports.withdraw
         if ports.withdraw is not None
-        else functools.partial(_withdraw, recorder=ports.recorder),
+        else _timed(
+            ports.recorder, "scratch_withdraw", Withdrawal(_withdraw_event).withdraw
+        ),
         ports.confirmation,
     )
 
@@ -342,22 +303,6 @@ class _Commands:
         print(json.dumps(_cleanup_report(item.root, result)))
 
 
-def _review_task(
-    service: Review[Path, Inspection], item: Task, options: _Review, event: _Event
-) -> Preview | Receipt:
-    """Keep the preview query separate from confirmed withdrawal."""
-    if options.confirm is None:
-        return service.preview(item)
-    location = item.verify_path()
-    try:
-        observed = _ObservedRemoval(service, event)
-        return observed.remove(
-            item, options.confirm, authorize_recovery=options.authorize_recovery
-        )
-    except ConfirmationError as exc:
-        raise _ConfirmationRefusalError(location, exc) from exc
-
-
 def _commands(commands: _Commands) -> App:
     """Share one lazy checkout lookup within this invocation only."""
     app = App(name="git scratch", help="Manage scratch tasks and review retention.")
@@ -373,6 +318,7 @@ def _commands(commands: _Commands) -> App:
 class _Overrides(typ.TypedDict, total=False):
     """Allow individual review ports to be replaced at the entry point."""
 
+    recorder: observability.Recorder
     inventory: _Inventory
     scan: _Scan
     withdraw: _Withdraw
@@ -397,7 +343,9 @@ def main(
         Supply the checkout path instead of consulting WORKTREE_PATH or Git.
     inputs : Inputs, optional
         Fixed time, process table and identity. Defaults to the local context.
-    **ports : callable
+    recorder : Recorder, optional
+        Receive command spans and outcomes. Defaults to the active recorder.
+    **ports : keyword arguments
         Override inventory for directory classification or supply any of the
         scan, withdraw, event or confirmation callbacks for audit and clean.
         The CLI binds inspection and locking together for every writer so
@@ -420,9 +368,7 @@ def main(
 
     try:
         locator = functools.cache(_checkout if locate is None else locate)
-        app = _commands(
-            _Commands(locator, context, _Ports(observability.get_recorder(), **ports))
-        )
+        app = _commands(_Commands(locator, context, _Ports(**ports)))
         app(tokens, result_action="return_value")
     except (OSError, ValueError, GitError, OverflowError) as exc:
         print(json.dumps(_diagnostic(exc)), file=sys.stderr)

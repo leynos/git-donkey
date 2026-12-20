@@ -343,18 +343,23 @@ def test_redirected_manifest(task: Task) -> None:
     assert manifest.is_symlink(), "Do not replace an external reference"
 
 
+def _fail_encoding(_data: Manifest) -> typ.Never:
+    """Fail after opening the new file to exercise real staging cleanup."""
+    msg = "write failed"
+    raise OSError(msg)
+
+
 def test_failed_replacement_cleanup(task: Task) -> None:
     """A failed write preserves the original and discards the temporary file."""
     store.create(task, _DETAILS, task.root.parent)
     path = task.verify_path()
     manifest = path / "scratch.toml"
     before = manifest.read_bytes()
-    with (
-        mock.patch.object(
-            persistence.tomli_w, "dump", side_effect=OSError("write failed")
-        ),
-        pytest.raises(OSError, match="write failed"),
-    ):
+    io = dataclasses.replace(
+        task.io, replace=functools.partial(persistence._replace, encode=_fail_encoding)
+    )
+    task = dataclasses.replace(task, io=io)
+    with pytest.raises(OSError, match="write failed"):
         store.update(task, Metadata(purpose="changed"), None)
     assert manifest.read_bytes() == before, "Preserve the previous version"
     assert list(path.iterdir()) == [manifest], "Remove all staging files"
@@ -362,12 +367,12 @@ def test_failed_replacement_cleanup(task: Task) -> None:
 
 def test_failed_exclusive_cleanup(task: Task) -> None:
     """Exclusive creation must remove its own incomplete manifest after failure."""
-    with (
-        mock.patch.object(
-            persistence.tomli_w, "dump", side_effect=OSError("write failed")
-        ),
-        pytest.raises(OSError, match="write failed"),
-    ):
+    io = dataclasses.replace(
+        task.io,
+        install=functools.partial(persistence._exclusive, encode=_fail_encoding),
+    )
+    task = dataclasses.replace(task, io=io)
+    with pytest.raises(OSError, match="write failed"):
         store.create(task, _DETAILS, task.root.parent)
     assert not task.verify_path().exists(), "Remove the partial manifest and directory"
 

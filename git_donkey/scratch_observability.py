@@ -11,7 +11,6 @@ import logging
 
 from git_donkey import observability
 from git_donkey.scratch_policy import Category
-from git_donkey.scratch_render import _review_events
 from git_donkey.scratch_review import (
     ConfirmationError,
     Observation,
@@ -41,6 +40,38 @@ def _transaction(
             )
             raise
         recorder.record(observability.Observation(operation, "success"))
+
+
+def _review_events(
+    error: ConfirmationError | RecoveryAuthorizationError,
+) -> tuple[str, str]:
+    """Translate a typed refusal into bounded review labels."""
+    if isinstance(error, RecoveryAuthorizationError):
+        return "eligible", "recovery_refused"
+    return ("blocked" if error.blockers else "eligible"), "token_mismatch"
+
+
+def _timed[**P, T](
+    recorder: observability.Recorder,
+    operation: observability.Operation,
+    adapter: cabc.Callable[P, T],
+) -> cabc.Callable[P, T]:
+    """Measure an injected filesystem operation without constructing it."""
+
+    def measured(*args: P.args, **kwargs: P.kwargs) -> T:
+        """Forward the complete adapter signature unchanged."""
+        with recorder.span(operation):
+            return adapter(*args, **kwargs)
+
+    return measured
+
+
+def _acquire(
+    fd: int, *, recorder: observability.Recorder, acquire: cabc.Callable[[int], None]
+) -> None:
+    """Measure only the wait for exclusive access."""
+    with _transaction(recorder, "scratch_lock_wait"):
+        acquire(fd)
 
 
 def _event(category: Category, result: str) -> None:

@@ -10,6 +10,7 @@ from pathlib import Path
 from git import GitError
 
 from git_donkey.scratch_blockers import Blocker, BlockerKind
+from git_donkey.scratch_cleanup import _ConfirmationRefusalError
 from git_donkey.scratch_manifest import Manifest
 from git_donkey.scratch_move import MoveRefusedError
 from git_donkey.scratch_remove import WithdrawalChangedError
@@ -56,25 +57,6 @@ def explain(root: Path, reasons: list[Blocker]) -> list[str]:
         )
         for item in reasons
     ]
-
-
-class _ConfirmationRefusalError(ValueError):
-    """Attach the pre-review location without further storage access."""
-
-    def __init__(self, location: Path, error: ConfirmationError) -> None:
-        """Keep the original refusal and the location used for review."""
-        super().__init__(error)
-        self.location = location
-        self.error = error
-
-
-def _review_events(
-    error: ConfirmationError | RecoveryAuthorizationError,
-) -> tuple[str, str]:
-    """Translate a typed refusal into bounded review labels."""
-    if isinstance(error, RecoveryAuthorizationError):
-        return "eligible", "recovery_refused"
-    return ("blocked" if error.blockers else "eligible"), "token_mismatch"
 
 
 def _refusal(location: Path, error: ConfirmationError | WithdrawalChangedError) -> str:

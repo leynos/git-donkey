@@ -227,7 +227,9 @@ the canonical source for responsibilities and contract ownership:
   diagnostics. It owns blocker wording and recovery authorization guidance.
 - `git_donkey.scratch_observability` records bounded outcomes and transaction
   times. It wraps removal to record authorization outcomes without adding
-  logging to the policy. The CLI times inspection and withdrawal.
+  logging to the policy. It times the adapters supplied by the CLI.
+- `git_donkey.scratch_cleanup` dispatches previews and confirmed removals.
+  It preserves the reviewed location if confirmation fails.
 - `git_donkey.scratch_token` binds a confirmation to one physical task
   location and the digest of the inspected contents.
 - `git_donkey.scratch_manifest` maps TOML records to the typed `Manifest`

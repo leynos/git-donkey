@@ -37,25 +37,34 @@ def _read(path: Path, category: Category) -> Manifest:
     return validate_manifest(data, category)
 
 
-def _exclusive(path: Path, data: Manifest) -> None:
+def _encode(data: Manifest) -> bytes:
+    """Serialize a verified record for the binary manifest stream."""
+    return tomli_w.dumps(data).encode("utf-8")
+
+
+def _exclusive(
+    path: Path, data: Manifest, *, encode: cabc.Callable[[Manifest], bytes] = _encode
+) -> None:
     """Remove only a partial manifest that this call created."""
     manifest = path / _MANIFEST
     stream = manifest.open("xb")
     try:
         with stream:
-            tomli_w.dump(data, stream)
+            stream.write(encode(data))
     except (OSError, ValueError):
         manifest.unlink(missing_ok=True)
         raise
 
 
-def _replace(path: Path, data: Manifest) -> None:
+def _replace(
+    path: Path, data: Manifest, *, encode: cabc.Callable[[Manifest], bytes] = _encode
+) -> None:
     """Make the atomic replacement the last fallible installation step."""
     pending = None
     try:
         with tempfile.NamedTemporaryFile(dir=path, delete=False) as stream:
             pending = Path(stream.name)
-            tomli_w.dump(data, stream)
+            stream.write(encode(data))
         pending.replace(path / _MANIFEST)
     except (OSError, ValueError):
         if pending is not None:

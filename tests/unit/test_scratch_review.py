@@ -23,7 +23,6 @@ from hypothesis import strategies as st
 
 from git_donkey import (
     observability,
-    scratch,
     scratch_leases,
     scratch_observability,
     scratch_remove,
@@ -89,7 +88,7 @@ def review() -> Review[Path, Inspection]:
         _NOW,
         _observe,
         locked,
-        functools.partial(scratch._withdraw, recorder=observability.NullRecorder()),
+        scratch_remove.Withdrawal(scratch_observability._withdraw_event).withdraw,
         confirmation,
     )
 
@@ -159,7 +158,7 @@ def test_retirement_requires_current_token(payloads: list[bytes]) -> None:
         _NOW,
         _observe,
         locked,
-        functools.partial(scratch._withdraw, recorder=observability.NullRecorder()),
+        scratch_remove.Withdrawal(scratch_observability._withdraw_event).withdraw,
         confirmation,
     )
     with tempfile.TemporaryDirectory() as directory:
@@ -282,7 +281,9 @@ def test_rollback_events(
     recorder = observability.LoggingRecorder(logging.getLogger(__name__))
     review = dataclasses.replace(
         review,
-        withdraw=functools.partial(scratch._withdraw, recorder=recorder),
+        withdraw=scratch_observability._timed(
+            recorder, "scratch_withdraw", review.withdraw
+        ),
     )
 
     def fail(_file: str, dir_fd: int) -> None:
