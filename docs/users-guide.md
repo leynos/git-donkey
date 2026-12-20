@@ -943,6 +943,12 @@ Options:
   [four stored configuration values](v0-3-0-migration-guide.md#inspect-a-stack-record),
   including the parent. The anchor ref is separate.
 
+A refresh records the target commit selected for replay. If a squash already
+appeared in that target, the squash alone does not weaken the record. A later
+integration that excludes the boundary demotes the record and requires
+corroboration. Older records lack a target, so a squash that excludes the
+boundary can leave the answer indeterminate.
+
 Refresh a record when its anchor ref has been collected — the configuration
 still names the boundary, and the refresh writes the ref back — or when the
 record should say the branch has been restated at the tip it has since reached.

@@ -119,6 +119,7 @@ def _refresh(
         base=assessment.old_base,
         recorded_from=context.request.child_tip,
         evidence=stack_records.EVIDENCE_REFRESHED,
+        recorded_target=context.request.target,
     )
     _write_record(record, expected_old, existing, records=records_factory())
 

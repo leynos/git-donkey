@@ -226,6 +226,7 @@ class CollectedEvidence:
     warnings: tuple[str, ...] = ()
     capped: bool = False
     rung_outcomes: tuple[RungOutcome, ...] = ()
+    recorded_target: str | None = None
 
 
 def _record_evidence(context: CollectionContext) -> CollectionResult:
@@ -520,10 +521,16 @@ def collect_evidence(
     asked = _asked_for(context.request, sources)
     candidates, rung_faults, rung_outcomes = _rung_results(prepared, asked)
     kept, cap_faults, capped = _capped(candidates)
+    record = (
+        prepared.record
+        if isinstance(prepared.record, stack_records.StackRecord)
+        else None
+    )
     return CollectedEvidence(
+        recorded_target=record.recorded_target if record else None,
         candidates=kept,
         parent_head=prepared.parent_head,
-        recorded_from=_recorded_from(prepared.record),
+        recorded_from=record.recorded_from if record else None,
         faults=(
             *unranked(faults),
             *rung_faults,
@@ -681,15 +688,6 @@ def _fork_point_refs(context: CollectionContext) -> tuple[RefName, ...]:
     if context.parent_head is not None and context.parent_head.ref:
         refs.append(context.parent_head.ref)
     return tuple(refs)
-
-
-def _recorded_from(record: stack_records.RecordResult) -> str | None:
-    """Return the child tip a stack record was written against, if there is one."""
-    match record:
-        case stack_records.StackRecord(recorded_from=tip):
-            return tip
-        case _:
-            return None
 
 
 def _record_candidate(

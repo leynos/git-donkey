@@ -29,12 +29,14 @@ from git_donkey.wheresat_records import (
     GATE_NAMES,
     Ancestry,
     Established,
+    EvidenceKind,
     GateName,
     GateOutcome,
     Indeterminate,
     Unresolved,
 )
 from git_donkey.wheresat_run_policy import EXIT_CODES
+from tests.unit.wheresat_candidates import attested
 from tests.unit.wheresat_helpers import (
     BOUNDARY_PATCH,
     CHILD_BELOW,
@@ -48,6 +50,7 @@ from tests.unit.wheresat_helpers import (
     OLD_BASE,
     PARENT_GATES,
     REPLAY_RANGE,
+    TARGET,
     Case,
     assessment_of,
     failed_gates,
@@ -506,3 +509,34 @@ def test_gate_eight_reports_the_ancestry_it_could_not_answer(
     assert reported[0].detail == detail, (
         f"gate 8 must report the question Git could not answer: {reported[0].detail}"
     )
+
+
+@pytest.mark.parametrize(
+    ("snapshot", "included", "later", "verdict"),
+    [
+        (TARGET, Ancestry.ANCESTOR, Ancestry.NOT_ANCESTOR, Established),
+        (CHILD_BELOW, Ancestry.NOT_ANCESTOR, Ancestry.ANCESTOR, Unresolved),
+        (None, Ancestry.UNKNOWN, Ancestry.UNKNOWN, Indeterminate),
+        (CHILD_BELOW, Ancestry.NOT_ANCESTOR, Ancestry.NOT_ANCESTOR, Indeterminate),
+    ],
+)
+def test_squash_order_controls_record_eligibility(
+    snapshot: str | None,
+    included: Ancestry,
+    later: Ancestry,
+    verdict: type[Established | Unresolved | Indeterminate],
+) -> None:
+    """Only proven later integration demotes the sole attested candidate."""
+    case = permissive()
+    answers = dict(case.facts.ancestry)
+    answers[OLD_BASE, LANDED] = Ancestry.NOT_ANCESTOR
+    if snapshot is not None:
+        answers[LANDED, snapshot] = included
+        answers[snapshot, LANDED] = later
+    facts = dataclasses.replace(case.facts, ancestry=answers, recorded_target=snapshot)
+    candidate = attested(OLD_BASE, EvidenceKind.STACK_RECORD_REFRESHED)
+    result = assessment_of(
+        dataclasses.replace(case, facts=facts, candidates=(candidate,))
+    )
+
+    assert isinstance(result, verdict), result

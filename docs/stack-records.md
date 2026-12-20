@@ -75,14 +75,22 @@ authoritative for the thing it is actually good at.
 Configuration holds the **values**, under four keys in the branch's own
 configuration section:
 
-| Key                                     | Holds                                 |
-| --------------------------------------- | ------------------------------------- |
-| `branch.<branch>.stackParent`           | the parent's identity, versioned      |
-| `branch.<branch>.stackBase`             | the boundary commit, a full object ID |
-| `branch.<branch>.stackBaseRecordedFrom` | the child tip observed when written   |
-| `branch.<branch>.stackBaseEvidence`     | the evidence kind that established it |
+| Key                                     | Holds                                     |
+| --------------------------------------- | ----------------------------------------- |
+| `branch.<branch>.stackParent`           | the parent's identity, versioned          |
+| `branch.<branch>.stackBase`             | the boundary commit, a full object ID     |
+| `branch.<branch>.stackBaseRecordedFrom` | the child tip observed when written       |
+| `branch.<branch>.stackBaseEvidence`     | evidence kind and optional refresh target |
 
 _Table 1: the four configuration keys that carry a record's values._
+
+A refresh writes `stack-record-refreshed@<target>` into the evidence field,
+where `<target>` is the full resolved replay target object ID. Keeping the two
+values together prevents an older writer from leaving a stale target behind
+when it replaces the evidence. Older readers treat the extended kind as
+unclassified. Birth records and earlier unsuffixed refreshes remain readable
+with unknown ordering. A malformed target makes the record malformed. The
+target participates in the same locked comparison and rollback as the tip.
 
 The anchor ref `refs/stack-bases/<encoded-branch>` holds the same boundary
 commit as `stackBase`. It exists to keep that commit reachable, so `git gc`

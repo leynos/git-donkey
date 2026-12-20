@@ -28,6 +28,7 @@ from tests.unit.wheresat_helpers import (
     CHILD_TIP,
     DEFAULT_WINDOW,
     OLD_BASE,
+    TARGET,
     assessment_of,
     parent_pull_request,
     permissive,
@@ -168,7 +169,7 @@ def _request() -> wheresat_records.BoundaryRequest:
     return wheresat_records.BoundaryRequest(
         branch=_BRANCH,
         child_tip=CHILD_TIP,
-        target=CHILD_TIP,
+        target=TARGET,
         parent=None,
         deep=False,
         heuristic_window=DEFAULT_WINDOW,
@@ -402,18 +403,12 @@ def test_a_record_refresh_uses_the_injected_record_writer(
     assert not outcome.ref_factory_calls, (
         "a durable boundary leaves the ref writer factory uncalled"
     )
-    assert record_writer.refreshed == [
-        (
-            stack_records.StackRecord(
-                branch=_BRANCH,
-                parent=_record().parent,
-                base=OLD_BASE,
-                recorded_from=CHILD_TIP,
-                evidence=stack_records.EVIDENCE_REFRESHED,
-            ),
-            OLD_BASE,
-        )
-    ], "the refresh is one compare-and-swap through the record writer port"
+    refreshed = dataclasses.replace(
+        _record(), evidence=stack_records.EVIDENCE_REFRESHED, recorded_target=TARGET
+    )
+    assert record_writer.refreshed == [(refreshed, OLD_BASE)], (
+        "the refresh is one compare-and-swap through the record writer port"
+    )
 
 
 def test_an_unresolved_record_run_builds_no_writer(tmp_path: Path) -> None:

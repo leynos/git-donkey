@@ -237,17 +237,17 @@ boundary under evaluation.
    the commit is the boundary. Those are why it is one gate among eight rather
    than the whole answer.
 8. **`record-not-superseded`** — applies only to a stack-record candidate. The
-   recorded child tip still exists and is an ancestor of the current
-   `child_tip`, and the recorded boundary is still an ancestor of the parent's
-   landed integration. The record stores no integration timing, so the gate
-   infers supersession from ancestry alone: when the parent's landed history no
-   longer holds the recorded boundary, the record is treated as superseded.
-   That inference does not establish that the integration happened after the
-   record was refreshed; it only shows that the landed history no longer holds
-   the boundary the record attests. `FAILED` demotes the record from attested
-   to derived and records the reason; it does not by itself refuse, and the
-   demoted record may still establish the boundary once another independent
-   source agrees with it.
+   recorded child tip must remain in the child's history. If the parent's
+   integration excludes the boundary, the gate checks the replay target
+   observed at refresh. A target containing the integration preserves the claim
+   after a squash. An integration strictly descending from that target
+   supersedes the claim. A discarded child tip or proven supersession demotes
+   the record to derived evidence, which needs independent corroboration.
+   Missing or divergent ordering evidence makes the clause indeterminate. An
+   unanswered record cannot establish a boundary or serve as demoted
+   corroboration. A sole pending claim yields an indeterminate verdict. An
+   independent pull request head can still establish the boundary without
+   citing that pending record.
 
 An `Established` result requires every **applicable** gate to return `PASSED`.
 A gate whose subject the run never set out to use is not applicable and takes
@@ -380,12 +380,10 @@ Whether that can produce an incorrect full assessment has not been established:
 it is an unverified assessment risk, not a proven incorrect verdict, tracked in
 [#214](https://github.com/leynos/git-donkey/issues/214).
 
-Gate 8 infers supersession from ancestry rather than integration timing. A
-stack record stores no integration time, so the gate treats a parent's landed
-history that no longer holds the recorded boundary as superseding the record,
-even though ancestry does not show whether the integration happened after the
-record was refreshed. Representing that ordering is tracked in
-[#215](https://github.com/leynos/git-donkey/issues/215).
+Gate 8 orders commits relative to the selected target. A deliberately old
+`--onto` records that historical view. Commit dates and the time the command
+ran cannot establish graph ordering. The target has no retention ref of its
+own, so an unreachable target may eventually become unreadable.
 
 Content comparison is not an oracle. Tree identity and cumulative patch
 identity can both match a commit that is not the boundary: an added change

@@ -29,6 +29,7 @@ from tests.unit.wheresat_helpers import (
     OLD_BASE,
     PARENT_HEAD,
     PR_REPOSITORY,
+    TARGET,
     parent_pull_request,
 )
 
@@ -154,7 +155,7 @@ def _context(*, reachable: bool = False) -> wheresat_collect.CollectionContext:
         request=wheresat_records.BoundaryRequest(
             branch=_BRANCH,
             child_tip=CHILD_TIP,
-            target=CHILD_TIP,
+            target=TARGET,
             parent=None,
             deep=False,
             heuristic_window=DEFAULT_WINDOW,
@@ -213,18 +214,12 @@ def test_a_record_refresh_is_written_through_the_record_writer_port() -> None:
     result = writes.record(_established(), requested=True, expected=OLD_BASE)
 
     assert not result, "a successful refresh leaves no warning"
-    assert record_writer.refreshed == [
-        (
-            stack_records.StackRecord(
-                branch=_BRANCH,
-                parent=_record().parent,
-                base=OLD_BASE,
-                recorded_from=CHILD_TIP,
-                evidence=stack_records.EVIDENCE_REFRESHED,
-            ),
-            OLD_BASE,
-        )
-    ], "the refresh is one compare-and-swap through the record writer port"
+    refreshed = dataclasses.replace(
+        _record(), evidence=stack_records.EVIDENCE_REFRESHED, recorded_target=TARGET
+    )
+    assert record_writer.refreshed == [(refreshed, OLD_BASE)], (
+        "the refresh is one compare-and-swap through the record writer port"
+    )
     assert not ref_writer.retained, "recording a stack record retains no boundary"
 
 

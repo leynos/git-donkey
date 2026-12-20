@@ -362,13 +362,8 @@ def _replay_range_excludes_landed_gate(inputs: _GateInputs) -> GateResult:
 def _record_superseded_gate(inputs: _GateInputs) -> GateResult:
     """Gate 8: no parent integration is inferred to supersede the stack record.
 
-    The record stores no integration timing, so supersession is inferred from
-    ancestry: a parent integration whose landed history no longer holds the
-    recorded boundary is treated as superseding it. A record whose birth tip is
-    no longer the child's tip was written at a moment the branch has since
-    moved past, so its claim is read as derived evidence rather than thrown
-    away: the commit it names may still be the boundary, and another source
-    agreeing with it says so.
+    A discarded child tip or a proven later integration demotes the record.
+    An unknown ordering leaves the attested claim unanswered.
 
     Returns
     -------
@@ -424,24 +419,7 @@ def _landed_since_record_clause(
     facts: GraphFacts,
     commit: str,
 ) -> _Clause:
-    """Whether a parent integration supersedes the record's boundary.
-
-    The record stores no integration timing, so supersession is inferred from
-    ancestry alone: when the parent's landed history no longer holds the
-    boundary the record names, the record is treated as superseded, because the
-    boundary it attests is not on the history the child would be replayed
-    onto. That inference does not establish whether the integration happened
-    after the record was refreshed. A run that resolved no integration has
-    found nothing that supersedes the record, which is why this clause passes
-    rather than withholding an answer.
-
-    Returns
-    -------
-    _Clause
-        The clause deciding whether the parent's integration still holds the
-        recorded boundary, which passes when no integration was resolved.
-
-    """
+    """Check integration ordering only if the landing excludes the boundary."""
     landed = facts.landed
     if landed is None:
         return _Clause(
@@ -460,10 +438,30 @@ def _landed_since_record_clause(
             ancestry_outcome(observed, expect=Ancestry.ANCESTOR),
             _ancestry_detail(observed, left=commit, right=landed),
         )
+    return _integration_order(facts, landed)
+
+
+def _integration_order(facts: GraphFacts, landed: str) -> _Clause:
+    """Compare graph positions without assuming that commit dates order writes."""
+    target = facts.recorded_target
+    if target is not None:
+        included = _ancestry(facts, landed, target)
+        if target == landed or included is Ancestry.ANCESTOR:
+            return _Clause(
+                GateOutcome.PASSED,
+                "the refresh target already included the parent's integration",
+            )
+        if (
+            included is Ancestry.NOT_ANCESTOR
+            and _ancestry(facts, target, landed) is Ancestry.ANCESTOR
+        ):
+            return _Clause(
+                GateOutcome.FAILED,
+                "a later integration excludes the recorded boundary",
+            )
     return _Clause(
-        ancestry_outcome(observed, expect=Ancestry.ANCESTOR),
-        f"the parent's integration {short_commit(landed)} does not hold the recorded "
-        "boundary, so the record has been overtaken",
+        GateOutcome.INDETERMINATE,
+        "the integration order relative to the refresh target is unknown",
     )
 
 

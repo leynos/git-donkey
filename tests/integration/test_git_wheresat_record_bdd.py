@@ -314,7 +314,7 @@ def the_record_names_the_refresh(scenario: RecordScenario) -> None:
     the command against a checkout, and it is read back as attested evidence, so
     naming the wrong kind would either overstate the record or lose its weight.
     """
-    written = _values(scenario)[_EVIDENCE]
+    written = _values(scenario)[_EVIDENCE].partition("@")[0]
 
     assert written == stack_records.EVIDENCE_REFRESHED, (
         f"expected the refresh to record the evidence kind "

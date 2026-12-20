@@ -173,6 +173,7 @@ def assemble_facts(
             prefix_patches=patches.prefixes,
             landed_changes=patches.landed_changes,
             prefix_changes=patches.prefix_changes,
+            recorded_target=evidence.recorded_target,
             record_recorded_from=evidence.recorded_from,
             range_merges=merges.answers,
         ),
@@ -228,7 +229,7 @@ def _ancestry_answers(
     whether it is an ancestor of the parent head, gate 3 whether the parent's
     integration commit is on the target, and gate 8 whether the recorded-from
     commit is below the child and whether the candidate is below the
-    integration. Nothing else is asked.
+    integration. Only a missing boundary needs integration ordering.
 
     Returns
     -------
@@ -240,7 +241,7 @@ def _ancestry_answers(
     """
     answers: dict[tuple[str, str], Ancestry] = {}
     faults: list[Fault] = []
-    for question in _ancestry_pairs(context, evidence):
+    for question in _ordered_questions(context, evidence, answers):
         left, right = question.left, question.right
         answer, fault = ask(
             f"cannot tell whether {left} is an ancestor of {right}",
@@ -251,6 +252,45 @@ def _ancestry_answers(
         elif answer is not None:
             answers[left, right] = answer
     return _AncestryAnswers(answers=answers, faults=tuple(faults))
+
+
+def _needs_ordering(
+    evidence: CollectedEvidence,
+    answers: cabc.Mapping[tuple[str, str], Ancestry],
+    landed: str,
+) -> bool:
+    """Return whether a record needs additional ancestry questions for ordering."""
+    if evidence.recorded_target == landed:
+        return False
+    return any(
+        is_record_kind(one.kind)
+        and answers.get((one.commit, landed)) is Ancestry.NOT_ANCESTOR
+        for one in evidence.candidates
+    )
+
+
+def _ordered_questions(
+    context: CollectionContext,
+    evidence: CollectedEvidence,
+    answers: cabc.Mapping[tuple[str, str], Ancestry],
+) -> cabc.Iterator[_AncestryQuestion]:
+    """Ask about refresh ordering only when the landing excludes the boundary."""
+    initial = _ancestry_pairs(context, evidence)
+    yield from initial
+    target = evidence.recorded_target
+    landed = _landed(context)
+    if target is None or landed is None:
+        return
+    if not _needs_ordering(evidence, answers, landed):
+        return
+    asked = {(one.left, one.right) for one in initial}
+    if (landed, target) not in asked:
+        yield _AncestryQuestion(landed, target)
+    if (
+        answers.get((landed, target)) is Ancestry.NOT_ANCESTOR
+        and (target, landed) not in asked
+    ):
+        yield _AncestryQuestion(target, landed)
 
 
 def _replay_ranges(
@@ -650,6 +690,7 @@ def _empty_facts(context: CollectionContext, evidence: CollectedEvidence) -> Gra
         child_history=CommitRange(()),
         cumulative_patch={},
         landed_patch=None,
+        recorded_target=evidence.recorded_target,
         record_recorded_from=evidence.recorded_from,
     )
 

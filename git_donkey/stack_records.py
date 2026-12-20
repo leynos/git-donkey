@@ -157,6 +157,8 @@ class StackRecord:
         The child tip observed when the record was written.
     evidence : str
         The evidence kind that established the boundary.
+    recorded_target : str | None, optional
+        Resolved replay target at refresh, absent on birth and legacy records.
 
     """
 
@@ -165,6 +167,7 @@ class StackRecord:
     base: str
     recorded_from: str
     evidence: str
+    recorded_target: str | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -393,6 +396,18 @@ def _missing_fields(fields: RecordFields) -> list[str]:
     return [name for name, has_value in present.items() if not has_value]
 
 
+def _refresh_evidence(
+    branch: str, value: str | None
+) -> tuple[str, str | None] | RecordMalformed:
+    """Separate and validate the target only for the reserved refreshed kind."""
+    if value and value.startswith(f"{EVIDENCE_REFRESHED}@"):
+        kind, _, target = value.partition("@")
+        if not is_object_id(target):
+            return RecordMalformed(f"invalid refresh target for {branch!r}")
+        return kind, target
+    return value or "", None
+
+
 def _parse_record(branch: str, fields: RecordFields) -> StackRecord | RecordMalformed:
     """Build a record from decoded fields, or report why it cannot."""
     missing = _missing_fields(fields)
@@ -417,12 +432,17 @@ def _parse_record(branch: str, fields: RecordFields) -> StackRecord | RecordMalf
             f"the record for {branch!r} names a child tip that is not a full "
             f"object ID: {recorded_from!r}"
         )
+    decoded = _refresh_evidence(branch, fields.evidence)
+    if isinstance(decoded, RecordMalformed):
+        return decoded
+    evidence, target = decoded
     return StackRecord(
         branch=branch,
         parent=fields.parent,
         base=base,
         recorded_from=recorded_from,
-        evidence=fields.evidence or "",
+        evidence=evidence,
+        recorded_target=target,
     )
 
 

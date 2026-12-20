@@ -294,3 +294,10 @@ def test_an_object_id_is_a_full_hexadecimal_id() -> None:
     assert stack_records.is_object_id("a" * 64), "a 64-character hex ID is an object ID"
     assert not stack_records.is_object_id("abc1234"), "an abbreviation is not an ID"
     assert not stack_records.is_object_id("g" * 40), "a non-hex value is not an ID"
+
+
+def test_an_abbreviated_refresh_target_is_malformed() -> None:
+    """A stored target cannot depend on the current object database."""
+    fields = _fields(evidence=f"{stack_records.EVIDENCE_REFRESHED}@abcd")
+    result = stack_records.reconcile("child", fields, _SEED, branch_exists=True)
+    assert isinstance(result, stack_records.RecordMalformed), result

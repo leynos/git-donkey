@@ -596,6 +596,8 @@ def record_values(record: stack_records.StackRecord) -> dict[RecordKey, str]:
         RecordKey.RECORDED_FROM: record.recorded_from,
         RecordKey.EVIDENCE: record.evidence,
     }
+    if record.recorded_target is not None:
+        values[RecordKey.EVIDENCE] = f"{record.evidence}@{record.recorded_target}"
     rendered = {key.value: value for key, value in values.items()}
     round_tripped = stack_records.reconcile(
         record.branch,
