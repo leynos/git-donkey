@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import tempfile
 import threading
+import typing as typ
 from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from git_donkey import stack_record_lock, stack_record_ports, stack_records
+from git_donkey import (
+    stack_record_faults,
+    stack_record_lock,
+    stack_record_ports,
+    stack_records,
+)
 from tests.git_repo_helpers import config_section
 from tests.unit.stack_store_helpers import (
     CHILD,
@@ -21,6 +28,47 @@ from tests.unit.stack_store_helpers import (
     make_repo,
     make_writer,
 )
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from git import Repo
+
+
+def test_comparison_observes_a_winner_at_lock_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compare the configuration after admission to the shared mutation lock."""
+    repo = make_repo(tmp_path)
+    base = repo.head.commit.hexsha
+    repo.git.branch(CHILD, base)
+    store = make_writer(repo)
+    observed = make_record(CHILD, base)
+    store.create(observed)
+    winner = dataclasses.replace(observed, evidence=stack_records.EVIDENCE_REFRESHED)
+    acquire = stack_record_faults.mutation_lock
+    waiting = True
+
+    @contextlib.contextmanager
+    def admit_after_winner(repository: Repo) -> cabc.Generator[None]:
+        """Complete a competing update just before admitting the stale writer."""
+        nonlocal waiting
+        if waiting:
+            waiting = False
+            make_writer(repository).refresh(
+                winner, expected_old=base, expected_record=observed
+            )
+        with acquire(repository):
+            yield
+
+    monkeypatch.setattr(stack_record_faults, "mutation_lock", admit_after_winner)
+
+    with pytest.raises(stack_record_ports.StackRecordConflictError):
+        store.refresh(observed, expected_old=base, expected_record=observed)
+
+    assert not waiting, "the competing update ran at lock entry"
+    assert store.read(CHILD) == winner, "the winning configuration survives"
+    assert anchor(repo, CHILD) == base, "both writers observed the same anchor"
 
 
 def test_stale_refresh_preserves_a_new_tip_at_the_same_boundary(tmp_path: Path) -> None:
