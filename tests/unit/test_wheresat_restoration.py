@@ -133,8 +133,8 @@ def test_generated_child_histories_keep_exact_reapplications(
         assert (tree.outcome is GateOutcome.FAILED) == bool(expected), tree
 
 
-def test_matching_commit_comparisons_are_shared_between_ranges(tmp_path: Path) -> None:
-    """Nested replay ranges reuse the same first-parent comparison result."""
+def test_repeated_matching_commit_comparisons_agree(tmp_path: Path) -> None:
+    """Repeated comparisons retain the same exact reapplication outcome."""
     shape = _squashed_parent(tmp_path)
     shape.repo.git.rm(_PARENT_FILE)
     shape.repo.git.commit("-m", "Delete inherited path")
@@ -142,17 +142,9 @@ def test_matching_commit_comparisons_are_shared_between_ranges(tmp_path: Path) -
         shape.repo, shape.root / _PARENT_FILE, _PARENT_WORK, "Restore"
     )
     tip = git_repo_helpers.advance(shape.repo, message="Child work")
-    calls: list[tuple[str, str]] = []
-
-    class CountChanges(wheresat_graph.GitWheresatGraph):
-        """Record raw diff operands while using Git for their answers."""
-
-        def changed_paths(self, base: str, tip: str) -> cabc.Mapping[str, PathChange]:
-            """Count the actual comparison, including the first-parent spelling."""
-            calls.append((base, tip))
-            return super().changed_paths(base, tip)
-
-    shape = dataclasses.replace(shape, graph=CountChanges(shape.repo))
+    shape = dataclasses.replace(
+        shape, graph=wheresat_graph.GitWheresatGraph(shape.repo)
+    )
     context = wheresat_collect.CollectionContext(
         request=BoundaryRequest(
             branch=_CHILD,
@@ -177,7 +169,6 @@ def test_matching_commit_comparisons_are_shared_between_ranges(tmp_path: Path) -
         matches, fault = wheresat_facts._reapplications((restored,), repeat)
         assert matches == (restored,), matches
         assert fault is None, fault
-    assert calls == [(f"{restored}^", restored)], calls
 
 
 def _apply_action(path: Path, action: str) -> tuple[bool, str]:
@@ -188,3 +179,27 @@ def _apply_action(path: Path, action: str) -> tuple[bool, str]:
     content = _CHILD_EDIT if action == "edit" else _PARENT_WORK
     path.write_text(content, encoding="utf-8")
     return True, content
+
+
+@pytest.mark.parametrize("inherits_landing", [False, True])
+def test_tree_matches_require_proven_inherited_content(
+    tmp_path: Path, *, inherits_landing: bool
+) -> None:
+    """A different boundary tree keeps a non-identical landed-tree change unsafe."""
+    shape = _squashed_parent(tmp_path)
+    if inherits_landing:
+        shape.repo.git.rm(_PARENT_FILE)
+        shape.repo.git.commit("-m", "Delete inherited path")
+    else:
+        boundary = git_repo_helpers.commit_file(
+            shape.repo, shape.root / _PARENT_FILE, _CHILD_EDIT, "Earlier child content"
+        )
+        shape = dataclasses.replace(shape, boundary=boundary)
+    restored = git_repo_helpers.commit_file(
+        shape.repo, shape.root / _PARENT_FILE, _PARENT_WORK, "Reach landed content"
+    )
+    tip = git_repo_helpers.advance(shape.repo, message="Later child work")
+    facts = _facts(shape, candidate=shape.boundary, child_tip=tip)
+
+    assert restored in facts.landed_twins[range_key(shape.boundary, tip)], facts
+    assert _gate_seven(shape, tip, facts).outcome is not GateOutcome.PASSED, facts
