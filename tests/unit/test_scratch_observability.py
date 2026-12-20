@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from git_donkey import observability, scratch, scratch_store
+from git_donkey import observability, scratch, scratch_runtime
 from tests.observability_helpers import RecordingRecorder, declared_attribute_values
 
 
@@ -62,8 +62,11 @@ def test_lock_failure(tmp_path: Path, recording_recorder: RecordingRecorder) -> 
 
     with (
         pytest.raises(PermissionError),
-        scratch_store.locked(
-            tmp_path, acquire=lambda fd: scratch._acquire(fd, flock=refuse)
+        scratch_runtime.locked(
+            tmp_path,
+            acquire=lambda fd: scratch._acquire(
+                fd, recorder=recording_recorder, flock=refuse
+            ),
         ),
     ):
         pytest.fail("A failed lock must never admit a writer")

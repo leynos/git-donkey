@@ -22,27 +22,32 @@ from hypothesis import strategies as st
 from syrupy.assertion import SnapshotAssertion
 
 from git_donkey import scratch_persistence as persistence
-from git_donkey import scratch_store as store
+from git_donkey import scratch_transactions as store
 from git_donkey.scratch_blockers import Blocker, BlockerKind
 from git_donkey.scratch_inspect import Inspection
 from git_donkey.scratch_inventory import scan
+from git_donkey.scratch_manifest import Manifest
+from git_donkey.scratch_move import MoveRefusedError
+from git_donkey.scratch_persistence import ManifestIO
 from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_render import _diagnostic
 from git_donkey.scratch_review import describe
+from git_donkey.scratch_runtime import Runtime, locked, validated_root
+from git_donkey.scratch_store import Task
 from git_donkey.scratch_token import confirmation
 
 _NOW = dt.datetime(2026, 12, 19, tzinfo=dt.UTC)
-_RUNTIME = store.Runtime(_NOW, "session", lambda _: Inspection())
+_RUNTIME = Runtime(_NOW, "session", lambda _: Inspection())
 _DETAILS = Metadata(purpose="review")
 
 
 @pytest.fixture
-def task(tmp_path: Path) -> store.Task:
+def task(tmp_path: Path) -> Task:
     """Return a prospective task rooted in a private directory."""
-    return store.Task(tmp_path / "sidecar", Category.ACTIVE, "review", _RUNTIME)
+    return Task(tmp_path / "sidecar", Category.ACTIVE, "review", _RUNTIME)
 
 
-def test_lifetime(task: store.Task) -> None:
+def test_lifetime(task: Task) -> None:
     """Apply the injected owner and time only to new records."""
     store.create(task, _DETAILS, task.root.parent)
     data = task.read()
@@ -54,13 +59,13 @@ def test_lifetime(task: store.Task) -> None:
 
 
 @pytest.mark.parametrize("name", ["..", "/escape"])
-def test_invalid_path(task: store.Task, name: str) -> None:
+def test_invalid_path(task: Task, name: str) -> None:
     """Reject names that could escape the category."""
     with pytest.raises(ValueError, match="task"):
         dataclasses.replace(task, name=name)
 
 
-def test_redirected_category(task: store.Task) -> None:
+def test_redirected_category(task: Task) -> None:
     """A linked category cannot redirect storage outside the root."""
     task.root.mkdir()
     (task.root / task.category.value).symlink_to(task.root.parent)
@@ -69,7 +74,7 @@ def test_redirected_category(task: store.Task) -> None:
 
 
 @pytest.mark.parametrize("relative", ["scratch.toml", "sidecar/child", "project", "."])
-def test_reject_unsafe_source(task: store.Task, relative: str) -> None:
+def test_reject_unsafe_source(task: Task, relative: str) -> None:
     """A direct create call protects the checkout, sidecar and manifests."""
     base = task.root.parent
     source = base / relative
@@ -79,7 +84,7 @@ def test_reject_unsafe_source(task: store.Task, relative: str) -> None:
     assert source.exists(), "Forbidden sources must stay in place"
 
 
-def test_migration_blockers(task: store.Task) -> None:
+def test_migration_blockers(task: Task) -> None:
     """Only standalone Git warnings permit moving a tree intact."""
     source = task.root.parent / "clone"
     source.mkdir()
@@ -89,7 +94,7 @@ def test_migration_blockers(task: store.Task) -> None:
     )
     runtime = dataclasses.replace(_RUNTIME, inspect=lambda _: result)
     candidate = dataclasses.replace(task, runtime=runtime)
-    with pytest.raises(store.MoveRefusedError) as failure:
+    with pytest.raises(MoveRefusedError) as failure:
         store.create(candidate, _DETAILS, task.root.parent / "checkout", source)
     assert failure.value.reasons == result.hazards, "Retain the typed observation"
     result.hazards.pop()
@@ -97,7 +102,7 @@ def test_migration_blockers(task: store.Task) -> None:
     assert (task.verify_path() / source.name).is_dir(), "Move intact Git data"
 
 
-def test_failed_promotion(task: store.Task) -> None:
+def test_failed_promotion(task: Task) -> None:
     """A failed installation restores the original directory and manifest."""
     store.create(task, _DETAILS, task.root.parent)
     original = task.read()
@@ -122,25 +127,25 @@ def _check_exclusion(root: Path) -> None:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def test_update_lock(task: store.Task) -> None:
+def test_update_lock(task: Task) -> None:
     """A competing writer cannot lock the root during read or installation."""
     store.create(task, _DETAILS, task.root.parent)
     original = task.io
     stages = []
 
-    def read(path: Path, category: Category) -> store.Manifest:
+    def read(path: Path, category: Category) -> Manifest:
         """Check exclusion when taking the snapshot."""
         _check_exclusion(task.root)
         stages.append("read")
         return original.read(path, category)
 
-    def replace(path: Path, data: store.Manifest) -> None:
+    def replace(path: Path, data: Manifest) -> None:
         """Check exclusion after the rename."""
         _check_exclusion(task.root)
         stages.append("replace")
         original.replace(path, data)
 
-    task = dataclasses.replace(task, io=store.ManifestIO(read, replace))
+    task = dataclasses.replace(task, io=ManifestIO(read, replace))
     store.update(task, _DETAILS, Category.EVIDENCE)
     assert stages == ["read", "replace"], "Check both transaction boundaries"
 
@@ -151,7 +156,7 @@ def test_retention_sequences(destinations: list[Category]) -> None:
     """An arbitrary sequence of updates cannot downgrade recovery data."""
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        item = store.Task(root, Category.ACTIVE, "item", _RUNTIME)
+        item = Task(root, Category.ACTIVE, "item", _RUNTIME)
         store.create(item, _DETAILS, root.parent)
         for target in destinations:
             edits = Metadata(reproducible=True, verification="checked")
@@ -178,7 +183,7 @@ def test_provenance_edits(edits: list[tuple[bool, int]]) -> None:
     """Independent partial edits preserve unrelated provenance and deadlines."""
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        item = store.Task(root, Category.ACTIVE, "item", _RUNTIME)
+        item = Task(root, Category.ACTIVE, "item", _RUNTIME)
         store.create(
             item,
             Metadata(purpose="test", capture="backup", hours=0, source_ref="main"),
@@ -200,7 +205,7 @@ def test_provenance_edits(edits: list[tuple[bool, int]]) -> None:
             assert data.get("expires_at") == expiry.isoformat(), "Renew only on request"
 
 
-def test_confirmation_identity(task: store.Task) -> None:
+def test_confirmation_identity(task: Task) -> None:
     """A matching digest alone cannot authorize a different sidecar."""
     twin = dataclasses.replace(task, root=task.root.parent / "another")
     assert task.identifier == twin.identifier, "Both have the same logical name"
@@ -212,7 +217,7 @@ def test_confirmation_identity(task: store.Task) -> None:
     ), "Bind content"
 
 
-def test_metadata_only_gap(task: store.Task) -> None:
+def test_metadata_only_gap(task: Task) -> None:
     """An incomplete activity check blocks edits as well as relocation."""
     store.create(task, _DETAILS, task.root.parent)
     original = task.read()
@@ -220,7 +225,7 @@ def test_metadata_only_gap(task: store.Task) -> None:
         _RUNTIME,
         inspect=lambda _: Inspection(hazards=[Blocker(BlockerKind.INCOMPLETE, "123")]),
     )
-    with pytest.raises(store.MoveRefusedError) as failure:
+    with pytest.raises(MoveRefusedError) as failure:
         store.update(
             dataclasses.replace(task, runtime=runtime),
             Metadata(purpose="changed"),
@@ -232,7 +237,7 @@ def test_metadata_only_gap(task: store.Task) -> None:
     assert task.read() == original, "Refusal must preserve the manifest"
 
 
-def test_write_ports(task: store.Task) -> None:
+def test_write_ports(task: Task) -> None:
     """Migration and promotion rename under the supplied lock. Scan only reads."""
     locks: list[Path] = []
     moves: list[tuple[Path, Path]] = []
@@ -241,7 +246,7 @@ def test_write_ports(task: store.Task) -> None:
     def lock(root: Path) -> cabc.Iterator[int]:
         """Record the scope of each transaction."""
         locks.append(root)
-        with store.locked(root) as fd:
+        with locked(root) as fd:
             yield fd
 
     def rename(source: Path, target: Path) -> None:
@@ -258,7 +263,7 @@ def test_write_ports(task: store.Task) -> None:
     store.update(task, _DETAILS, Category.EVIDENCE)
     destination = dataclasses.replace(task, category=Category.EVIDENCE).verify_path()
     before = (destination / "scratch.toml").stat()
-    scan(task.root, _NOW, functools.partial(store.Task, runtime=runtime))
+    scan(task.root, _NOW, functools.partial(Task, runtime=runtime))
     assert (destination / "scratch.toml").stat().st_mtime_ns == before.st_mtime_ns, (
         "Scan preserves the manifest"
     )
@@ -269,11 +274,11 @@ def test_write_ports(task: store.Task) -> None:
     ], "Move only the migration source and promoted directory"
 
 
-def test_initial_manifest_port(task: store.Task) -> None:
+def test_initial_manifest_port(task: Task) -> None:
     """Only the exclusive installation port receives a new manifest."""
     writes: list[Path] = []
 
-    def install(path: Path, data: store.Manifest) -> None:
+    def install(path: Path, data: Manifest) -> None:
         """Record the directory and persist the supplied manifest."""
         writes.append(path.resolve())
         task.io.install(path, data)
@@ -286,10 +291,10 @@ def test_initial_manifest_port(task: store.Task) -> None:
     assert candidate.read() == created, "Persist the reported manifest"
 
 
-def test_exclusive_install_collision(task: store.Task) -> None:
+def test_exclusive_install_collision(task: Task) -> None:
     """A competing manifest is never overwritten or removed during rollback."""
 
-    def compete(path: Path, data: store.Manifest) -> None:
+    def compete(path: Path, data: Manifest) -> None:
         """Create a file between directory creation and exclusive installation."""
         (path / "scratch.toml").write_text("competing writer")
         task.io.install(path, data)
@@ -304,7 +309,7 @@ def test_exclusive_install_collision(task: store.Task) -> None:
     )
 
 
-def test_failed_migration(task: store.Task) -> None:
+def test_failed_migration(task: Task) -> None:
     """An unavailable rename leaves only the original source."""
 
     def refuse(_source: Path, _destination: Path) -> None:
@@ -322,7 +327,7 @@ def test_failed_migration(task: store.Task) -> None:
     assert not task.verify_path().exists(), "Remove the incomplete task"
 
 
-def test_redirected_manifest(task: store.Task) -> None:
+def test_redirected_manifest(task: Task) -> None:
     """Reject an external manifest even when its contents are valid."""
     store.create(task, _DETAILS, task.root.parent)
     manifest = task.verify_path() / "scratch.toml"
@@ -330,9 +335,7 @@ def test_redirected_manifest(task: store.Task) -> None:
     manifest.symlink_to(outside)
     with pytest.raises(ValueError, match="Refusing redirected path"):
         task.read()
-    inventory = scan(
-        task.root, _NOW, functools.partial(store.Task, runtime=task.runtime)
-    )
+    inventory = scan(task.root, _NOW, functools.partial(Task, runtime=task.runtime))
     assert not inventory.tasks, "Do not classify the redirected manifest"
     assert inventory.unclassified == [task.identifier], "Surface the unclassified item"
     with pytest.raises(ValueError, match="Refusing redirected path"):
@@ -340,7 +343,7 @@ def test_redirected_manifest(task: store.Task) -> None:
     assert manifest.is_symlink(), "Do not replace an external reference"
 
 
-def test_failed_replacement_cleanup(task: store.Task) -> None:
+def test_failed_replacement_cleanup(task: Task) -> None:
     """A failed write preserves the original and discards the temporary file."""
     store.create(task, _DETAILS, task.root.parent)
     path = task.verify_path()
@@ -357,7 +360,7 @@ def test_failed_replacement_cleanup(task: store.Task) -> None:
     assert list(path.iterdir()) == [manifest], "Remove all staging files"
 
 
-def test_failed_exclusive_cleanup(task: store.Task) -> None:
+def test_failed_exclusive_cleanup(task: Task) -> None:
     """Exclusive creation must remove its own incomplete manifest after failure."""
     with (
         mock.patch.object(
@@ -375,19 +378,19 @@ def test_parent_after_link(tmp_path: Path, *, dangling: bool) -> None:
     link = tmp_path / "alias"
     link.symlink_to(tmp_path / "missing" if dangling else tmp_path)
     with pytest.raises(ValueError, match="Refusing redirected path"):
-        store.validated_root(link / ".." / "scratch")
+        validated_root(link / ".." / "scratch")
 
 
 def test_migration_diagnostic(snapshot: SnapshotAssertion) -> None:
     """Render multiple reasons in observation order at the CLI boundary."""
     reasons = [Blocker(BlockerKind.PROCESS, "123"), Blocker(BlockerKind.UNSAFE, "link")]
-    error = store.MoveRefusedError(Path("/payload"), reasons)
+    error = MoveRefusedError(Path("/payload"), reasons)
     assert _diagnostic(error) == snapshot, (
         "Render all reasons without Python list syntax"
     )
 
 
-def test_checkout_alias(task: store.Task) -> None:
+def test_checkout_alias(task: Task) -> None:
     """A lexical alias cannot allow migrating the physical checkout."""
     checkout = task.root.parent / "real/project"
     checkout.mkdir(parents=True)
@@ -398,7 +401,7 @@ def test_checkout_alias(task: store.Task) -> None:
     assert checkout.is_dir(), "Leave the physical checkout untouched"
 
 
-def test_install_keeps_verified_directory(task: store.Task) -> None:
+def test_install_keeps_verified_directory(task: Task) -> None:
     """A category switch cannot redirect the initial manifest or migrated payload."""
     source = task.root.parent / "payload"
     source.touch()
@@ -407,7 +410,7 @@ def test_install_keeps_verified_directory(task: store.Task) -> None:
     other = task.root.parent / "other"
     (other / task.name).mkdir(parents=True)
 
-    def switch(path: Path, data: store.Manifest) -> None:
+    def switch(path: Path, data: Manifest) -> None:
         """Change the category name after the new directory has been opened."""
         category.rename(original)
         category.symlink_to(other)
@@ -422,7 +425,7 @@ def test_install_keeps_verified_directory(task: store.Task) -> None:
     assert (original / task.name / source.name).is_file(), "Pin the payload"
 
 
-def test_promotion_keeps_verified_directory(task: store.Task) -> None:
+def test_promotion_keeps_verified_directory(task: Task) -> None:
     """Replace the original manifest even if the category is renamed mid-edit."""
     store.create(task, _DETAILS, task.root.parent)
     category = task.root / Category.EVIDENCE.value
@@ -430,7 +433,7 @@ def test_promotion_keeps_verified_directory(task: store.Task) -> None:
     other = task.root.parent / "other"
     (other / task.name).mkdir(parents=True)
 
-    def switch(path: Path, data: store.Manifest) -> None:
+    def switch(path: Path, data: Manifest) -> None:
         """Substitute the category immediately before manifest replacement."""
         category.rename(original)
         category.symlink_to(other)
@@ -445,7 +448,7 @@ def test_promotion_keeps_verified_directory(task: store.Task) -> None:
 
 
 @pytest.mark.parametrize("stage", ["inspection", "promotion", "rollback"])
-def test_substitution_during_promotion(task: store.Task, stage: str) -> None:
+def test_substitution_during_promotion(task: Task, stage: str) -> None:
     """Refuse a substituted directory without rewriting either manifest."""
     store.create(task, _DETAILS, task.root.parent)
     saved = task.root / "saved"
@@ -473,7 +476,7 @@ def test_substitution_during_promotion(task: store.Task, stage: str) -> None:
             substitute(source)
         source.rename(target)
 
-    def replace(path: Path, data: store.Manifest) -> None:
+    def replace(path: Path, data: Manifest) -> None:
         """Trigger rollback only for the reverse move."""
         if stage == "rollback":
             raise OSError
@@ -492,7 +495,7 @@ def test_substitution_during_promotion(task: store.Task, stage: str) -> None:
     assert (saved / "scratch.toml").read_bytes() == original, "Keep original metadata"
 
 
-def test_inventory_queries_need_no_commands(task: store.Task) -> None:
+def test_inventory_queries_need_no_commands(task: Task) -> None:
     """Describe and scan can share a reader stripped of every command port."""
     store.create(task, _DETAILS, task.root.parent)
 
@@ -502,12 +505,12 @@ def test_inventory_queries_need_no_commands(task: store.Task) -> None:
 
     runtime = dataclasses.replace(task.runtime, lock=forbidden, rename=forbidden)
     io = dataclasses.replace(task.io, install=forbidden, replace=forbidden)
-    reader = functools.partial(store.Task, runtime=runtime, io=io)
+    reader = functools.partial(Task, runtime=runtime, io=io)
     summary = describe(reader(task.root, task.category, task.name), _NOW)
     assert scan(task.root, _NOW, reader).tasks == [summary], "Both read the same task"
 
 
-def test_plan_promotion(task: store.Task) -> None:
+def test_plan_promotion(task: Task) -> None:
     """A promotion plan preserves its input until the caller commits it."""
     store.create(task, _DETAILS, task.root.parent)
     current = task.read()
@@ -518,3 +521,12 @@ def test_plan_promotion(task: store.Task) -> None:
     assert edited["owner"] == "next", "Plan the owner edit"
     assert current == task.read(), "Keep the original intact"
     assert current != edited, "Prepare a distinct manifest"
+
+
+def test_task_path_verifier(task: Task) -> None:
+    """Supply verification without creating or inspecting any directories."""
+    verify = mock.Mock(return_value=task.root.parent / "verified")
+    runtime = dataclasses.replace(task.runtime, verify=verify)
+    item = dataclasses.replace(task, runtime=runtime)
+    assert item.verify_path() == verify.return_value, "Use the verifier's result"
+    verify.assert_called_once_with(task.root / task.identifier)

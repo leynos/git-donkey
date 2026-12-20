@@ -8,12 +8,9 @@ import collections.abc as cabc
 import contextlib
 import dataclasses
 import logging
-from pathlib import Path
 
 from git_donkey import observability
-from git_donkey.scratch_inspect import Inspection, inspect_source
 from git_donkey.scratch_policy import Category
-from git_donkey.scratch_remove import Withdrawal
 from git_donkey.scratch_render import _review_events
 from git_donkey.scratch_review import (
     ConfirmationError,
@@ -28,9 +25,10 @@ _LOGGER = logging.getLogger(__name__)
 
 
 @contextlib.contextmanager
-def _transaction(operation: observability.Operation) -> cabc.Iterator[None]:
+def _transaction(
+    recorder: observability.Recorder, operation: observability.Operation
+) -> cabc.Iterator[None]:
     """Record only a bounded outcome and operation duration."""
-    recorder = observability.get_recorder()
     with recorder.span(operation):
         try:
             yield
@@ -62,28 +60,6 @@ def _withdraw_event(result: str) -> None:
     _LOGGER.info(
         "Scratch withdrawal", extra={"operation": "scratch_withdraw", "result": result}
     )
-
-
-def _withdraw(
-    path: Path,
-    reviewed: Inspection,
-    inspect: cabc.Callable[[Path], Inspection],
-    *,
-    recorder: observability.Recorder | None = None,
-) -> None:
-    """Time the filesystem command at the composition boundary."""
-    if recorder is None:
-        recorder = observability.get_recorder()
-    with recorder.span("scratch_withdraw"):
-        Withdrawal(_withdraw_event).withdraw(path, reviewed, inspect)
-
-
-def _inspect(
-    path: Path, *, procfs: Path, uid: int, reviewed_pids: tuple[int, ...]
-) -> Inspection:
-    """Record inspection duration independently of the read adapter."""
-    with observability.get_recorder().span("scratch_inspect"):
-        return inspect_source(path, procfs=procfs, uid=uid, reviewed_pids=reviewed_pids)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

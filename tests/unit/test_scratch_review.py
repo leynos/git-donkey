@@ -23,6 +23,7 @@ from hypothesis import strategies as st
 
 from git_donkey import (
     observability,
+    scratch,
     scratch_leases,
     scratch_observability,
     scratch_remove,
@@ -46,8 +47,10 @@ from git_donkey.scratch_review import (
     RecoveryAuthorizationError,
     Review,
 )
-from git_donkey.scratch_store import Runtime, Task, create, locked
+from git_donkey.scratch_runtime import Runtime, locked
+from git_donkey.scratch_store import Task
 from git_donkey.scratch_token import confirmation
+from git_donkey.scratch_transactions import create
 
 _NOW = dt.datetime(2026, 12, 19, tzinfo=dt.UTC)
 
@@ -86,7 +89,7 @@ def review() -> Review[Path, Inspection]:
         _NOW,
         _observe,
         locked,
-        scratch_observability._withdraw,
+        functools.partial(scratch._withdraw, recorder=observability.NullRecorder()),
         confirmation,
     )
 
@@ -156,7 +159,7 @@ def test_retirement_requires_current_token(payloads: list[bytes]) -> None:
         _NOW,
         _observe,
         locked,
-        scratch_observability._withdraw,
+        functools.partial(scratch._withdraw, recorder=observability.NullRecorder()),
         confirmation,
     )
     with tempfile.TemporaryDirectory() as directory:
@@ -279,7 +282,7 @@ def test_rollback_events(
     recorder = observability.LoggingRecorder(logging.getLogger(__name__))
     review = dataclasses.replace(
         review,
-        withdraw=functools.partial(scratch_observability._withdraw, recorder=recorder),
+        withdraw=functools.partial(scratch._withdraw, recorder=recorder),
     )
 
     def fail(_file: str, dir_fd: int) -> None:

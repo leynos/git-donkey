@@ -225,9 +225,9 @@ the canonical source for responsibilities and contract ownership:
   directory listing query. Flat inventory and help need no checkout.
 - `git_donkey.scratch_render` shapes JSON reports and maps exceptions to
   diagnostics. It owns blocker wording and recovery authorization guidance.
-- `git_donkey.scratch_observability` records bounded outcomes and measures
-  inspection and withdrawal duration. It wraps removal to record authorization
-  outcomes without adding logging to the policy.
+- `git_donkey.scratch_observability` records bounded outcomes and transaction
+  times. It wraps removal to record authorization outcomes without adding
+  logging to the policy. The CLI times inspection and withdrawal.
 - `git_donkey.scratch_token` binds a confirmation to one physical task
   location and the digest of the inspected contents.
 - `git_donkey.scratch_manifest` maps TOML records to the typed `Manifest`
@@ -238,10 +238,13 @@ the canonical source for responsibilities and contract ownership:
   typed reasons that prevent migration or withdrawal.
 - `git_donkey.scratch_persistence` supplies exclusive creation, validated
   reads and atomic replacement of TOML manifests.
-- `git_donkey.scratch_store` reads and writes task manifests, validates task
-  paths and exposes a read-only task handle. Creation and update check policy
-  before handing installation and rollback to storage helpers. The commands
-  share an injected root lock with cleanup.
+- `git_donkey.scratch_runtime` binds the clock, root lock, verifier and
+  filesystem operations shared by writers and cleanup.
+- `git_donkey.scratch_store` exposes a read-only task handle for manifest
+  and retention queries.
+- `git_donkey.scratch_move` checks observed dependencies before a move.
+- `git_donkey.scratch_transactions` creates and updates tasks under the
+  shared lock. It handles installation, promotion and rollback.
 - `git_donkey.scratch_inventory` scans sidecar paths and combines filesystem
   entries with classified task records. It also classifies immediate children
   for the flat inventory command.

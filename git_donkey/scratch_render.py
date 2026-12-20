@@ -5,13 +5,13 @@ boundary. Creation reports expose selected fields from the installed
 manifest, leaving arbitrary owner metadata out of the stream.
 """
 
-import datetime as dt
 from pathlib import Path
 
 from git import GitError
 
 from git_donkey.scratch_blockers import Blocker, BlockerKind
 from git_donkey.scratch_manifest import Manifest
+from git_donkey.scratch_move import MoveRefusedError
 from git_donkey.scratch_remove import WithdrawalChangedError
 from git_donkey.scratch_review import (
     ConfirmationError,
@@ -21,7 +21,7 @@ from git_donkey.scratch_review import (
     RecoveryAuthorizationError,
     Summary,
 )
-from git_donkey.scratch_store import MoveRefusedError, Task
+from git_donkey.scratch_store import Task
 
 _MESSAGES = {
     BlockerKind.WORKTREE: "Git worktree registration at {path}",
@@ -99,78 +99,55 @@ def _report(item: Task, path: Path, data: Manifest) -> dict[str, object]:
     }
 
 
-def _summary(root: Path, item: Summary) -> dict[str, object]:
+def _summary_fields(item: Summary) -> dict[str, object]:
     """Keep public summary keys independent of private field names."""
-    fields: dict[str, object] = {
-        "identifier": item.identifier,
+    return {
         "category": item.category,
         "owner": item.owner,
-        "expires_at": item.expires_at,
+        "expires_at": item.expires_at.isoformat() if item.expires_at else None,
         "reproducible": item.reproducible,
         "recoverable": item.recoverable,
         "reason": item.reason,
     }
-    if isinstance(item, Preview):
-        fields.update(
-            size=item.size,
-            git_state=item.git_state,
-            blockers=item.blockers,
-            unclassified=item.unclassified,
-            token=item.token,
-        )
-    return _project(root, fields)
+
+
+def _summary(root: Path, item: Summary) -> dict[str, object]:
+    """Resolve the location after the shared fields in the JSON record."""
+    return {**_summary_fields(item), "path": str(root / item.identifier)}
+
+
+def _preview_report(root: Path, item: Preview) -> dict[str, object]:
+    """Resolve inspection evidence relative to the reviewed task."""
+    location = root / item.identifier
+    return {
+        **_summary_fields(item),
+        "size": item.size,
+        "git_state": explain(location, item.git_state),
+        "blockers": explain(location, item.blockers),
+        "unclassified": [str(root / name) for name in item.unclassified],
+        "token": item.token,
+        "path": str(location),
+    }
 
 
 def _inventory_report(root: Path, inventory: Inventory) -> dict[str, object]:
     """Render the audit envelope and its ordered summaries."""
-    return _project(
-        root,
-        {
-            "tasks": [_summary(root, task) for task in inventory.tasks],
-            "unclassified": inventory.unclassified,
-        },
-    )
+    return {
+        "tasks": [_summary(root, task) for task in inventory.tasks],
+        "unclassified": [str(root / name) for name in inventory.unclassified],
+    }
 
 
 def _cleanup_report(root: Path, result: Preview | Receipt) -> dict[str, object]:
     """Render a review or a completed removal without exposing private fields."""
     if isinstance(result, Preview):
-        return _summary(root, result)
-    return _project(
-        root,
-        {
-            "removed": result.removed,
-            "bytes_removed": result.bytes_removed,
-            "review": _summary(root, result.review),
-            "retained": _inventory_report(root, result.retained),
-        },
-    )
-
-
-def _project(root: Path, fields: dict[str, object]) -> dict[str, object]:
-    """Render category-qualified identifiers as absolute paths in JSON."""
-    result = dict(fields)
-    expiry = result.get("expires_at")
-    if isinstance(expiry, dt.datetime):
-        result["expires_at"] = expiry.isoformat()
-    unknown = result.get("unclassified")
-    if isinstance(unknown, list):
-        result["unclassified"] = [str(root / name) for name in unknown]
-    if "identifier" in result:
-        location = root / str(result.pop("identifier"))
-        result["path"] = str(location)
-        _render_evidence(location, result)
-    if "removed" in result:
-        result["removed"] = str(root / str(result["removed"]))
-    return result
-
-
-def _render_evidence(location: Path, fields: dict[str, object]) -> None:
-    """Expand relative references only while rendering a task preview."""
-    for key in ("blockers", "git_state"):
-        reasons = fields.get(key)
-        if isinstance(reasons, list):
-            fields[key] = explain(location, reasons)
+        return _preview_report(root, result)
+    return {
+        "removed": str(root / result.removed),
+        "bytes_removed": result.bytes_removed,
+        "review": _preview_report(root, result.review),
+        "retained": _inventory_report(root, result.retained),
+    }
 
 
 def _error_kind(exc: Exception) -> str:

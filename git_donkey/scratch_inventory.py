@@ -13,7 +13,7 @@ from pathlib import Path
 from git_donkey.scratch_inspect import classify
 from git_donkey.scratch_policy import Category, UnknownEntry
 from git_donkey.scratch_review import Inventory, TaskReader, describe
-from git_donkey.scratch_store import validated_root
+from git_donkey.scratch_runtime import validated_root
 
 type Reader = cabc.Callable[[Path, Category, str], TaskReader[Path]]
 
