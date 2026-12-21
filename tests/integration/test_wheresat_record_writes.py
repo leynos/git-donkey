@@ -51,6 +51,7 @@ from tests.integration.wheresat_record_helpers import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import datetime as dt
     from pathlib import Path
 
