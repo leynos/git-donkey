@@ -500,11 +500,13 @@ Create and refresh consume that result without replacing the original write
 failure. `StackRecordError.restoration_complete` is `None` when no rollback ran,
 `True` after complete restoration and `False` after incomplete restoration.
 The original exception object, arguments and cause remain intact. Incomplete
-restoration adds static inspection guidance to its rendering and exception
-notes. `KeyboardInterrupt` retains its identity and gets the same static note.
-A new interruption during repair still propagates. These outcomes describe
-completion of the repair steps, not an independent verification against writers
-that ignore the lock.
+restoration remains typed state in the domain error. Its original `str()`,
+arguments and cause are preserved. The adapter's `error_text()` renderer adds
+static inspection guidance to create and refresh command output; the result
+boundary uses `restoration_note()` for exception notes. `KeyboardInterrupt`
+retains its identity and gets the same static note. A new interruption during
+repair still propagates. These outcomes describe completion of the repair
+steps, not an independent verification against writers that ignore the lock.
 
 The `stack_record_restore` observation reports `success` or `failure`, with
 `stack_record_rollback_incomplete` for incomplete repair. No repair diagnostic,

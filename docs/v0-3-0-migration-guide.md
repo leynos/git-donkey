@@ -165,3 +165,9 @@ Failed writes now report incomplete rollback explicitly while retaining the
 primary error. If the diagnostic says `Rollback incomplete`, inspect the stack
 record before retrying. This adds operator guidance and bounded telemetry,
 without changing the command's failure status or successful publication rules.
+
+Python callers should inspect `StackRecordError.restoration_complete` and use
+`stack_record_refresh_messages.error_text(error)` when presenting rollback
+failures. The domain error's `str()` retains its original diagnostic. Create
+and refresh command output already use this renderer and retain rollback
+guidance.

@@ -96,7 +96,7 @@ def raise_original_failure(
         if isinstance(failure, stack_record_ports.StackRecordError):
             failure.restoration_complete = complete
         if not complete:
-            failure.add_note(stack_record_ports.INCOMPLETE_ROLLBACK_NOTE)
+            failure.add_note(stack_record_refresh_messages.restoration_note())
     note = stack_record_refresh_messages.publication_note(publication_state)
     if note is not None:
         failure.add_note(note)

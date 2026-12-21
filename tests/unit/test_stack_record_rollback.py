@@ -21,6 +21,7 @@ from git_donkey import (
     stack_record_git,
     stack_record_ports,
     stack_record_refresh,
+    stack_record_refresh_messages,
     stack_records,
     stack_store,
     stack_writes,
@@ -168,9 +169,10 @@ def test_failed_refresh_exposes_each_rollback_outcome(
         assert failure.restoration_complete is complete, (
             "typed restoration state reaches the caller"
         )
-        assert ("Rollback incomplete" in str(failure)) is (not complete), (
-            "only incomplete repair changes the diagnostic rendering"
-        )
+        assert str(failure) == message, "the domain diagnostic remains unchanged"
+        assert (
+            "Rollback incomplete" in stack_record_refresh_messages.error_text(failure)
+        ) is (not complete), "only the adapter adds incomplete-repair guidance"
     if not complete:
         assert any(
             "rollback incomplete" in note.lower() for note in failure.__notes__

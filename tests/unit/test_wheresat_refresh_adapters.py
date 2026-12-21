@@ -107,19 +107,34 @@ def test_publication_result_boundary_preserves_cancellation(
     )
 
 
-@pytest.mark.parametrize("warning", [None, *stack_record_ports.RefreshWarning])
+@pytest.mark.parametrize(
+    ("warning", "outcome", "kind"),
+    [
+        (None, "success", None),
+        (
+            stack_record_ports.RefreshWarning.COMPLETION_UNCONFIRMED,
+            "unavailable",
+            "stack_record_completion_unavailable",
+        ),
+        (stack_record_ports.RefreshWarning.PUBLICATION_RECOVERED, "recovered", None),
+    ],
+)
 def test_observer_preserves_typed_outcome_without_formatting(
     warning: stack_record_ports.RefreshWarning | None,
+    outcome: str,
+    kind: str | None,
     recording_recorder: RecordingRecorder,
 ) -> None:
     """A write observation returns the same typed result and bounded labels."""
     assert wheresat_refresh_observation.observed_write(lambda: warning) is warning, (
         "the observer passes the typed result through unchanged"
     )
-    expected = "success" if warning is None else "unavailable"
-    assert recording_recorder.outcomes("stack_record_write") == ["started", expected], (
+    assert recording_recorder.outcomes("stack_record_write") == ["started", outcome], (
         "degraded success remains visible independently of message rendering"
     )
+    assert recording_recorder.error_kinds("stack_record_write") == (
+        [] if kind is None else [kind]
+    ), "each typed state has only its own bounded error category"
     assert not recording_recorder.unbounded_values(), (
         "all labels use fixed vocabularies"
     )
@@ -140,4 +155,34 @@ def test_uncertainty_message_does_not_render_private_failure() -> None:
     )
     assert diagnostic not in str(rendered), (
         "the original diagnostic is not presentation data"
+    )
+
+
+def test_write_interruption_is_observed_and_raised_unchanged(
+    recording_recorder: RecordingRecorder,
+) -> None:
+    """The write observation includes cancellation without swallowing it."""
+    message = "private interruption detail"
+    interruption = KeyboardInterrupt(message)
+    original_cause = ValueError("private original cause")
+    interruption.__cause__ = original_cause
+
+    def write() -> None:
+        """Represent the cancellation reported by the write port."""
+        raise interruption
+
+    with pytest.raises(KeyboardInterrupt) as caught:
+        wheresat_refresh_observation.observed_write(write)
+    assert caught.value is interruption, "the interruption retains its identity"
+    assert caught.value.args == (message,), "the original arguments survive"
+    assert caught.value.__cause__ is original_cause, "the original cause survives"
+    assert recording_recorder.outcomes("stack_record_write") == [
+        "started",
+        "interrupted",
+    ], "cancellation has an explicit bounded observation"
+    assert not recording_recorder.unbounded_values(), (
+        "all observation values are bounded"
+    )
+    assert not recording_recorder.leaked_details(("private",)), (
+        "private diagnostics remain unobserved"
     )

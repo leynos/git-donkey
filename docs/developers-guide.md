@@ -1374,12 +1374,15 @@ The command records uncertain publication as `stack_record_write` failure with
 `stack_record_publication_unverified`. A committed primary with unconfirmed
 completion metadata uses outcome `unavailable` and
 `stack_record_completion_unavailable`, while the command remains successful.
-`GateResult.ordering_uncertainty` carries only `incomplete` or `overlapping`
-from the pure chronology decision. `observe_assessment` maps these to
-`refresh_order_incomplete` or `refresh_order_overlapping` error kinds. When
-both occur across candidate gates, incomplete takes precedence. Provider times
-rejected by a decoder are missing observations, never a new unbounded label.
-The error kinds describe diagnostic availability, not command status.
+Recovered primary publication uses outcome `recovered` without the completion
+error label. Write cancellation uses outcome `interrupted` and preserves the
+original interruption, arguments and cause. `GateResult.ordering_uncertainty`
+carries only `incomplete` or `overlapping` from the pure chronology decision.
+`observe_assessment` maps these to `refresh_order_incomplete` or
+`refresh_order_overlapping` error kinds. When both occur across candidate
+gates, incomplete takes precedence. Provider times rejected by a decoder are
+missing observations, never a new unbounded label. The error kinds describe
+diagnostic availability, not command status.
 
 The pure `_ordering_questions` planner reuses `integration_time_outcome` only
 to omit an irrelevant target-ancestry query. Completed initial answers are
@@ -1397,9 +1400,13 @@ covering every attempted anchor, marker and configuration restoration step.
 Both create and refresh consume it. A create also accounts for restoration of a
 tombstone retired by that attempt. The original error remains the raised object
 with its arguments and cause. `StackRecordError.restoration_complete` exposes
-complete, incomplete or unattempted repair; incomplete repair adds a static
-note and rendering suffix. Cancellation keeps its original exception and the
-static note. Successful writes and command exit statuses are unchanged.
+complete, incomplete or unattempted repair. The domain error's `str()`,
+arguments and cause remain the original diagnostic.
+`stack_record_refresh_messages` owns `restoration_note()` and `error_text()`:
+the result boundary attaches the static note, and create and refresh command
+presentation adds the guidance from typed state. Cancellation keeps its
+original exception and static note. Successful writes and command exit statuses
+are unchanged.
 
 `RecordRecovery` is a purpose-shaped internal protocol with capture, fresh read
 and restore operations, bound by `RecoveryOperations`. `PrimaryPublication`

@@ -17,6 +17,20 @@ if typ.TYPE_CHECKING:
 
 _OPERATION: typ.Final[observability.Operation] = "stack_record_write"
 
+_COMPLETED_WRITES: typ.Final[
+    cabc.Mapping[
+        stack_record_ports.RefreshWarning | None,
+        tuple[observability.Outcome, observability.ErrorKind | None],
+    ]
+] = {
+    None: ("success", None),
+    stack_record_ports.RefreshWarning.COMPLETION_UNCONFIRMED: (
+        "unavailable",
+        "stack_record_completion_unavailable",
+    ),
+    stack_record_ports.RefreshWarning.PUBLICATION_RECOVERED: ("recovered", None),
+}
+
 
 def rejected(error_kind: observability.ErrorKind | None = None) -> None:
     """Observe refresh admission refusal with no private diagnostic.
@@ -51,12 +65,17 @@ def observed_write(
         Original write failure, after recording its bounded class.
     ValueError
         Original validation refusal, after recording its bounded class.
+    KeyboardInterrupt
+        Original cancellation, after recording the bounded interrupted outcome.
 
     """
     observe(_OPERATION, "started")
     with observability.get_recorder().span(_OPERATION):
         try:
             warning = write()
+        except KeyboardInterrupt:
+            observe(_OPERATION, "interrupted")
+            raise
         except (stack_record_ports.StackRecordError, ValueError) as error:
             kind = (
                 "stack_record_publication_unverified"
@@ -67,11 +86,6 @@ def observed_write(
             )
             observe(_OPERATION, "failure", error_kind=kind)
             raise
-    observe(
-        _OPERATION,
-        "unavailable" if warning is not None else "success",
-        error_kind="stack_record_completion_unavailable"
-        if warning is not None
-        else None,
-    )
+    outcome, kind = _COMPLETED_WRITES[warning]
+    observe(_OPERATION, outcome, error_kind=kind)
     return warning

@@ -102,8 +102,15 @@ type Outcome = typ.Literal[
     "empty",
     "skipped",
     "unverified",
+    "recovered",
+    "interrupted",
 ]
-"""Fixed outcomes an operation can report."""
+"""Fixed outcomes an operation can report.
+
+``recovered`` reports a successful primary publication after a failed
+acknowledgement. ``interrupted`` reports cancellation while preserving the
+original interruption. Neither implies unavailable completion annotation.
+"""
 
 type PullModeLabel = typ.Literal["none", "rebase", "ff_only"]
 """Fixed labels for the selected base-update strategy."""

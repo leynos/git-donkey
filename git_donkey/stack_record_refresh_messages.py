@@ -91,3 +91,38 @@ def capture_refusal_text(branch: str, reason: str) -> str:
 
     """
     return f"cannot capture the stack record for {branch!r}: {reason}"
+
+
+def restoration_note() -> str:
+    """Return static guidance for an incomplete rollback.
+
+    Returns
+    -------
+    str
+        Operator guidance containing no failed-repair diagnostic.
+
+    """
+    return "Rollback incomplete. Inspect the stack record before retrying."
+
+
+def error_text(error: BaseException) -> str:
+    """Render a primary diagnostic and any typed restoration guidance.
+
+    Parameters
+    ----------
+    error : BaseException
+        Original failure whose arguments and cause remain unchanged.
+
+    Returns
+    -------
+    str
+        Original diagnostic with static guidance only for incomplete repair.
+
+    """
+    original = str(error)
+    if (
+        isinstance(error, stack_record_ports.StackRecordError)
+        and error.restoration_complete is False
+    ):
+        return f"{original}. {restoration_note()}"
+    return original

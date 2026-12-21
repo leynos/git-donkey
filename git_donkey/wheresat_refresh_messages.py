@@ -123,6 +123,7 @@ def write_refusal(
         if isinstance(error, stack_record_ports.StackRecordConflictError)
         else "written"
     )
+    diagnostic = stack_record_refresh_messages.error_text(error)
     return WheresatUsageError(
-        f"the record for {branch!r} could not be {action}: {error}"
+        f"the record for {branch!r} could not be {action}: {diagnostic}"
     )
