@@ -539,10 +539,12 @@ supply a token directly without mutating the environment.
 Gate 7 distinguishes a temporary edit followed by restoration from replayed
 parent work. For each prefix within the heuristic window, compare the
 cumulative patch and track each landed path separately until it returns to its
-landed state. A reset or several intermediate states can indicate reapplication
-even if unrelated child edits prevent a whole-tree match. Missing evidence
-leaves the comparison unanswered. The prefix clause also checks replay safety
-independently. See the
+landed state. The tree comparison first retains a whole-tree match when the
+boundary tree differs from the landing; that branch needs no restoration
+clearance. Path tracking runs for the other restoration comparisons. A reset or
+several intermediate states can indicate reapplication even if unrelated child
+edits prevent a whole-tree match. Missing evidence leaves the comparison
+unanswered. The prefix clause also checks replay safety independently. See the
 [module boundaries](repository-layout.md#git-wheresat-module-boundaries) for
 the division between graph reads and pure comparisons.
 

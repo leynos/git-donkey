@@ -42,12 +42,19 @@ if typ.TYPE_CHECKING:
     from git_donkey.wheresat_records import PathChange
 
 
-@pytest.mark.parametrize("missing", ["landing", "matching"])
+@pytest.mark.parametrize(
+    ("missing", "unrelated"),
+    [("landing", False), ("matching", False), ("landing", True)],
+)
 def test_unreadable_restoration_changes_leave_the_range_unanswered(
-    tmp_path: Path, missing: str
+    tmp_path: Path, missing: str, *, unrelated: bool
 ) -> None:
     """Neither a missing landing diff nor a missing matching diff proves safety."""
     shape = _squashed_parent(tmp_path)
+    if unrelated:
+        git_repo_helpers.commit_file(
+            shape.repo, shape.root / "extra.txt", "child", "Unrelated child work"
+        )
     git_repo_helpers.commit_file(
         shape.repo, shape.root / _PARENT_FILE, _CHILD_EDIT, "Edit"
     )
@@ -70,17 +77,17 @@ def test_unreadable_restoration_changes_leave_the_range_unanswered(
     shape = dataclasses.replace(shape, graph=MissingChanges(shape.repo))
     collected = _collected(shape, candidate=shape.boundary, child_tip=tip)
     assert range_key(shape.boundary, tip) not in collected.facts.landed_twins, collected
-    assert any(
-        "restoration diff unavailable" in _fault_text(one) for one in collected.faults
-    ), collected
+    faults = " ".join(map(_fault_text, collected.faults))
+    assert "restoration diff unavailable" in faults, collected
     assert _gate_seven(shape, tip, collected.facts).outcome is not GateOutcome.PASSED, (
         collected
     )
+    if unrelated:
+        assert range_key(shape.boundary, tip) in collected.facts.prefix_changes, (
+            collected
+        )
     if missing == "landing":
-        assert any(
-            "landing changes unavailable" in _fault_text(one)
-            for one in collected.faults
-        ), collected
+        assert "landing changes unavailable" in faults, collected
 
 
 def test_a_boundary_outside_child_history_cannot_clear_a_tree_match(

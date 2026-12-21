@@ -452,11 +452,13 @@ def _split_reapplications(
     replay: _ReplayEvidence, key: str
 ) -> tuple[tuple[str, ...], Fault | None]:
     """Refuse matching content whose intervening history is not a simple edit."""
+    if replay.landing is None:
+        return (), Fault("landing changes unavailable", "graph_read_failed")
     prefixes = replay.prefixes.get(key)
     commits = replay.contents[key].commits
     if prefixes is None or len(prefixes) != len(commits):
         return (), Fault("restoration prefix changes unavailable", "graph_read_failed")
-    unsafe = _ambiguous_matches(commits, prefixes, replay.landing or {})
+    unsafe = _ambiguous_matches(commits, prefixes, replay.landing)
     return unsafe, None
 
 
