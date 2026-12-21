@@ -133,20 +133,7 @@ class StackRecordWriter(
 
 
 def _is_ancestor(repo: Repo, ancestor: str, descendant: str) -> bool:
-    """Return whether Git can see ``ancestor`` in ``descendant``'s history.
-
-    Only a zero status answers yes. An unanswered question is treated as no,
-    because every caller uses the answer to decide whether an old tombstone may
-    be replaced or retired; not proving that its tip is reachable from the new
-    one therefore retains the evidence rather than discarding it.
-
-    Returns
-    -------
-    bool
-        ``True`` only when Git exited zero, proving ``ancestor`` is reachable
-        from ``descendant``; any other status means it could not be proven.
-
-    """
+    """Require proven ancestry before discarding an older tombstone tip."""
     status, _, _ = repo.git.merge_base(
         "--is-ancestor",
         "--end-of-options",
@@ -566,39 +553,19 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         *,
         expected_old: str | None,
     ) -> None:
-        """Write ``branch``'s tombstone, optionally only if it still holds a value.
+        """Preserve a tip without losing another generation of the branch.
 
-        The expected value is what lets a sweep delete only the generation of
-        tombstone it classified: a sweep that found no tombstone when it read
-        the orphan writes one only if none has appeared since, so a tombstone
-        written after classification survives rather than being replaced by the
-        older tip the sweep happened to read.
-
-        When the write is unconditional and the primary tombstone holds a tip
-        the new one does not reach, the old tip is first retained under its
-        generation-qualified ref. A branch name can be reused, and an old
-        child's boundary is still an ancestor of the old tip even when the new
-        incarnation branched from the trunk.
-
-        Parameters
-        ----------
-        branch : str
-            Branch whose tip is preserved.
-        tip : str
-            Commit to preserve.
-        expected_old : str | None
-            When given, the tombstone must currently hold this value, which
-            ``""`` states as "must not exist". When ``None`` the write replaces
-            whatever is there.
+        A sweep may replace only the generation it classified. An empty
+        expected value requires that the tombstone still be absent. With
+        ``None``, archive any unreachable incumbent before replacing it so
+        children of an earlier branch incarnation retain their evidence.
 
         Raises
         ------
         stack_record_ports.StackRecordError
-            If Git refuses the write, including a write whose expected-old value
-            the tombstone no longer holds, or if an earlier tombstone cannot be
-            retained.
+            If the expected generation changed or Git refuses a write.
         ValueError
-            If the branch name would be unsafe in a ref path.
+            If the branch name is unsafe in a ref path.
 
         """
         ref = stack_record_git.tombstone_ref_path(branch)
