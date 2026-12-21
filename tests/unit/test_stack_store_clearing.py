@@ -39,6 +39,7 @@ from tests.unit.stack_store_helpers import (
     commit_on,
     delete_branch,
     delete_ref_surgically,
+    fixed_refresh_clock,
     make_record,
     make_repo,
     make_writer,
@@ -62,6 +63,7 @@ def test_sweep_converts_an_orphan_into_a_tombstone(tmp_path: Path) -> None:
         make_record(CHILD, base, tip=moved),
         expected_record=make_record(CHILD, base),
         expected_old=base,
+        completion_clock=fixed_refresh_clock,
     )
     delete_ref_surgically(repo, CHILD)
 

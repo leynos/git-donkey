@@ -110,10 +110,13 @@ def _metadata_failure(
 def test_refresh_publishes_completion_after_the_primary_write(tmp_path: Path) -> None:
     """A completed record carries both bounds around its primary update."""
     repo, old, update = _new_case(tmp_path)
-    writer = stack_writes.GitStackRecordWriter(
-        repo, refresh_clock=_completion_clock(repo, "none")
+    writer = stack_writes.GitStackRecordWriter(repo)
+    writer.refresh(
+        update,
+        old.base,
+        expected_record=old,
+        completion_clock=_completion_clock(repo, "none"),
     )
-    writer.refresh(update, old.base, expected_record=old)
     actual = make_writer(repo).read(CHILD)
     assert actual == dataclasses.replace(update, recorded_until=_END), actual
     assert anchor(repo, CHILD) == update.base, (
@@ -128,14 +131,17 @@ def test_optional_completion_failure_preserves_successful_primary(
 ) -> None:
     """Optional observation failure never rolls back the successful primary commit."""
     repo, old, update = _new_case(tmp_path)
-    writer = stack_writes.GitStackRecordWriter(
-        repo, refresh_clock=_completion_clock(repo, failure)
-    )
+    writer = stack_writes.GitStackRecordWriter(repo)
     with _metadata_failure(failure):
-        warning = writer.refresh(update, old.base, expected_record=old)
-    assert isinstance(warning, str), "optional metadata failure reaches the caller"
-    assert "committed" in warning, "the warning confirms the primary commit"
-    assert "completion metadata" in warning, "the warning names the missing observation"
+        warning = writer.refresh(
+            update,
+            old.base,
+            expected_record=old,
+            completion_clock=_completion_clock(repo, failure),
+        )
+    assert warning is stack_record_ports.RefreshWarning.COMPLETION_UNCONFIRMED, (
+        "the typed warning reports committed but unconfirmed metadata"
+    )
     assert make_writer(repo).read(CHILD) == update, (
         "the committed start-only record survives"
     )
@@ -153,14 +159,17 @@ def test_interrupt_preserves_the_publication_commit_point(
 ) -> None:
     """Cancellation rolls back only if primary evidence has not been published."""
     repo, old, update = _new_case(tmp_path)
-    writer = stack_writes.GitStackRecordWriter(
-        repo, refresh_clock=_completion_clock(repo, "none")
-    )
+    writer = stack_writes.GitStackRecordWriter(repo)
     with (
         _metadata_failure("interrupt", before_commit=before_commit),
         pytest.raises(KeyboardInterrupt),
     ):
-        writer.refresh(update, old.base, expected_record=old)
+        writer.refresh(
+            update,
+            old.base,
+            expected_record=old,
+            completion_clock=_completion_clock(repo, "none"),
+        )
     expected = old if before_commit else update
     assert make_writer(repo).read(CHILD) == expected, (
         "cancellation honours the point of no return"
@@ -186,9 +195,7 @@ def test_rollback_keeps_partial_restoration_visibly_malformed(tmp_path: Path) ->
             observed.append(make_writer(repo).read(CHILD))
         original(store, key)
 
-    writer = stack_writes.GitStackRecordWriter(
-        repo, refresh_clock=_completion_clock(repo, "clock")
-    )
+    writer = stack_writes.GitStackRecordWriter(repo)
     with (
         mock.patch.object(
             stack_writes.GitStackRecordWriter,
@@ -198,7 +205,12 @@ def test_rollback_keeps_partial_restoration_visibly_malformed(tmp_path: Path) ->
         _metadata_failure("metadata", before_commit=True),
         pytest.raises(stack_record_ports.StackRecordError),
     ):
-        writer.refresh(update, old.base, expected_record=old)
+        writer.refresh(
+            update,
+            old.base,
+            expected_record=old,
+            completion_clock=_completion_clock(repo, "clock"),
+        )
     assert observed, "the regression read between restoration of boundary and tip"
     assert isinstance(observed[0], stack_records.RecordMalformed), observed[0]
     assert make_writer(repo).read(CHILD) == old, (
@@ -210,10 +222,24 @@ def test_primary_publication_discards_a_callers_completed_bound(tmp_path: Path) 
     """A caller cannot make an unobserved completion authoritative in the primary."""
     repo, old, update = _new_case(tmp_path)
     supplied = dataclasses.replace(update, recorded_until=_END + dt.timedelta(days=1))
-    writer = stack_writes.GitStackRecordWriter(
-        repo, refresh_clock=_completion_clock(repo, "clock")
+    writer = stack_writes.GitStackRecordWriter(repo)
+    writer.refresh(
+        supplied,
+        old.base,
+        expected_record=old,
+        completion_clock=_completion_clock(repo, "clock"),
     )
-    writer.refresh(supplied, old.base, expected_record=old)
     assert make_writer(repo).read(CHILD) == update, (
         "only the adapter can annotate observed completion"
     )
+
+
+def test_refresh_requires_an_explicit_completion_clock(tmp_path: Path) -> None:
+    """Omitting the dependency cannot silently acquire a host timestamp."""
+    repo, old, update = _new_case(tmp_path)
+    refresh = typ.cast(
+        "cabc.Callable[..., object]", stack_writes.GitStackRecordWriter(repo).refresh
+    )
+    with pytest.raises(TypeError, match="completion_clock"):
+        refresh(update, old.base, expected_record=old)
+    assert make_writer(repo).read(CHILD) == old, "a missing dependency writes nothing"

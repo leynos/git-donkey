@@ -7,10 +7,14 @@ previous intervals before domain reconciliation or Gate 8 can use them.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import json
+import string
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from git_donkey import stack_record_git, stack_records
 from git_donkey.stack_record_evidence import (
@@ -151,4 +155,163 @@ def test_primary_record_publishes_evidence_last() -> None:
     ), "rollback restores evidence last"
     assert tuple(values)[-1] is stack_record_git.RecordKey.EVIDENCE, (
         "evidence publishes the complete record"
+    )
+
+
+_OBJECT_IDS = st.one_of(
+    st.binary(min_size=20, max_size=20), st.binary(min_size=32, max_size=32)
+).map(bytes.hex)
+_COMPONENTS = st.tuples(
+    st.sampled_from(tuple(string.ascii_lowercase)),
+    st.text(alphabet='abcXYZ012_%"éλ', max_size=20),
+).map("".join)
+_BRANCHES = st.lists(_COMPONENTS, min_size=1, max_size=3).map("/".join)
+_REPOSITORIES = st.tuples(
+    st.from_regex(r"[A-Za-z][A-Za-z0-9_-]{0,15}", fullmatch=True),
+    st.from_regex(r"[A-Za-z][A-Za-z0-9_.-]{0,15}", fullmatch=True),
+).map("/".join)
+_PARENTS = st.one_of(
+    st.builds(stack_records.StackParent, branch=_BRANCHES, pull_request=st.none()),
+    st.builds(
+        stack_records.StackParent,
+        branch=st.none(),
+        pull_request=st.builds(
+            stack_records.PullRequestIdentity,
+            repository=_REPOSITORIES,
+            number=st.integers(min_value=1, max_value=10**9),
+        ),
+    ),
+)
+
+
+@st.composite
+def _refresh_records(draw: st.DrawFn) -> stack_records.StackRecord:
+    """Generate valid identities and optional completion bounds at UTC precision."""
+    started = draw(
+        # Hypothesis requires naive bounds; the generated observations use UTC.
+        st.datetimes(
+            min_value=dt.datetime(2000, 1, 1, tzinfo=dt.UTC).replace(tzinfo=None),
+            max_value=dt.datetime(2080, 1, 1, tzinfo=dt.UTC).replace(tzinfo=None),
+            timezones=st.just(dt.UTC),
+        )
+    )
+    elapsed = draw(
+        st.one_of(
+            st.none(),
+            st.timedeltas(min_value=dt.timedelta(), max_value=dt.timedelta(days=60)),
+        )
+    )
+    return stack_records.StackRecord(
+        draw(_BRANCHES),
+        draw(_PARENTS),
+        draw(_OBJECT_IDS),
+        draw(_OBJECT_IDS),
+        stack_records.EVIDENCE_REFRESHED,
+        recorded_target=draw(_OBJECT_IDS),
+        recorded_at=started,
+        recorded_until=None if elapsed is None else started + elapsed,
+    )
+
+
+def _decode_record(
+    record: stack_records.StackRecord, wire: str
+) -> stack_records.RecordResult:
+    """Reconcile wire evidence against independently supplied identity fields."""
+    fields = stack_record_git.record_fields({
+        "stackParent": stack_record_git.render_parent(record.parent),
+        "stackBase": record.base,
+        "stackBaseRecordedFrom": record.recorded_from,
+        "stackBaseEvidence": wire,
+    })
+    return stack_records.reconcile(
+        record.branch, fields, record.base, branch_exists=True
+    )
+
+
+@given(record=_refresh_records())
+def test_generated_refresh_evidence_round_trips(
+    record: stack_records.StackRecord,
+) -> None:
+    """Every generated identity and UTC interval survives the storage boundary."""
+    wire = encode_refresh_evidence(
+        record, stack_record_git.render_parent(record.parent)
+    )
+    assert _decode_record(record, wire) == record, (
+        "the bound tuple preserves all record fields"
+    )
+
+
+def _mismatched_record(
+    record: stack_records.StackRecord, field: str
+) -> stack_records.StackRecord:
+    """Change exactly one identity field while keeping its replacement valid."""
+    if field == "parent":
+        parent = stack_records.StackParent(
+            (record.parent.branch or "parent") + "/mismatch", None
+        )
+        return dataclasses.replace(record, parent=parent)
+    value = record.base if field == "base" else record.recorded_from
+    changed = ("1" if value[0] == "0" else "0") + value[1:]
+    return dataclasses.replace(record, **{field: changed})
+
+
+@given(
+    record=_refresh_records(),
+    field=st.sampled_from(["base", "recorded_from", "parent"]),
+)
+def test_generated_refresh_identity_mismatch_is_rejected(
+    record: stack_records.StackRecord, field: str
+) -> None:
+    """Mutating any independently stored identity invalidates the old evidence."""
+    wire = encode_refresh_evidence(
+        record, stack_record_git.render_parent(record.parent)
+    )
+    mismatch = _mismatched_record(record, field)
+    assert isinstance(_decode_record(mismatch, wire), stack_records.RecordMalformed), (
+        "identity disagreement cannot lend an old interval to new fields"
+    )
+
+
+@given(record=_refresh_records())
+def test_generated_reversed_refresh_interval_is_rejected(
+    record: stack_records.StackRecord,
+) -> None:
+    """A completion before the generated start never supplies usable ordering."""
+    assert record.recorded_at is not None, "generated refreshes have a UTC start"
+    invalid = dataclasses.replace(
+        record, recorded_until=record.recorded_at - dt.timedelta(microseconds=1)
+    )
+    wire = encode_refresh_evidence(
+        invalid, stack_record_git.render_parent(record.parent)
+    )
+    assert isinstance(_decode_record(record, wire), stack_records.RecordMalformed), (
+        "an invalid interval remains malformed after identity binding"
+    )
+
+
+@given(
+    record=_refresh_records(),
+    kind=st.sampled_from([
+        stack_records.EVIDENCE_BIRTH,
+        stack_records.EVIDENCE_REFRESHED,
+        "legacy-evidence",
+    ]),
+)
+def test_generated_legacy_records_keep_the_bare_kind(
+    record: stack_records.StackRecord, kind: str
+) -> None:
+    """The extended codec cannot change the released path for a bare record."""
+    legacy = dataclasses.replace(
+        record,
+        evidence=kind,
+        recorded_target=None,
+        recorded_at=None,
+        recorded_until=None,
+    )
+    wire = encode_refresh_evidence(
+        legacy, stack_record_git.render_parent(record.parent)
+    )
+    assert wire == kind, "released bare kinds retain their exact storage spelling"
+    assert _decode_record(legacy, wire) == legacy, (
+        "legacy identity round-trips without metadata"
     )

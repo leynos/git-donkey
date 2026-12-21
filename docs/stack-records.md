@@ -508,3 +508,20 @@ branch, path or object identity enters the observation. The primary operation
 still fails; rollback never converts a failed write to success or changes a
 successfully committed write. Operators must inspect an incomplete repair
 before retrying, including when its unchanged fields happen to remain readable.
+
+### Explicit refresh inputs and typed outcomes
+
+The refresh port requires `completion_clock` alongside `expected_record`.
+Command composition chooses the production UTC callable once and passes it
+through `RefreshWriter`; lower write helpers have no default clock. Direct
+Python callers supply their own UTC callable on each refresh. Birth, cleanup
+and read-only writer operations need no refresh clock.
+
+Recovery policy returns `PublicationState` without user-facing messages.
+`stack_record_refresh_messages` presents committed, incomplete and unknown
+outcomes while retaining the original failure and cancellation contracts. The
+write port returns `RefreshWarning` for committed-but-unconfirmed states; the
+command renders it only after observing the write. Querying the observed
+record, observing write outcomes and formatting operator guidance are separate
+adapters. The first readable primary publication remains the commit point, and
+no presentation change allows rollback after successful publication.

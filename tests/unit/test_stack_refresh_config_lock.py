@@ -17,6 +17,7 @@ from tests.unit.stack_store_helpers import (
     CHILD,
     advance,
     anchor,
+    fixed_refresh_clock,
     make_record,
     make_repo,
     make_writer,
@@ -44,7 +45,12 @@ def test_config_lock_does_not_leave_a_failed_write_anchor(
     try:
         if operation == "refresh":
             with pytest.raises(stack_record_ports.StackRecordError):
-                writer.refresh(update, base, expected_record=prior)
+                writer.refresh(
+                    update,
+                    base,
+                    expected_record=prior,
+                    completion_clock=fixed_refresh_clock,
+                )
         else:
             with pytest.raises(stack_record_ports.StackRecordError):
                 writer.create(update)

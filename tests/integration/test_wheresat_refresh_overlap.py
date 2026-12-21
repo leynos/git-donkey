@@ -70,12 +70,15 @@ class _DelayedRefresh:
             """Attempt the production write while the fixture holds its lock."""
             try:
                 with scenario.repo() as repo:
-                    writer = stack_writes.GitStackRecordWriter(
-                        repo, refresh_clock=lambda: _END
-                    )
+                    writer = stack_writes.GitStackRecordWriter(repo)
                     self.attempted.set()
                     assert self.record is not None, "the fixture prepared its refresh"
-                    writer.refresh(self.record, old.base, expected_record=old)
+                    writer.refresh(
+                        self.record,
+                        old.base,
+                        expected_record=old,
+                        completion_clock=lambda: _END,
+                    )
             except BaseException as exc:  # ruff: ignore[blind-except] - surfaced by finish assertions
                 self.errors.append(exc)
 

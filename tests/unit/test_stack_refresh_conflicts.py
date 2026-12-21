@@ -36,6 +36,7 @@ from tests.unit.stack_store_helpers import (
     CHILD,
     advance,
     anchor,
+    fixed_refresh_clock,
     make_record,
     make_repo,
     make_writer,
@@ -68,7 +69,10 @@ def test_comparison_observes_a_winner_at_lock_entry(
         if waiting:
             waiting = False
             make_writer(repository).refresh(
-                winner, expected_old=base, expected_record=observed
+                winner,
+                expected_old=base,
+                expected_record=observed,
+                completion_clock=fixed_refresh_clock,
             )
         with acquire(repository):
             yield
@@ -76,7 +80,12 @@ def test_comparison_observes_a_winner_at_lock_entry(
     monkeypatch.setattr(stack_record_faults, "mutation_lock", admit_after_winner)
 
     with pytest.raises(stack_record_ports.StackRecordConflictError):
-        store.refresh(observed, expected_old=base, expected_record=observed)
+        store.refresh(
+            observed,
+            expected_old=base,
+            expected_record=observed,
+            completion_clock=fixed_refresh_clock,
+        )
 
     assert not waiting, "the competing update ran at lock entry"
     assert store.read(CHILD) == winner, "the winning configuration survives"
@@ -92,10 +101,20 @@ def test_stale_refresh_preserves_a_new_tip_at_the_same_boundary(tmp_path: Path) 
     observed = make_record(CHILD, base)
     store.create(observed)
     winner = make_record(CHILD, base, tip=advance(repo))
-    store.refresh(winner, expected_old=base, expected_record=observed)
+    store.refresh(
+        winner,
+        expected_old=base,
+        expected_record=observed,
+        completion_clock=fixed_refresh_clock,
+    )
 
     with pytest.raises(stack_record_ports.StackRecordConflictError):
-        make_writer(repo).refresh(observed, expected_old=base, expected_record=observed)
+        make_writer(repo).refresh(
+            observed,
+            expected_old=base,
+            expected_record=observed,
+            completion_clock=fixed_refresh_clock,
+        )
 
     assert store.read(CHILD) == winner, "the newer tip must survive"
     assert anchor(repo, CHILD) == base, "the anchor must stay put"
@@ -121,6 +140,7 @@ def test_refresh_requires_the_value_the_caller_expected(tmp_path: Path) -> None:
             make_record(CHILD, moved),
             expected_record=make_record(CHILD, base),
             expected_old=moved,
+            completion_clock=fixed_refresh_clock,
         )
 
     assert anchor(repo, CHILD) == base, "the anchor still names the first boundary"
@@ -142,7 +162,10 @@ def test_refresh_with_the_expected_value_updates_both_artefacts(
     refreshed = make_record(CHILD, moved, tip=base)
 
     store.refresh(
-        refreshed, expected_record=make_record(CHILD, base), expected_old=base
+        refreshed,
+        expected_record=make_record(CHILD, base),
+        expected_old=base,
+        completion_clock=fixed_refresh_clock,
     )
 
     assert anchor(repo, CHILD) == moved, "the anchor names the refreshed boundary"
@@ -164,7 +187,10 @@ def test_refresh_collapses_identical_repeated_values(tmp_path: Path) -> None:
     refreshed = make_record(CHILD, moved, tip=base)
 
     store.refresh(
-        refreshed, expected_record=make_record(CHILD, base), expected_old=base
+        refreshed,
+        expected_record=make_record(CHILD, base),
+        expected_old=base,
+        completion_clock=fixed_refresh_clock,
     )
 
     values = repo.git.config(
@@ -201,6 +227,7 @@ def test_a_refresh_waits_for_the_record_lock(tmp_path: Path) -> None:
                 make_record(CHILD, moved),
                 expected_record=make_record(CHILD, base),
                 expected_old=base,
+                completion_clock=fixed_refresh_clock,
             )
         except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by the assertions
             errors.append(exc)
@@ -238,6 +265,7 @@ def test_refresh_with_an_empty_expectation_refuses_an_existing_anchor(
             make_record(CHILD, base),
             expected_record=make_record(CHILD, base),
             expected_old="",
+            completion_clock=fixed_refresh_clock,
         )
 
 
@@ -288,11 +316,21 @@ def test_complete_record_comparison_rejects_each_changed_field(
             repo.git.config("--local", "--add", f"branch.{CHILD}.stackBase", base)
         before = config_section(repo, CHILD)
         with pytest.raises(stack_record_ports.StackRecordConflictError):
-            store.refresh(observed, expected_old=base, expected_record=stale)
+            store.refresh(
+                observed,
+                expected_old=base,
+                expected_record=stale,
+                completion_clock=fixed_refresh_clock,
+            )
         assert config_section(repo, CHILD) == before, "the current values survive"
         assert anchor(repo, CHILD) == base, "the anchor survives"
         refreshed = dataclasses.replace(
             observed, evidence=stack_records.EVIDENCE_REFRESHED
         )
-        store.refresh(refreshed, expected_old=base, expected_record=observed)
+        store.refresh(
+            refreshed,
+            expected_old=base,
+            expected_record=observed,
+            completion_clock=fixed_refresh_clock,
+        )
         assert store.read(CHILD) == refreshed, "equal decoded records permit refresh"

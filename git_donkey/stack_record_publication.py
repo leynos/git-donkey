@@ -12,6 +12,7 @@ original error instead of being discarded by recovery policy.
 
 from __future__ import annotations
 
+import enum
 import functools
 import typing as typ
 
@@ -41,14 +42,12 @@ class RecordRecovery(typ.Protocol):
         """Restore captured state and report whether every step completed."""
 
 
-_PUBLICATION_CONFIRMED = (
-    "the primary refresh was confirmed committed after a write error. "
-    "Completion metadata is unavailable"
-)
-_PUBLICATION_UNKNOWN = (
-    "the refresh publication outcome could not be verified. "
-    "Inspect the record before retrying"
-)
+class PublicationState(enum.Enum):
+    """Observed commit state used to decide whether repair is safe."""
+
+    COMMITTED = "committed"
+    INCOMPLETE = "incomplete"
+    UNKNOWN = "unknown"
 
 
 def resolve_primary_failure(
@@ -56,7 +55,7 @@ def resolve_primary_failure(
     record: stack_records.StackRecord,
     previous: cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]],
     failure: stack_record_ports.StackRecordError | KeyboardInterrupt,
-) -> str:
+) -> PublicationState:
     """Resolve a failed acknowledgement while retaining published primary state.
 
     Parameters
@@ -72,18 +71,15 @@ def resolve_primary_failure(
 
     Returns
     -------
-    str
-        A static warning when the failed acknowledgement is confirmed committed.
+    PublicationState
+        Observed commit state after any safe pre-commit restoration. The caller
+        presents the outcome and retains the original failure or interruption.
 
     Raises
     ------
-    StackRecordError
-        Original failure when the pending marker proves publication incomplete.
-    StackRecordPublicationUncertainError
-        If a reported write failure cannot be classified by the probe.
     KeyboardInterrupt
-        Original write interruption with a safe publication note, or a new
-        interruption of the probe, which propagates without rollback.
+        A new interruption of the probe or repair, which propagates without
+        optimistic rollback.
 
     """
     state = stack_record_faults.observe_publication_probe(
@@ -92,17 +88,8 @@ def resolve_primary_failure(
     if state is False:
         restored = writer.restore(previous)
         stack_record_faults.report_restoration(failure, complete=restored)
-        raise failure
-    if isinstance(failure, KeyboardInterrupt):
-        failure.add_note(
-            "Primary record was committed" if state else _PUBLICATION_UNKNOWN
-        )
-        raise failure
-    if state is True:
-        return _PUBLICATION_CONFIRMED
-    raise stack_record_ports.StackRecordPublicationUncertainError(
-        _PUBLICATION_UNKNOWN
-    ) from failure
+        return PublicationState.INCOMPLETE
+    return PublicationState.COMMITTED if state is True else PublicationState.UNKNOWN
 
 
 def _publication_state(

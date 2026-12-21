@@ -156,8 +156,8 @@ def test_failed_refresh_exposes_each_rollback_outcome(
     failure.__cause__ = original_cause
 
     with _failed_primary(fault, failure), pytest.raises(type(failure)) as caught:
-        stack_writes.GitStackRecordWriter(repo, refresh_clock=lambda: _END).refresh(
-            update, old.base, expected_record=old
+        stack_writes.GitStackRecordWriter(repo).refresh(
+            update, old.base, expected_record=old, completion_clock=lambda: _END
         )
     _assert_restored_state(repo, old, update, step)
     assert caught.value is failure, "the primary failure retains its identity"

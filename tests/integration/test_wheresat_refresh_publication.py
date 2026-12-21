@@ -52,8 +52,12 @@ def _prepare_journey(tmp_path: Path) -> tuple[Journey, stack_records.StackRecord
         )
         stack_writes.GitStackRecordWriter(
             repo,
-            refresh_clock=lambda: dt.datetime(2026, 9, 1, 9, 1, tzinfo=dt.UTC),
-        ).refresh(first, original_record.base, expected_record=original_record)
+        ).refresh(
+            first,
+            original_record.base,
+            expected_record=original_record,
+            completion_clock=lambda: dt.datetime(2026, 9, 1, 9, 1, tzinfo=dt.UTC),
+        )
     return journey, stored_record(journey.scenario)
 
 
@@ -99,14 +103,18 @@ def test_read_after_boundary_write_never_reuses_previous_interval(
         )
         writer = stack_writes.GitStackRecordWriter(
             repo,
-            refresh_clock=lambda: dt.datetime(2026, 9, 1, 9, 31, tzinfo=dt.UTC),
         )
         with mock.patch.object(
             stack_writes.GitStackRecordWriter,
             "_write_configuration",
             pause_after_boundary,
         ):
-            writer.refresh(update, prior.base, expected_record=prior)
+            writer.refresh(
+                update,
+                prior.base,
+                expected_record=prior,
+                completion_clock=lambda: dt.datetime(2026, 9, 1, 9, 31, tzinfo=dt.UTC),
+            )
     assert reads, "the regression read between boundary and evidence updates"
     assert isinstance(reads[0], stack_records.RecordMalformed), (
         "an in-flight record cannot attach the previous interval to a new boundary"
@@ -164,14 +172,20 @@ def test_failed_same_boundary_refresh_never_publishes_primary_evidence(
 
         writer = stack_writes.GitStackRecordWriter(
             repo,
-            refresh_clock=lambda: dt.datetime(2026, 9, 1, 10, 1, tzinfo=dt.UTC),
         )
         try:
             with (
                 _locked_primary_evidence(lock, observed),
                 pytest.raises(stack_record_ports.StackRecordError),
             ):
-                writer.refresh(update, prior.base, expected_record=prior)
+                writer.refresh(
+                    update,
+                    prior.base,
+                    expected_record=prior,
+                    completion_clock=lambda: dt.datetime(
+                        2026, 9, 1, 10, 1, tzinfo=dt.UTC
+                    ),
+                )
         finally:
             lock.unlink(missing_ok=True)
         final = stack_store.GitStackRecordReader(repo).read(prior.branch)
@@ -263,9 +277,14 @@ def test_annotation_lock_failure_keeps_successful_start_only_record(
             lock.write_text("annotation blocked", encoding="utf-8")
             return dt.datetime(2026, 9, 1, 10, 1, tzinfo=dt.UTC)
 
-        writer = stack_writes.GitStackRecordWriter(repo, refresh_clock=fail_annotation)
+        writer = stack_writes.GitStackRecordWriter(repo)
         try:
-            writer.refresh(update, prior.base, expected_record=prior)
+            writer.refresh(
+                update,
+                prior.base,
+                expected_record=prior,
+                completion_clock=fail_annotation,
+            )
         finally:
             lock.unlink(missing_ok=True)
     assert stored_record(journey.scenario) == update, (

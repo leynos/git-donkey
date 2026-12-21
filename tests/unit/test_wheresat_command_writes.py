@@ -36,6 +36,7 @@ from tests.unit.wheresat_helpers import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
     from git import Repo
@@ -108,6 +109,7 @@ class _RecordWriter:
         expected_old: str,
         *,
         expected_record: stack_records.StackRecord,
+        completion_clock: cabc.Callable[[], dt.datetime],
     ) -> None:
         """Record one compare-and-swap refresh."""
         assert expected_record == _record(), "guard the complete observed record"

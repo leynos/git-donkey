@@ -37,6 +37,7 @@ from tests.unit.stack_store_helpers import (
     advance,
     anchor,
     backdate_tombstone,
+    fixed_refresh_clock,
     make_record,
     make_repo,
     make_writer,
@@ -252,6 +253,7 @@ def test_a_refresh_that_cannot_write_a_value_restores_the_record_it_found(
             make_record(CHILD, moved),
             expected_record=make_record(CHILD, base),
             expected_old=base,
+            completion_clock=fixed_refresh_clock,
         )
 
     assert anchor(repo, CHILD) == base, (
@@ -472,6 +474,7 @@ def _assert_refresh_interrupted(
             make_record(CHILD, moved),
             expected_record=make_record(CHILD, base),
             expected_old=base,
+            completion_clock=fixed_refresh_clock,
         )
 
     assert anchor(repo, CHILD) == base, "the anchor is back where the refresh found it"

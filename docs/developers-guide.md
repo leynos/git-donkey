@@ -605,10 +605,11 @@ the behavioural contracts callers rely on are:
   command reports those refusals with their diagnostic detail.
 - `StackRecordRefresher.refresh` and `GitStackRecordWriter.refresh` require
   keyword-only `expected_record`, the complete record observed before
-  assessment. The writer compares it under the shared mutation lock before the
-  anchor compare-and-swap and raises `StackRecordConflictError` on any
-  difference. `git wheresat --record` captures the record once as an explicit
-  value and reuses that observation.
+  assessment, and `completion_clock`, an explicit UTC callable. The writer
+  compares the record under the shared mutation lock before the anchor
+  compare-and-swap and raises `StackRecordConflictError` on any difference.
+  `git wheresat --record` captures the record once as an explicit value and
+  reuses that observation.
 - Every completed `git plonk` cleanup run other than `--soft` (the default and
   hard modes) sweeps orphaned records and prunes expired tombstones, through
   `StackRecordWriter.sweep_outcome` (and its `preview_outcome` dry-run
@@ -1333,21 +1334,26 @@ are rejected. A failed primary publication leaves the marker malformed when
 repair cannot write configuration; failed annotation leaves a valid successful
 primary record.
 
-`StackRecordRefresher.refresh` preserves `None` for ordinary success and may
-return a static warning for a committed primary whose completion annotation
-could not be confirmed. Git may have applied the annotation before reporting
-failure, so the warning does not assert that the bound is absent.
-`refresh_record` appends it to the existing warnings tuple. The return type
-permits existing writer implementations that return `None`. Warnings include no
-exception details. `stack_record_publication` probes a failed primary
-acknowledgement, preserving observed or unknown publication and rolling back
-only a known pending marker.
+`StackRecordRefresher.refresh` preserves `None` for ordinary success and returns
+`RefreshWarning` for a committed state requiring guidance. Its machine states
+are `COMPLETION_UNCONFIRMED` and `PUBLICATION_RECOVERED`.
+`stack_record_publication` probes a failed acknowledgement and returns typed
+`PublicationState`, rolling back only a known pending marker.
+`stack_record_refresh_messages` translates the result at the caller boundary,
+retaining the existing warning text, uncertainty error and cancellation notes.
+`refresh_record` appends rendered guidance to the existing warnings tuple. The
+return type permits existing writer implementations that return `None`.
+Warnings include no exception details and never assert that an unconfirmed
+annotation is absent.
 
 The command composition root binds `utc_clock.utc_now` when the public clock
 dependency is omitted. `_PortFactories.clock` and the transaction's completion
-clock are explicit callables. Standalone Git writers bind that same named
-adapter when composing their transaction. Lower write helpers read only these
-ports and contain no wall-clock fallback.
+clock are explicit callables. `WheresatWrites.clock` is required. Direct
+callers must pass `completion_clock` to `refresh()`; the writer has no
+`refresh_clock` constructor argument and no host-clock fallback. The same
+composition-root callable supplies the start and optional completion samples.
+Non-refresh writer construction needs no clock. Tests use explicit fixed UTC
+clocks or controlled failure clocks.
 
 ### Refresh observability and query planning
 
@@ -1404,3 +1410,21 @@ records success or failure, and the command's write observation preserves that
 error kind. Exception details and record identities are never observation
 attributes. See [restoration outcomes](stack-records.md#restoration-outcomes)
 for the operator contract and the conservative meaning of an incomplete result.
+
+### Refresh command adapter boundaries
+
+`RefreshWriter` carries only the lazy writer factory and required completion
+clock. `wheresat_record_refresh` retains refresh admission, expected-record
+checks and orchestration. `wheresat_refresh_queries` reads the retained record
+or reader port and the separate anchor, without formatting or observation.
+`wheresat_refresh_observation` times a supplied write and maps typed outcomes
+to the existing bounded vocabulary, preserving failures unchanged.
+`wheresat_refresh_messages` formats command refusals without opening a record
+port or emitting observations. These adapters retain the existing command text,
+exit statuses, lazy factory behaviour and comparison-token reuse.
+
+Generated codec properties vary branch and pull-request parent identities,
+SHA-1 and SHA-256 object spellings, replay targets and UTC intervals. They
+check complete round-trips, rejection of identity mismatches and reversed
+intervals, and unchanged released bare-kind behaviour. Separate restoration
+properties preserve arbitrary repeated configuration values and their order.

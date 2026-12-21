@@ -62,7 +62,29 @@ after the comparison. Scripts must handle this refusal.
 
 Python callers of `StackRecordRefresher.refresh` and
 `GitStackRecordWriter.refresh` must pass the complete record observed before
-assessment as the keyword-only argument `expected_record`.
+assessment as the keyword-only argument `expected_record`. They must also pass
+`completion_clock`, a callable returning an aware UTC `datetime.datetime`.
+Choose that clock once in application composition and supply it explicitly:
+
+```python
+from git_donkey.utc_clock import utc_now
+
+writer.refresh(
+    replacement,
+    previous.base,
+    expected_record=previous,
+    completion_clock=utc_now,
+)
+```
+
+The writer no longer accepts `refresh_clock` on its constructor, and refresh
+never selects a host clock implicitly. Direct `WheresatWrites` construction
+also requires a clock. Non-refresh writer construction remains unchanged.
+Ordinary success still returns `None`; degraded successful refreshes now return
+`RefreshWarning` rather than presentation text. Render it through
+`stack_record_refresh_messages.warning_text()` at the caller boundary. The CLI
+continues to choose its production clock at command composition and prints the
+existing warnings with unchanged success statuses.
 
 ### Inspect a stack record
 

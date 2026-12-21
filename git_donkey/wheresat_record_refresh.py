@@ -4,45 +4,53 @@ A record is written only from a claim: an attested boundary someone made on
 purpose may be written back, while a boundary computed from surviving history
 is not promoted into the record (INV-7). A run that established nothing, or
 established only derived evidence, writes nothing and returns a warning naming
-what was left unwritten.
+what was left unwritten. Queries, bounded write observations and presentation
+are delegated to the separate wheresat_refresh adapters, while this coordinator
+retains admission and expected-record decisions. Required writer capabilities
+include the completion clock selected by command composition.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import typing as typ
 
 from git_donkey import (
-    observability,
-    stack_record_faults,
     stack_record_ports,
+    stack_record_refresh_messages,
     stack_records,
     wheresat_collect,
     wheresat_records,
+    wheresat_refresh_messages,
+    wheresat_refresh_observation,
+    wheresat_refresh_queries,
 )
 from git_donkey.wheresat_errors import (
     ExpectedOldMismatchError,
     ExpectedOldRequiredError,
     ExpectedOldWithoutAnchorError,
-    WheresatUsageError,
 )
-from git_donkey.wheresat_write_trace import observe
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import datetime as dt
 
-_RECORD_OPERATION: typ.Final[observability.Operation] = "stack_record_write"
-"""Operation a record a run refreshes is recorded under."""
 
-_NOTHING_TO_RECORD: typ.Final = (
-    "nothing was recorded: the run established no boundary to record"
-)
-"""Warning for a recording run whose evidence established nothing."""
+@dataclasses.dataclass(frozen=True, slots=True)
+class RefreshWriter:
+    """Required capabilities for a command-side record refresh.
 
-_UNATTESTED_TO_RECORD: typ.Final = (
-    "nothing was recorded: the boundary rests on derived evidence, and only an "
-    "attested claim is written back"
-)
-"""Warning for a recording run whose boundary no deliberate statement carries."""
+    Parameters
+    ----------
+    records_factory : collections.abc.Callable
+        Lazily construct the write port after refresh admission succeeds.
+    completion_clock : collections.abc.Callable[[], datetime.datetime]
+        Required UTC clock selected once by command composition.
+
+    """
+
+    records_factory: cabc.Callable[[], stack_record_ports.StackRecordRefresher]
+    completion_clock: cabc.Callable[[], dt.datetime]
 
 
 def refresh_record(
@@ -50,7 +58,7 @@ def refresh_record(
     *,
     expected: str | None,
     context: wheresat_collect.CollectionContext,
-    records_factory: cabc.Callable[[], stack_record_ports.StackRecordRefresher],
+    writer: RefreshWriter,
 ) -> tuple[str, ...]:
     """Refresh the branch's stack record, and say what was left unwritten.
 
@@ -62,9 +70,9 @@ def refresh_record(
         The expected old anchor value, already resolved.
     context : wheresat_collect.CollectionContext
         What the run resolved, and the readers a write may ask.
-    records_factory : collections.abc.Callable[[], StackRecordRefresher]
-        Builds the record writer the refresh is put through. The factory is
-        invoked only once the assessment and expectations allow a write.
+    writer : RefreshWriter
+        Lazy record writer factory and explicit UTC completion clock. The
+        factory is invoked only once assessment and expectations allow a write.
 
     Returns
     -------
@@ -84,15 +92,19 @@ def refresh_record(
                 assessment,
                 expected,
                 context=context,
-                records_factory=records_factory,
+                writer=writer,
             )
-            return (warning,) if warning is not None else ()
+            return (
+                (stack_record_refresh_messages.warning_text(warning),)
+                if warning is not None
+                else ()
+            )
         case wheresat_records.Established():
-            observe(_RECORD_OPERATION, "rejected")
-            return (_UNATTESTED_TO_RECORD,)
+            wheresat_refresh_observation.rejected()
+            return (wheresat_refresh_messages.UNATTESTED_TO_RECORD,)
         case _:
-            observe(_RECORD_OPERATION, "rejected")
-            return (_NOTHING_TO_RECORD,)
+            wheresat_refresh_observation.rejected()
+            return (wheresat_refresh_messages.NOTHING_TO_RECORD,)
 
 
 def _refresh(
@@ -100,20 +112,16 @@ def _refresh(
     expected: str | None,
     *,
     context: wheresat_collect.CollectionContext,
-    records_factory: cabc.Callable[[], stack_record_ports.StackRecordRefresher],
-) -> str | None:
+    writer: RefreshWriter,
+) -> stack_record_ports.RefreshWarning | None:
     """Write the established boundary into the branch's stack record."""
     branch = context.request.branch
     existing = _recorded(branch, context=context)
     try:
-        anchor = context.records.anchor(branch)
+        anchor = wheresat_refresh_queries.record_anchor(context)
     except stack_record_ports.StackRecordError as exc:
-        observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_malformed")
-        message = (
-            f"the anchor for {branch!r} cannot be read, so it "
-            f"cannot be refreshed: {exc}"
-        )
-        raise WheresatUsageError(message) from exc
+        wheresat_refresh_observation.rejected("stack_record_malformed")
+        raise wheresat_refresh_messages.unreadable_anchor(branch, exc) from exc
     expected_old = _expected_old(branch, anchor, expected)
     record = stack_records.StackRecord(
         branch=branch,
@@ -124,7 +132,7 @@ def _refresh(
         recorded_target=context.request.target,
         recorded_at=context.refresh_time,
     )
-    return _write_record(record, expected_old, existing, records=records_factory())
+    return _write_record(record, expected_old, existing, writer=writer)
 
 
 def _recorded(
@@ -132,39 +140,18 @@ def _recorded(
 ) -> stack_records.StackRecord:
     """Return the record ``branch`` has, which a refresh replaces."""
     try:
-        record = context.observed_record
-        if record is None:
-            record = context.records.read(branch)
+        record = wheresat_refresh_queries.recorded_record(context)
     except stack_record_ports.StackRecordError as exc:
-        observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_malformed")
-        reason = (
-            f"the stack record for {branch!r} cannot be read, so it "
-            f"cannot be refreshed: {exc}"
-        )
-        raise WheresatUsageError(reason) from exc
-    match record:
-        case stack_records.StackRecord() as found:
-            return found
-        case stack_records.RecordMalformed(reason=detail):
-            observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_malformed")
-            reason = (
-                f"the stack record for {branch!r} cannot be read, so it "
-                f"cannot be refreshed: {detail}"
-            )
-            raise WheresatUsageError(reason)
-        case stack_records.RecordAbsent():
-            reason = (
-                f"the branch {branch!r} has no stack record to refresh; a "
-                "record is written when a branch is created from another "
-                "with git donkey"
-            )
-        case _:
-            reason = (
-                f"the stack record for {branch!r} cannot be read, so it "
-                "cannot be refreshed"
-            )
-    observe(_RECORD_OPERATION, "rejected")
-    raise WheresatUsageError(reason)
+        wheresat_refresh_observation.rejected("stack_record_malformed")
+        raise wheresat_refresh_messages.unreadable_record(branch, exc) from exc
+    if isinstance(record, stack_records.StackRecord):
+        return record
+    wheresat_refresh_observation.rejected(
+        "stack_record_malformed"
+        if isinstance(record, stack_records.RecordMalformed)
+        else None
+    )
+    raise wheresat_refresh_messages.unavailable_record(branch, record)
 
 
 def _expected_old(branch: str, anchor: str | None, expected: str | None) -> str:
@@ -172,13 +159,13 @@ def _expected_old(branch: str, anchor: str | None, expected: str | None) -> str:
     if expected is None:
         if anchor is None:
             return ""
-        observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_conflict")
+        wheresat_refresh_observation.rejected("stack_record_conflict")
         raise ExpectedOldRequiredError(branch, anchor)
     if anchor is None:
-        observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_conflict")
+        wheresat_refresh_observation.rejected("stack_record_conflict")
         raise ExpectedOldWithoutAnchorError(branch)
     if anchor != expected:
-        observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_conflict")
+        wheresat_refresh_observation.rejected("stack_record_conflict")
         raise ExpectedOldMismatchError(branch, anchor, expected)
     return expected
 
@@ -188,44 +175,21 @@ def _write_record(
     expected_old: str,
     existing: stack_records.StackRecord,
     *,
-    records: stack_record_ports.StackRecordRefresher,
-) -> str | None:
-    """Write ``record`` through the injected record writer."""
-    observe(_RECORD_OPERATION, "started")
-    with observability.get_recorder().span(_RECORD_OPERATION):
-        try:
-            warning = records.refresh(record, expected_old, expected_record=existing)
-        except stack_record_ports.StackRecordPublicationUncertainError as exc:
-            observe(
-                _RECORD_OPERATION,
-                "failure",
-                error_kind="stack_record_publication_unverified",
+    writer: RefreshWriter,
+) -> stack_record_ports.RefreshWarning | None:
+    """Run the bound write, delegating observation and refusal formatting."""
+    records = writer.records_factory()
+    try:
+        return wheresat_refresh_observation.observed_write(
+            lambda: records.refresh(
+                record,
+                expected_old,
+                expected_record=existing,
+                completion_clock=writer.completion_clock,
             )
-            message = (
-                "the refresh publication outcome could not be verified. "
-                "Inspect the record before retrying"
-            )
-            raise WheresatUsageError(message) from exc
-        except stack_record_ports.StackRecordConflictError as exc:
-            observe(_RECORD_OPERATION, "failure", error_kind="stack_record_conflict")
-            msg = f"the record for {record.branch!r} could not be refreshed: {exc}"
-            raise WheresatUsageError(msg) from exc
-        except (stack_record_ports.StackRecordError, ValueError) as exc:
-            observe(
-                _RECORD_OPERATION,
-                "failure",
-                error_kind=stack_record_faults.refusal_kind(exc),
-            )
-            msg = f"the record for {record.branch!r} could not be written: {exc}"
-            raise WheresatUsageError(msg) from exc
-    observe(
-        _RECORD_OPERATION,
-        "unavailable" if warning is not None else "success",
-        error_kind="stack_record_completion_unavailable"
-        if warning is not None
-        else None,
-    )
-    return warning
+        )
+    except (stack_record_ports.StackRecordError, ValueError) as exc:
+        raise wheresat_refresh_messages.write_refusal(record.branch, exc) from exc
 
 
 def _attested(support: cabc.Sequence[wheresat_records.Establishing]) -> bool:

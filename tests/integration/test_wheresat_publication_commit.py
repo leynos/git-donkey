@@ -75,11 +75,15 @@ class _DelayedPublication:
             """Capture any thread failure for the parent test to assert."""
             try:
                 with scenario.repo() as repo:
-                    writer = DelayedWriter(
-                        repo,
-                        refresh_clock=lambda: _END if self.release.is_set() else _START,
+                    writer = DelayedWriter(repo)
+                    writer.refresh(
+                        record,
+                        old.base,
+                        expected_record=old,
+                        completion_clock=lambda: (
+                            _END if self.release.is_set() else _START
+                        ),
                     )
-                    writer.refresh(record, old.base, expected_record=old)
             except BaseException as exc:  # ruff: ignore[blind-except] - asserted by finish
                 self.errors.append(exc)
 

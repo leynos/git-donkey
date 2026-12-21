@@ -14,10 +14,12 @@ See ``docs/stack-records.md`` for the read and write contract.
 from __future__ import annotations
 
 import dataclasses
+import enum
 import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import datetime as dt
 
     from git_donkey import stack_records
 
@@ -32,6 +34,13 @@ inspects or constructs a Git ref path; an adapter alone knows how a
 """
 
 
+class RefreshWarning(enum.Enum):
+    """Typed successful refresh states that need caller-facing guidance."""
+
+    COMPLETION_UNCONFIRMED = "completion_unconfirmed"
+    PUBLICATION_RECOVERED = "publication_recovered"
+
+
 class StackRecordRefresher(typ.Protocol):
     """Write-only access to an existing stack record."""
 
@@ -41,7 +50,8 @@ class StackRecordRefresher(typ.Protocol):
         expected_old: str,
         *,
         expected_record: stack_records.StackRecord,
-    ) -> str | None:
+        completion_clock: cabc.Callable[[], dt.datetime],
+    ) -> RefreshWarning | None:
         """Update a record and optionally report a committed metadata warning.
 
         Parameters
@@ -52,12 +62,14 @@ class StackRecordRefresher(typ.Protocol):
             Anchor object identity the caller observed.
         expected_record : stack_records.StackRecord
             Complete record observed before assessment.
+        completion_clock : collections.abc.Callable[[], datetime.datetime]
+            Explicit UTC observation sampled after primary publication.
 
         Returns
         -------
-        str | None
-            A safe warning for committed publication or completion metadata,
-            or no warning on ordinary success.
+        RefreshWarning | None
+            A typed committed state for caller presentation, or no warning on
+            ordinary success.
 
         """
 

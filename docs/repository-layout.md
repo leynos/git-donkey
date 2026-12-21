@@ -672,6 +672,12 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   `wheresat_gates` and the `wheresat_facts` ancestry-question planner use this
   decision, which assumes synchronized UTC clocks and leaves overlapping or
   same-second observations indeterminate.
+- `wheresat_record_refresh` coordinates admission and compare-and-swap writes.
+  `wheresat_refresh_queries` owns the record and anchor reads;
+  `wheresat_refresh_observation` owns bounded write outcomes and timing;
+  `wheresat_refresh_messages` owns operator refusals. `RefreshWriter` binds the
+  lazy write factory and required clock without constructing a writer before
+  admission succeeds. `RefreshWarning` is the pure typed write-port result.
 - `git_donkey.stack_records`, `git_donkey.stack_record_git`,
   `git_donkey.stack_record_ports`, `git_donkey.stack_store`,
   `git_donkey.stack_record_evidence`, `git_donkey.stack_record_refresh`,
@@ -703,11 +709,14 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   commits the record before completion is sampled. Only pre-commit failures
   attempt rollback. Annotation failures preserve success and return a warning.
   `stack_record_publication` probes failed acknowledgement under the same lock
-  through the narrow `RecordRecovery` capability. `stack_record_faults` owns
-  the separate observation wrapper and reports explicit restoration outcomes.
-  Confirmed commits are preserved and unknown outcomes are left for inspection.
-  The command composition root and standalone Git writer bind the named host
-  UTC adapter in `utc_clock` to explicit callable ports. The shared
+  through the narrow `RecordRecovery` capability and returns typed commit state.
+  `stack_record_refresh_messages` presents that state separately from the
+  recovery decision. `stack_record_faults` owns the separate observation
+  wrapper and reports explicit restoration outcomes. Confirmed commits are
+  preserved and unknown outcomes are left for inspection. The command
+  composition root alone binds the named host UTC adapter in `utc_clock`.
+  `WheresatWrites.clock` and the `refresh()` completion clock are required
+  callable ports; the writer has no clock fallback. The shared
   `utc_observations` module parses typed UTC instants for the stack-record and
   GitHub adapters. `stack_record_lock` owns the advisory lock those writes
   hold, placed in the repository's common directory so every linked worktree of

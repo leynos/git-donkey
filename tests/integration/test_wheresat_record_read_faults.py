@@ -23,9 +23,9 @@ from git import Git, GitCommandError
 from git_donkey import (
     stack_record_git,
     stack_record_ports,
+    stack_record_refresh,
     stack_records,
     stack_store,
-    stack_writes,
     wheresat,
 )
 from tests.integration.wheresat_helpers import (
@@ -115,15 +115,13 @@ def test_rollback_capture_read_failure_preserves_record(
     """Refuse before writing when validation passes but rollback capture fails."""
     scenario = stacked_child(tmp_path)
     before = reading(scenario)
-    original = stack_writes.GitStackRecordWriter._refresh_locked
+    original = stack_record_refresh.refresh_locked
     capture_attempted = False
 
     def fail_capture(
-        writer: stack_writes.GitStackRecordWriter,
+        writer: stack_record_refresh.RefreshTransaction,
         record: stack_records.StackRecord,
         values: cabc.Mapping[stack_record_git.RecordKey, str],
-        *,
-        expected_old: str,
     ) -> None:
         """Fail Git's configuration listing after the lock-held comparison."""
         nonlocal capture_attempted
@@ -132,7 +130,7 @@ def test_rollback_capture_read_failure_preserves_record(
             ["git", "config"], 128, stderr="rollback configuration unavailable"
         )
         with mock.patch.object(Git, "config", side_effect=error, create=True):
-            original(writer, record, values, expected_old=expected_old)
+            original(writer, record, values)
 
     def fail_anchor(
         reader: stack_store.GitStackRecordReader, branch: str
@@ -150,7 +148,7 @@ def test_rollback_capture_read_failure_preserves_record(
     target, name, replacement = (
         (stack_store.GitStackRecordReader, "anchor", fail_anchor)
         if phase == "anchor"
-        else (stack_writes.GitStackRecordWriter, "_refresh_locked", fail_capture)
+        else (stack_record_refresh, "refresh_locked", fail_capture)
     )
     with mock.patch.object(target, name, replacement):
         run = run_wheresat_in(

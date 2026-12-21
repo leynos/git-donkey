@@ -19,16 +19,16 @@ import typing as typ
 
 from git import GitCommandError
 
-from git_donkey import stack_record_faults, stack_record_git, stack_record_ports
+from git_donkey import (
+    stack_record_faults,
+    stack_record_git,
+    stack_record_ports,
+    stack_record_refresh_messages,
+)
 from git_donkey.stack_record_publication import resolve_primary_failure
 
 if typ.TYPE_CHECKING:
     from git_donkey import stack_records
-
-
-_COMPLETION_UNAVAILABLE = (
-    "the refresh was committed but completion metadata could not be confirmed"
-)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -71,7 +71,7 @@ def refresh_locked(
     writer: RefreshTransaction,
     record: stack_records.StackRecord,
     values: cabc.Mapping[stack_record_git.RecordKey, str],
-) -> str | None:
+) -> stack_record_ports.RefreshWarning | None:
     """Commit primary evidence, then optionally annotate its completion bound.
 
     Parameters
@@ -85,8 +85,8 @@ def refresh_locked(
 
     Returns
     -------
-    str | None
-        Safe post-commit warning, or no warning on ordinary success.
+    stack_record_ports.RefreshWarning | None
+        Typed committed state for caller presentation, or ordinary success.
 
     Raises
     ------
@@ -123,7 +123,8 @@ def refresh_locked(
         raise
     except (stack_record_ports.StackRecordError, KeyboardInterrupt) as exc:
         if publication_attempted:
-            return resolve_primary_failure(writer, record, previous, exc)
+            state = resolve_primary_failure(writer, record, previous, exc)
+            return stack_record_refresh_messages.present_publication_failure(state, exc)
         restored = writer.restore(previous)
         stack_record_faults.report_restoration(exc, complete=restored)
         raise
@@ -134,7 +135,7 @@ def refresh_locked(
 def _annotate_completion(
     writer: RefreshTransaction,
     record: stack_records.StackRecord,
-) -> str | None:
+) -> stack_record_ports.RefreshWarning | None:
     """Best-effort annotation after the primary commit, without rollback."""
     if record.recorded_at is None:
         return None
@@ -146,7 +147,7 @@ def _annotate_completion(
         ]
         writer.write_values(completed, {stack_record_git.RecordKey.EVIDENCE: value})
     except (stack_record_ports.StackRecordError, ValueError):
-        return _COMPLETION_UNAVAILABLE
+        return stack_record_ports.RefreshWarning.COMPLETION_UNCONFIRMED
     return None
 
 

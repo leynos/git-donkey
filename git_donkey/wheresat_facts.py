@@ -31,6 +31,7 @@ import dataclasses
 import functools
 import typing as typ
 
+from git_donkey import wheresat_ordering
 from git_donkey.wheresat_collect import (
     CollectedEvidence,
     CollectionContext,
@@ -40,7 +41,6 @@ from git_donkey.wheresat_faults import (
     Fault,
     strongest_tier,
 )
-from git_donkey.wheresat_ordering import integration_time_outcome
 from git_donkey.wheresat_patches import _ambiguous_matches, _patch_answers
 from git_donkey.wheresat_records import (
     Ancestry,
@@ -291,7 +291,9 @@ def _ordering_questions(
     """Select questions with the shared pure chronology rule, without judging gates."""
     merged = context.parent.merge_instant if context.parent else None
     if (
-        integration_time_outcome(evidence.recorded_at, evidence.recorded_until, merged)
+        wheresat_ordering.integration_time_outcome(
+            evidence.recorded_at, evidence.recorded_until, merged
+        )
         is GateOutcome.PASSED
     ):
         return ()

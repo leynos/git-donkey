@@ -15,10 +15,9 @@ import dataclasses
 import datetime as dt
 import typing as typ
 
-from git_donkey.utc_clock import utc_now
 from git_donkey.wheresat_boundary_retention import retain_boundary
 from git_donkey.wheresat_errors import WheresatUsageError
-from git_donkey.wheresat_record_refresh import refresh_record
+from git_donkey.wheresat_record_refresh import RefreshWriter, refresh_record
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -43,16 +42,15 @@ class WheresatWrites:
     records_factory : collections.abc.Callable[[], StackRecordRefresher]
         Builds the record writer a refresh needs. It is invoked only when a
         record is actually written.
-    clock : collections.abc.Callable[[], datetime.datetime], optional
-        UTC observation port, normally bound by command composition. Direct
-        callers retain the named production UTC adapter as their default.
+    clock : collections.abc.Callable[[], datetime.datetime]
+        Required UTC observation port bound once by command composition.
 
     """
 
     context: wheresat_collect.CollectionContext
     writer_factory: cabc.Callable[[], WheresatRefWriter]
     records_factory: cabc.Callable[[], stack_record_ports.StackRecordRefresher]
-    clock: cabc.Callable[[], dt.datetime] = utc_now
+    clock: cabc.Callable[[], dt.datetime]
 
     def record(
         self,
@@ -71,7 +69,7 @@ class WheresatWrites:
                 self.context,
                 refresh_time=_observation_time(self.clock),
             ),
-            records_factory=self.records_factory,
+            writer=RefreshWriter(self.records_factory, self.clock),
         )
 
     def retain(

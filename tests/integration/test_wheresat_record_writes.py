@@ -49,10 +49,9 @@ from tests.integration.wheresat_record_helpers import (
     stored_record,
     traced,
 )
+from tests.unit.stack_store_helpers import fixed_refresh_clock
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-    import datetime as dt
     from pathlib import Path
 
     from git import Repo
@@ -479,12 +478,10 @@ def test_only_a_write_run_builds_a_command_writer(
         built_refs.append(repo)
         return original_refs(repo)
 
-    def counting_records(
-        repo: Repo, *, refresh_clock: cabc.Callable[[], dt.datetime] | None = None
-    ) -> stack_writes.GitStackRecordWriter:
+    def counting_records(repo: Repo) -> stack_writes.GitStackRecordWriter:
         """Record the repository, then build the record writer."""
         built_records.append(repo)
-        return original_records(repo, refresh_clock=refresh_clock)
+        return original_records(repo)
 
     with (
         mock.patch.object(wheresat_refs, "GitWheresatRefWriter", counting_refs),
@@ -521,7 +518,10 @@ def test_configuration_changed_during_command_is_preserved(
         """Publish the competing generation without moving the boundary."""
         with scenario.repo() as repo:
             stack_writes.GitStackRecordWriter(repo).refresh(
-                winner, scenario.boundary, expected_record=observed
+                winner,
+                scenario.boundary,
+                expected_record=observed,
+                completion_clock=fixed_refresh_clock,
             )
 
     def during_facts(

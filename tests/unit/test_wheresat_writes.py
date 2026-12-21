@@ -35,6 +35,8 @@ from tests.unit.wheresat_helpers import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from git_donkey.stack_record_ports import (
         StackRecordReader,
         StackRecordRefresher,
@@ -119,6 +121,7 @@ class _RecordWriter:
         expected_old: str,
         *,
         expected_record: stack_records.StackRecord,
+        completion_clock: cabc.Callable[[], dt.datetime],
     ) -> None:
         """Record one compare-and-swap refresh."""
         assert expected_record == _record(), "guard the complete observed record"
@@ -369,3 +372,13 @@ def test_malformed_observation_keeps_its_diagnostic_and_category(
     assert recording_recorder.error_kinds("stack_record_write") == [
         "stack_record_malformed"
     ], "the refusal retains its bounded diagnostic category"
+
+
+def test_write_composition_requires_an_explicit_clock() -> None:
+    """The lower write surface has no independent wall-clock default."""
+    construct = typ.cast(
+        "cabc.Callable[..., wheresat_writes.WheresatWrites]",
+        wheresat_writes.WheresatWrites,
+    )
+    with pytest.raises(TypeError, match="clock"):
+        construct(_context(), _RefWriter, _RecordWriter)

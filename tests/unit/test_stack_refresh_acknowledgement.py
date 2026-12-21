@@ -90,10 +90,10 @@ def _is_primary(method: str, args: tuple[object, ...]) -> bool:
 
 def _refresh(
     repo: Repo, old: stack_records.StackRecord, update: stack_records.StackRecord
-) -> str | None:
+) -> stack_record_ports.RefreshWarning | None:
     """Run the production writer over the fixture's actual Git record."""
-    return stack_writes.GitStackRecordWriter(repo, refresh_clock=lambda: _END).refresh(
-        update, old.base, expected_record=old
+    return stack_writes.GitStackRecordWriter(repo).refresh(
+        update, old.base, expected_record=old, completion_clock=lambda: _END
     )
 
 
@@ -137,10 +137,9 @@ def test_applied_evidence_survives_failed_acknowledgement(
             )
         else:
             warning = _refresh(repo, old, update)
-            assert isinstance(warning, str), (
-                "confirmed publication reports a safe acknowledgement warning"
+            assert warning is stack_record_ports.RefreshWarning.PUBLICATION_RECOVERED, (
+                "confirmed publication returns a typed acknowledgement outcome"
             )
-            assert "committed" in warning, warning
     assert injected.applied, "the failure followed the real evidence write"
     assert make_writer(repo).read(CHILD) == update, (
         "the committed primary is never rolled back"
@@ -174,7 +173,7 @@ def test_probe_cancellation_propagates_after_failed_primary(tmp_path: Path) -> N
 def test_recovery_uses_the_substituted_writer_reader(tmp_path: Path) -> None:
     """Recovery shares the writer's reader port and discards stale listings."""
     repo, old, update = _new_case(tmp_path)
-    writer = stack_writes.GitStackRecordWriter(repo, refresh_clock=lambda: _END)
+    writer = stack_writes.GitStackRecordWriter(repo)
     stale = tuple(
         tuple(entry.partition("\n")[::2])
         for entry in repo.git.config("--local", "--list", "-z").split("\0")
@@ -197,7 +196,9 @@ def test_recovery_uses_the_substituted_writer_reader(tmp_path: Path) -> None:
         _AppliedFailure("error", unavailable=False).install(),
         mock.patch.object(stack_writes.GitStackRecordWriter, "read", read),
     ):
-        writer.refresh(update, old.base, expected_record=old)
+        writer.refresh(
+            update, old.base, expected_record=old, completion_clock=lambda: _END
+        )
     assert reads == [old, update], "initial and recovery reads use the substituted port"
 
 

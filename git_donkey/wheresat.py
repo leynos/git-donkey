@@ -75,7 +75,6 @@ from it.
 from __future__ import annotations
 
 import dataclasses
-import functools
 import typing as typ
 
 from git_donkey import (
@@ -296,12 +295,7 @@ def run_git_wheresat(
     factories = _PortFactories(
         ref_reader=selected.ref_reader or wheresat_refs.GitWheresatRefReader,
         ref_writer=selected.ref_writer or wheresat_refs.GitWheresatRefWriter,
-        record_writer=(
-            selected.record_writer
-            or functools.partial(
-                stack_writes.GitStackRecordWriter, refresh_clock=observation_clock
-            )
-        ),
+        record_writer=(selected.record_writer or stack_writes.GitStackRecordWriter),
         clock=observation_clock,
     )
     try:

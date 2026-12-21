@@ -65,6 +65,7 @@ from git_donkey import (
     stack_writes,
 )
 from tests import git_repo_helpers
+from tests.unit.stack_store_helpers import fixed_refresh_clock
 
 pytestmark = pytest.mark.timeout(240)
 
@@ -360,6 +361,7 @@ class _Lifecycle(RuleBasedStateMachine):
             _record(branch, evidence=_REFRESH_EVIDENCE),
             expected_old=self._observed_anchor(branch),
             expected_record=observed,
+            completion_clock=fixed_refresh_clock,
         )
         self.reached.add("refresh")
         self._settle()
@@ -372,13 +374,17 @@ class _Lifecycle(RuleBasedStateMachine):
         branch.tip = git_repo_helpers.commit_on(self.repo, branch.name)
         winner = _record(branch, evidence=_REFRESH_EVIDENCE)
         self.store.refresh(
-            winner, expected_old=self._observed_anchor(branch), expected_record=observed
+            winner,
+            expected_old=self._observed_anchor(branch),
+            expected_record=observed,
+            completion_clock=fixed_refresh_clock,
         )
         with pytest.raises(stack_record_ports.StackRecordConflictError):
             self.store.refresh(
                 observed,
                 expected_old=self._observed_anchor(branch),
                 expected_record=observed,
+                completion_clock=fixed_refresh_clock,
             )
         assert self.store.read(branch.name) == winner, "the winning record survives"
         self._settle()

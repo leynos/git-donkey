@@ -52,7 +52,6 @@ from git_donkey import (
     stack_record_sweep,
     stack_records,
     stack_store,
-    utc_clock,
 )
 
 if typ.TYPE_CHECKING:
@@ -170,13 +169,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
     ----------
     repo : Repo
         Repository holding the configuration and the refs.
-    refresh_clock : collections.abc.Callable[[], datetime.datetime] | None, optional
-        UTC completion clock for refresh intervals, independent of retention.
-        Omitted, the writer reads the host UTC clock.
-
     """
-
-    refresh_clock: cabc.Callable[[], dt.datetime] | None = None
 
     def create(self, record: stack_records.StackRecord) -> None:
         """Write ``record`` for a branch that must not already have one.
@@ -278,7 +271,8 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         expected_old: str,
         *,
         expected_record: stack_records.StackRecord,
-    ) -> str | None:
+        completion_clock: cabc.Callable[[], dt.datetime],
+    ) -> stack_record_ports.RefreshWarning | None:
         """Update a record, requiring the anchor to still hold ``expected_old``.
 
         The anchor is written first, with Git's compare-and-swap enforcing the
@@ -295,11 +289,13 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
             observed no anchor at all.
         expected_record : stack_records.StackRecord
             Complete record observed by the caller before assessment.
+        completion_clock : collections.abc.Callable[[], datetime.datetime]
+            Required UTC observation sampled only after primary publication.
 
         Returns
         -------
-        str | None
-            A safe post-commit warning, or ordinary success without a warning.
+        stack_record_ports.RefreshWarning | None
+            Typed committed state for caller presentation, or ordinary success.
 
         Raises
         ------
@@ -329,7 +325,12 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                     f"the stack record for {record.branch!r} changed during assessment"
                 )
                 raise stack_record_ports.StackRecordConflictError(message)
-            return self._refresh_locked(record, values, expected_old=expected_old)
+            return self._refresh_locked(
+                record,
+                values,
+                expected_old=expected_old,
+                completion_clock=completion_clock,
+            )
 
     def _refresh_locked(
         self,
@@ -337,7 +338,8 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         values: cabc.Mapping[stack_record_git.RecordKey, str],
         *,
         expected_old: str,
-    ) -> str | None:
+        completion_clock: cabc.Callable[[], dt.datetime],
+    ) -> stack_record_ports.RefreshWarning | None:
         """Update ``record`` with the record lock already held."""
         transaction = stack_record_refresh.RefreshTransaction(
             capture=functools.partial(self._branch_config, record.branch),
@@ -350,9 +352,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                 record, expected_old=expected_old, previous=previous
             ),
             read_current=functools.partial(self.read, record.branch),
-            completion_clock=self.refresh_clock
-            if self.refresh_clock is not None
-            else utc_clock.utc_now,
+            completion_clock=completion_clock,
         )
         return stack_record_refresh.refresh_locked(transaction, record, values)
 
