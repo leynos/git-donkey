@@ -123,6 +123,18 @@ jobs:
       - name: Run typechecker
         run: make typecheck
 
+      - name: Verify type error detection
+        run: |
+          probe=$(mktemp git_donkey/typecheck_XXXXXXXX.py)
+          trap 'rm -f -- "$probe"' EXIT
+          printf '%s\n' 'broken: int = "wrong"' > "$probe"
+          if output=$(TY_OUTPUT_FORMAT=concise make typecheck 2>&1); then
+            echo "The type checker accepted the deliberate error" >&2
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          grep -F "$probe:1:" <<< "$output" | grep -F 'error[invalid-assignment]'
+
       - name: Check the CV-005 contracts
         run: make test-workflow-contracts
 

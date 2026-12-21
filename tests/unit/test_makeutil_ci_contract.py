@@ -16,7 +16,10 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed commands
 import typing as typ
 from pathlib import Path
 
+import pytest
 import yaml
+
+from tests import release_workflow
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -366,3 +369,33 @@ def test_full_suite_ci_jobs_grant_only_contents_read() -> None:
             f"{workflow_path} {job_name} must grant only contents: read so its "
             "workflow token cannot write to the repository"
         )
+
+
+@pytest.mark.parametrize(
+    ("recipe", "accepted"),
+    [
+        ("@printf '%s:1:15: error[invalid-assignment]' git_donkey/*.py; exit 1", True),
+        ("@printf '%s:1:15: error[invalid-argument]' git_donkey/*.py; exit 1", False),
+        ("@printf '%s:2:15: error[invalid-assignment]' git_donkey/*.py; exit 1", False),
+        ("@true", False),
+        ("@echo 'dependency unavailable'; exit 1", False),
+        ("@echo 'other.py:1:15: error[invalid-assignment]'; exit 1", False),
+    ],
+)
+def test_hosted_type_error_control(
+    tmp_path: Path, recipe: str, *, accepted: bool
+) -> None:
+    """Only the deliberate error satisfies CI, and every exit cleans up."""
+    step = _sole_workflow_step(
+        ".github/workflows/ci.yml", "lint-test", "Verify type error detection"
+    )
+    script = step["run"]
+    assert isinstance(script, str), "the control must run a script"
+    package = tmp_path / "git_donkey"
+    package.mkdir()
+    (tmp_path / "Makefile").write_text(f"typecheck:\n\t{recipe}\n", encoding="utf-8")
+
+    result = release_workflow.run_bash(script, tmp_path)
+
+    assert (result.returncode == 0) is accepted, result
+    assert not list(package.iterdir()), "the probe must be removed on every exit"

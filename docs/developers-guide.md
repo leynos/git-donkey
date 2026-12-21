@@ -685,6 +685,13 @@ environment so ty resolves the repository's own `git_donkey` and `scripts`
 modules. It adds no separate search path: a module that ty cannot resolve in
 the project environment is a real resolution problem, not a missing option.
 
+Hosted CI runs the normal type check on Ubuntu, then repeats it with a
+temporary invalid assignment in the package. Only a diagnostic for that file
+and rule satisfies the negative control. The shell removes the file on exit.
+The same job runs actionlint through `make lint`. The distribution job builds
+the pure Python wheel described in ADR-0004. These checks require no separate
+runner profile or native build matrix.
+
 ## Lint workflow
 
 `make lint` first runs its `yamllint` and `actionlint` prerequisites (see
