@@ -41,6 +41,13 @@ class RefreshWarning(enum.Enum):
     PUBLICATION_RECOVERED = "publication_recovered"
 
 
+class RestorationState(enum.Enum):
+    """Explicit completion state of a best-effort record restoration."""
+
+    COMPLETE = "complete"
+    INCOMPLETE = "incomplete"
+
+
 class StackRecordRefresher(typ.Protocol):
     """Write-only access to an existing stack record."""
 

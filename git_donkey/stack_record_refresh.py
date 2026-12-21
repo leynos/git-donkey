@@ -1,20 +1,16 @@
-"""Commit refreshed records before optional completion annotation.
+"""Publish a primary refresh and return its explicit recovery outcome.
 
-The invalid marker guards identity field updates until one start-only evidence
-write publishes the successful primary record. That write is the point of no
-return. Completion is sampled afterwards and annotated under the held lock as
-best-effort metadata. Ordinary annotation errors return a safe warning without
-rolling back the committed primary. Cancellation propagates after commit while
-preserving its successful record. Before commit, an explicit restoration
-outcome reaches the original failure and bounded recorder rather than being
-discarded inside repair helpers.
+Only this unit performs the anchor compare-and-swap, pending marker and primary
+configuration publication under the caller's lock. Recovery remains inside the
+same primary transaction. It returns typed outcomes without raising decisions,
+message rendering or completion-clock access. Optional completion annotation is
+a separate operation invoked only after the caller accepts an ordinary commit.
 """
 
 from __future__ import annotations
 
 import collections.abc as cabc
 import dataclasses
-import datetime as dt
 import typing as typ
 
 from git import GitCommandError
@@ -23,149 +19,116 @@ from git_donkey import (
     stack_record_faults,
     stack_record_git,
     stack_record_ports,
+    stack_record_publication,
     stack_record_refresh_messages,
 )
-from git_donkey.stack_record_publication import resolve_primary_failure
 
 if typ.TYPE_CHECKING:
     from git_donkey import stack_records
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class RefreshTransaction:
-    """Git writer operations bound to one locked refresh.
+class PrimaryPublication:
+    """Only the operations that publish one already-bound primary record.
 
     Parameters
     ----------
-    capture : collections.abc.Callable
-        Read the previous configuration before any write.
     write_anchor : collections.abc.Callable
-        Perform the primary anchor compare-and-swap.
+        Perform the bound anchor compare-and-swap.
     mark_pending : collections.abc.Callable
-        Publish an invalid evidence marker before changing configuration.
+        Publish an invalid marker before changing configuration fields.
     write_values : collections.abc.Callable
-        Write selected configuration values for the supplied record.
-    restore : collections.abc.Callable
-        Restore captured state and report whether every step completed.
-    read_current : collections.abc.Callable
-        Fresh record read for checking uncertain publication under the held lock.
-    completion_clock : collections.abc.Callable
-        Explicit UTC completion clock bound at writer composition.
+        Write selected values for the already-bound record.
 
     """
 
-    capture: cabc.Callable[[], cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]]]
     write_anchor: cabc.Callable[[], None]
     mark_pending: cabc.Callable[[], None]
-    write_values: cabc.Callable[
-        [stack_records.StackRecord, cabc.Mapping[stack_record_git.RecordKey, str]], None
-    ]
-    restore: cabc.Callable[
-        [cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]]], bool
-    ]
-    read_current: cabc.Callable[[], stack_records.RecordResult]
-    completion_clock: cabc.Callable[[], dt.datetime]
+    write_values: cabc.Callable[[cabc.Mapping[stack_record_git.RecordKey, str]], None]
 
 
-def refresh_locked(
-    writer: RefreshTransaction,
+def publish_locked(
+    publisher: PrimaryPublication,
+    recovery: stack_record_publication.RecordRecovery,
     record: stack_records.StackRecord,
     values: cabc.Mapping[stack_record_git.RecordKey, str],
-) -> stack_record_ports.RefreshWarning | None:
-    """Commit primary evidence, then optionally annotate its completion bound.
+) -> stack_record_publication.PublicationOutcome:
+    """Publish primary evidence or return its explicit failure and repair state.
 
     Parameters
     ----------
-    writer : RefreshTransaction
-        Bound operations whose caller holds the shared mutation lock.
+    publisher : PrimaryPublication
+        Bound publication operations whose caller holds the shared lock.
+    recovery : RecordRecovery
+        Read and rollback operations for the same locked record.
     record : StackRecord
-        Primary refresh with the observation captured before lock admission.
+        Expected primary record with no completion annotation.
     values : collections.abc.Mapping[RecordKey, str]
         Validated primary configuration values.
 
     Returns
     -------
-    stack_record_ports.RefreshWarning | None
-        Typed committed state for caller presentation, or ordinary success.
-
-    Raises
-    ------
-    StackRecordPublicationUncertainError
-        If final acknowledgement fails and publication cannot be verified.
-    StackRecordError
-        If capturing prior state or publishing primary evidence fails.
-        Pre-commit rollback is attempted before reporting the failure.
-    StackRecordConflictError
-        If the anchor changed before the primary write.
-    KeyboardInterrupt
-        Known incomplete publication attempts rollback. Cancellation after
-        commit or during recovery preserves possible publication and propagates.
+    PublicationOutcome
+        Committed, incomplete, unknown or interrupted state. No outcome attaches
+        diagnostics to the original failure or accesses a completion clock.
 
     """
     try:
-        previous = writer.capture()
-    except GitCommandError as exc:
-        message = (
-            f"cannot capture the stack record for {record.branch!r}: "
-            f"{stack_record_faults.git_failure(exc)}"
+        previous = _capture_previous(recovery, record.branch)
+    except (stack_record_ports.StackRecordError, KeyboardInterrupt) as failure:
+        return stack_record_publication.failed_publication(
+            failure, state=stack_record_publication.PublicationState.INCOMPLETE
         )
-        raise stack_record_ports.StackRecordError(message) from exc
-    publication_attempted = False
+    attempted = False
     try:
-        writer.write_anchor()
-        writer.mark_pending()
+        publisher.write_anchor()
+        publisher.mark_pending()
         primary = dict(values)
         evidence = primary.pop(stack_record_git.RecordKey.EVIDENCE)
-        writer.write_values(record, primary)
-        publication_attempted = True
-        writer.write_values(record, {stack_record_git.RecordKey.EVIDENCE: evidence})
-    except stack_record_ports.StackRecordConflictError:
-        raise
-    except (stack_record_ports.StackRecordError, KeyboardInterrupt) as exc:
-        if publication_attempted:
-            state = resolve_primary_failure(writer, record, previous, exc)
-            return stack_record_refresh_messages.present_publication_failure(state, exc)
-        restored = writer.restore(previous)
-        stack_record_faults.report_restoration(exc, complete=restored)
-        raise
-
-    return _annotate_completion(writer, record)
+        publisher.write_values(primary)
+        attempted = True
+        publisher.write_values({stack_record_git.RecordKey.EVIDENCE: evidence})
+    except stack_record_ports.StackRecordConflictError as failure:
+        return stack_record_publication.IncompletePublication(failure)
+    except (stack_record_ports.StackRecordError, KeyboardInterrupt) as failure:
+        if attempted:
+            return stack_record_publication.resolve_primary_failure(
+                recovery, record, previous, failure
+            )
+        return _restore_failure(recovery, previous, failure)
+    return stack_record_publication.CommittedPublication()
 
 
-def _annotate_completion(
-    writer: RefreshTransaction,
-    record: stack_records.StackRecord,
-) -> stack_record_ports.RefreshWarning | None:
-    """Best-effort annotation after the primary commit, without rollback."""
-    if record.recorded_at is None:
-        return None
+def _capture_previous(
+    recovery: stack_record_publication.RecordRecovery, branch: str
+) -> cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]]:
+    """Translate Git capture failure before any primary mutation begins."""
     try:
-        end = _capture_completion(writer, record.recorded_at)
-        completed = dataclasses.replace(record, recorded_until=end)
-        value = stack_record_git.record_values(completed)[
-            stack_record_git.RecordKey.EVIDENCE
-        ]
-        writer.write_values(completed, {stack_record_git.RecordKey.EVIDENCE: value})
-    except (stack_record_ports.StackRecordError, ValueError):
-        return stack_record_ports.RefreshWarning.COMPLETION_UNCONFIRMED
-    return None
+        return recovery.capture()
+    except GitCommandError as failure:
+        message = stack_record_refresh_messages.capture_refusal_text(
+            branch, stack_record_faults.git_failure(failure)
+        )
+        raise stack_record_ports.StackRecordError(message) from failure
 
 
-def _capture_completion(
-    writer: RefreshTransaction,
-    started: dt.datetime,
-) -> dt.datetime:
-    """Require a successful UTC clock read before publishing a completion bound."""
+def _restore_failure(
+    recovery: stack_record_publication.RecordRecovery,
+    previous: cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]],
+    failure: stack_record_ports.StackRecordError | KeyboardInterrupt,
+) -> stack_record_publication.PublicationOutcome:
+    """Restore known incomplete work without mutating its original failure."""
     try:
-        end = writer.completion_clock()
-        valid = end.utcoffset() == dt.timedelta(0) and end >= started
-    except Exception as exc:
-        message = f"cannot capture refresh completion: {exc}"
-        raise stack_record_ports.StackRecordError(message) from exc
-    if not valid:
-        message = "the refresh completion clock must be UTC and follow its start"
-        raise stack_record_ports.StackRecordError(message)
-    return end
+        restoration = stack_record_faults.report_restoration(
+            complete=recovery.restore(previous)
+        )
+    except KeyboardInterrupt as interrupted:
+        return stack_record_publication.InterruptedPublication(interrupted)
+    return stack_record_publication.failed_publication(
+        failure,
+        state=stack_record_publication.PublicationState.INCOMPLETE,
+        restoration=restoration,
+    )
 
 
 def restore_configuration(

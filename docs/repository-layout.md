@@ -704,15 +704,17 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   refresh, preserve (archiving an incompatible earlier tip as a generation
   first), clear, and the tombstone retirement a create performs (retaining an
   incompatible tip as a generation before deleting the primary ref).
-  `stack_record_refresh` owns primary publication and optional completion
-  annotation. `stack_writes` calls it under the record lock. Primary evidence
-  commits the record before completion is sampled. Only pre-commit failures
-  attempt rollback. Annotation failures preserve success and return a warning.
-  `stack_record_publication` probes failed acknowledgement under the same lock
-  through the narrow `RecordRecovery` capability and returns typed commit state.
-  `stack_record_refresh_messages` presents that state separately from the
-  recovery decision. `stack_record_faults` owns the separate observation
-  wrapper and reports explicit restoration outcomes. Confirmed commits are
+  `stack_record_refresh` owns only primary publication and rollback under the
+  record lock, using separate `PrimaryPublication` and `RecoveryOperations`
+  capabilities. `stack_record_publication` returns explicit committed,
+  incomplete, unknown or interrupted result variants.
+  `stack_record_refresh_result` owns the caller's raise-or-warning decision and
+  the single diagnostic attachment boundary. `stack_record_refresh_messages`
+  only renders text. `stack_record_completion` receives an explicit clock and
+  evidence-only writer after an ordinary commit; it has no rollback capability.
+  Annotation failures preserve success and return a warning.
+  `stack_record_faults` separately observes probes and returns typed
+  restoration outcomes without changing exceptions. Confirmed commits are
   preserved and unknown outcomes are left for inspection. The command
   composition root alone binds the named host UTC adapter in `utc_clock`.
   `WheresatWrites.clock` and the `refresh()` completion clock are required

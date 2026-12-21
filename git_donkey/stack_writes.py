@@ -44,11 +44,14 @@ import typing as typ
 from git import GitCommandError
 
 from git_donkey import (
+    stack_record_completion,
     stack_record_evidence,
     stack_record_faults,
     stack_record_git,
     stack_record_ports,
+    stack_record_publication,
     stack_record_refresh,
+    stack_record_refresh_result,
     stack_record_sweep,
     stack_records,
     stack_store,
@@ -159,11 +162,9 @@ def _is_ancestor(repo: Repo, ancestor: str, descendant: str) -> bool:
 class GitStackRecordWriter(stack_store.GitStackRecordReader):
     """Git-backed writes of stack records, anchors, and tombstones.
 
-    This class is constructed only by a caller that will write: ``git donkey``
-    at branch birth, ``git plonk`` around a deletion, and ``git wheresat``
-    under ``--record``. A caller that only reads holds a
-    :class:`~git_donkey.stack_store.GitStackRecordReader` and cannot write
-    through it.
+    Constructed only for writes from ``git donkey``, ``git plonk`` or
+    ``git wheresat --record``. Read-only callers hold
+    :class:`~git_donkey.stack_store.GitStackRecordReader`.
 
     Parameters
     ----------
@@ -252,8 +253,10 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         except (stack_record_ports.StackRecordError, KeyboardInterrupt) as exc:
             restored = self._undo_write(record, expected_old="", previous={})
             restored = self._restore_tombstone(record.branch, old_tip) and restored
-            stack_record_faults.report_restoration(exc, complete=restored)
-            raise
+            restoration = stack_record_faults.report_restoration(complete=restored)
+            stack_record_refresh_result.raise_original_failure(
+                exc, restoration=restoration
+            )
 
     def _restore_tombstone(self, branch: str, tip: str | None) -> bool:
         """Restore a retired tombstone only if no writer has replaced it."""
@@ -275,18 +278,15 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
     ) -> stack_record_ports.RefreshWarning | None:
         """Update a record, requiring the anchor to still hold ``expected_old``.
 
-        The anchor is written first, with Git's compare-and-swap enforcing the
-        expectation, so a stale caller changes nothing at all. An
-        ``expected_old`` of ``""`` therefore means "the anchor must not exist",
-        which is Git's own reading of an empty expected value.
+        The lock-held record comparison and anchor compare-and-swap reject
+        stale input. An empty ``expected_old`` requires an absent anchor.
 
         Parameters
         ----------
         record : stack_records.StackRecord
             The record to store. Supplied completion bounds are discarded.
         expected_old : str
-            The commit the caller observed in the anchor ref, or ``""`` when it
-            observed no anchor at all.
+            Expected anchor commit, or ``""`` to require an absent anchor.
         expected_record : stack_records.StackRecord
             Complete record observed by the caller before assessment.
         completion_clock : collections.abc.Callable[[], datetime.datetime]
@@ -341,20 +341,33 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         completion_clock: cabc.Callable[[], dt.datetime],
     ) -> stack_record_ports.RefreshWarning | None:
         """Update ``record`` with the record lock already held."""
-        transaction = stack_record_refresh.RefreshTransaction(
-            capture=functools.partial(self._branch_config, record.branch),
+        publisher = stack_record_refresh.PrimaryPublication(
             write_anchor=functools.partial(
                 self._write_anchor, record, expected_old=expected_old
             ),
             mark_pending=functools.partial(self._invalidate_record, record.branch),
-            write_values=self._write_configuration,
+            write_values=functools.partial(self._write_configuration, record),
+        )
+        recovery = stack_record_publication.RecoveryOperations(
+            capture=functools.partial(self._branch_config, record.branch),
+            read_current=functools.partial(self.read, record.branch),
             restore=lambda previous: self._undo_write(
                 record, expected_old=expected_old, previous=previous
             ),
-            read_current=functools.partial(self.read, record.branch),
-            completion_clock=completion_clock,
         )
-        return stack_record_refresh.refresh_locked(transaction, record, values)
+        outcome = stack_record_refresh.publish_locked(
+            publisher, recovery, record, values
+        )
+        warning = stack_record_refresh_result.finish_publication(outcome)
+        if warning is not None:
+            return warning
+        return stack_record_completion.annotate_completion(
+            record,
+            clock=completion_clock,
+            write_evidence=lambda completed, value: self._write_configuration(
+                completed, {stack_record_git.RecordKey.EVIDENCE: value}
+            ),
+        )
 
     def sweep(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
         """Clear the records of branches that no longer exist.

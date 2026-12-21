@@ -16,7 +16,9 @@ import pytest
 
 from git_donkey import (
     stack_record_ports,
+    stack_record_publication,
     stack_record_refresh_messages,
+    stack_record_refresh_result,
     wheresat_refresh_messages,
     wheresat_refresh_observation,
     wheresat_refresh_queries,
@@ -52,22 +54,24 @@ def test_record_query_reuses_the_observed_comparison_token(
 
 
 @pytest.mark.parametrize("state", list(PublicationState))
-def test_publication_presenter_retains_failure_or_returns_typed_success(
+def test_publication_result_boundary_retains_failure_or_returns_typed_success(
     state: PublicationState,
 ) -> None:
     """The caller translates recovery state without asking the repository."""
     diagnostic = "private primary diagnostic"
     failure = stack_record_ports.StackRecordError(diagnostic)
     if state is PublicationState.COMMITTED:
-        warning = stack_record_refresh_messages.present_publication_failure(
-            state, failure
+        warning = stack_record_refresh_result.finish_publication(
+            stack_record_publication.failed_publication(failure, state=state)
         )
         assert warning is stack_record_ports.RefreshWarning.PUBLICATION_RECOVERED, (
             "the caller receives a typed degraded success"
         )
     elif state is PublicationState.INCOMPLETE:
         with pytest.raises(stack_record_ports.StackRecordError) as caught:
-            stack_record_refresh_messages.present_publication_failure(state, failure)
+            stack_record_refresh_result.finish_publication(
+                stack_record_publication.failed_publication(failure, state=state)
+            )
         assert caught.value is failure, (
             "known incomplete work retains its original error"
         )
@@ -75,7 +79,9 @@ def test_publication_presenter_retains_failure_or_returns_typed_success(
         with pytest.raises(
             stack_record_ports.StackRecordPublicationUncertainError
         ) as caught:
-            stack_record_refresh_messages.present_publication_failure(state, failure)
+            stack_record_refresh_result.finish_publication(
+                stack_record_publication.failed_publication(failure, state=state)
+            )
         assert caught.value.__cause__ is failure, (
             "unknown publication retains the original cause"
         )
@@ -85,12 +91,16 @@ def test_publication_presenter_retains_failure_or_returns_typed_success(
 
 
 @pytest.mark.parametrize("state", list(PublicationState))
-def test_publication_presenter_preserves_cancellation(state: PublicationState) -> None:
+def test_publication_result_boundary_preserves_cancellation(
+    state: PublicationState,
+) -> None:
     """Static guidance never converts cancellation into a successful refresh."""
     interruption = "original interruption"
     failure = KeyboardInterrupt(interruption)
     with pytest.raises(KeyboardInterrupt) as caught:
-        stack_record_refresh_messages.present_publication_failure(state, failure)
+        stack_record_refresh_result.finish_publication(
+            stack_record_publication.failed_publication(failure, state=state)
+        )
     assert caught.value is failure, "presentation preserves cancellation identity"
     assert caught.value.args == (interruption,), (
         "the original cancellation remains intact"

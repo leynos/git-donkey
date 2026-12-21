@@ -6,8 +6,8 @@ one adapter module rather than in every caller. The record lock wrapper and the
 Git-failure line extractor live here too, so the read and write halves and the
 sweep share one implementation without importing one another. Restoration
 outcomes and probe timing are observed here separately from recovery policy;
-only bounded states reach the recorder, while primary exceptions retain their
-identity and incomplete repair receives static operator guidance.
+only bounded states reach the recorder. Restoration reporting returns typed
+state for the caller's re-raise boundary and never changes an exception.
 """
 
 from __future__ import annotations
@@ -113,31 +113,31 @@ def git_failure(exc: GitCommandError) -> str:
     return f"git exited with status {exc.status}"
 
 
-def report_restoration(
-    failure: stack_record_ports.StackRecordError | KeyboardInterrupt,
-    *,
-    complete: bool,
-) -> None:
-    """Expose a repair result while retaining the original failure object.
+def report_restoration(*, complete: bool) -> stack_record_ports.RestorationState:
+    """Observe and return restoration state without touching a caller's error.
 
     Parameters
     ----------
-    failure : StackRecordError | KeyboardInterrupt
-        Original write failure or cancellation to retain.
     complete : bool
         Whether every restoration step completed successfully.
 
+    Returns
+    -------
+    stack_record_ports.RestorationState
+        Explicit state for the caller's later re-raise boundary.
+
     """
-    if isinstance(failure, stack_record_ports.StackRecordError):
-        failure.restoration_complete = complete
-    if not complete:
-        failure.add_note(stack_record_ports.INCOMPLETE_ROLLBACK_NOTE)
     observability.get_recorder().record(
         observability.Observation(
             operation="stack_record_restore",
             outcome="success" if complete else "failure",
             error_kind=None if complete else "stack_record_rollback_incomplete",
         )
+    )
+    return (
+        stack_record_ports.RestorationState.COMPLETE
+        if complete
+        else stack_record_ports.RestorationState.INCOMPLETE
     )
 
 

@@ -3,15 +3,16 @@
 Fresh record and marker reads distinguish committed, incomplete and unknown
 outcomes under the writer's existing lock. Only a known incomplete publication
 may be rolled back. Ordinary unavailable probes retain the original failure.
-Cancellation during a probe propagates without rollback. Confirmed publication
+Cancellation during a probe is returned intact without rollback. Confirmed publication
 after a reported Git error produces a safe warning. The narrow recovery port
 exposes only capture, read and restore operations. The existing failure adapter
-observes the read separately; incomplete restoration remains visible on the
-original error instead of being discarded by recovery policy.
+observes the read separately. Explicit result variants carry the original failure
+and restoration state without mutating exceptions or deciding presentation.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import enum
 import functools
 import typing as typ
@@ -50,46 +51,174 @@ class PublicationState(enum.Enum):
     UNKNOWN = "unknown"
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class RecoveryOperations:
+    """Read and restoration operations bound to one locked record.
+
+    Parameters
+    ----------
+    capture : collections.abc.Callable
+        Read raw configuration for the bound record.
+    read_current : collections.abc.Callable
+        Read the bound record without a stale listing.
+    restore : collections.abc.Callable
+        Restore captured state and return whether every step completed.
+
+    """
+
+    capture: cabc.Callable[[], cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]]]
+    read_current: cabc.Callable[[], stack_records.RecordResult]
+    restore: cabc.Callable[
+        [cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]]], bool
+    ]
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class CommittedPublication:
+    """A primary commit, optionally recovered after a failed acknowledgement.
+
+    Parameters
+    ----------
+    failure : StackRecordError | None, optional
+        Original acknowledgement failure, or none for an ordinary commit.
+
+    """
+
+    failure: stack_record_ports.StackRecordError | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class IncompletePublication:
+    """A failed publication whose primary did not commit.
+
+    Parameters
+    ----------
+    failure : StackRecordError
+        Original failure retained for the caller to raise.
+    restoration : RestorationState | None, optional
+        Explicit repair result, or none when no restoration was needed.
+
+    """
+
+    failure: stack_record_ports.StackRecordError
+    restoration: stack_record_ports.RestorationState | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class UnknownPublication:
+    """A failed acknowledgement whose publication could not be verified.
+
+    Parameters
+    ----------
+    failure : StackRecordError
+        Original failure retained as the uncertainty error's cause.
+
+    """
+
+    failure: stack_record_ports.StackRecordError
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class InterruptedPublication:
+    """Cancellation with any verified publication and restoration state.
+
+    Parameters
+    ----------
+    failure : KeyboardInterrupt
+        Original interruption to raise unchanged at the caller boundary.
+    state : PublicationState | None, optional
+        Completed probe result, or none if the probe or repair was interrupted.
+    restoration : RestorationState | None, optional
+        Explicit repair result when a known incomplete write was restored.
+
+    """
+
+    failure: KeyboardInterrupt
+    state: PublicationState | None = None
+    restoration: stack_record_ports.RestorationState | None = None
+
+
+type PublicationOutcome = (
+    CommittedPublication
+    | IncompletePublication
+    | UnknownPublication
+    | InterruptedPublication
+)
+"""Complete publication result presented only by the caller boundary."""
+
+
+def failed_publication(
+    failure: stack_record_ports.StackRecordError | KeyboardInterrupt,
+    *,
+    state: PublicationState | None,
+    restoration: stack_record_ports.RestorationState | None = None,
+) -> PublicationOutcome:
+    """Represent failure and verified state without raising or formatting.
+
+    Parameters
+    ----------
+    failure : StackRecordError | KeyboardInterrupt
+        Original write failure or cancellation.
+    state : PublicationState | None
+        Verified state, or none after interrupted recovery.
+    restoration : RestorationState | None, optional
+        Explicit restoration outcome, when one was obtained.
+
+    Returns
+    -------
+    PublicationOutcome
+        Typed result retaining the original failure and any repair outcome.
+
+    """
+    if isinstance(failure, KeyboardInterrupt):
+        return InterruptedPublication(failure, state, restoration)
+    if state is PublicationState.COMMITTED:
+        return CommittedPublication(failure)
+    if state is PublicationState.INCOMPLETE:
+        return IncompletePublication(failure, restoration)
+    return UnknownPublication(failure)
+
+
 def resolve_primary_failure(
     writer: RecordRecovery,
     record: stack_records.StackRecord,
     previous: cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]],
     failure: stack_record_ports.StackRecordError | KeyboardInterrupt,
-) -> PublicationState:
-    """Resolve a failed acknowledgement while retaining published primary state.
+) -> PublicationOutcome:
+    """Probe and safely restore a failed publication, returning explicit state.
 
     Parameters
     ----------
     writer : RecordRecovery
-        Bound writer operations with the record lock held.
+        Bound read and restoration operations with the record lock held.
     record : StackRecord
         Expected primary record with no completion annotation.
     previous : collections.abc.Mapping | collections.abc.Sequence
-        Previously stored configuration used only for known incomplete writes.
+        Previously stored configuration, used only for known incomplete writes.
     failure : StackRecordError | KeyboardInterrupt
-        Original failure to preserve when completion is unknown or interrupted.
+        Original failure to retain without mutation or presentation.
 
     Returns
     -------
-    PublicationState
-        Observed commit state after any safe pre-commit restoration. The caller
-        presents the outcome and retains the original failure or interruption.
-
-    Raises
-    ------
-    KeyboardInterrupt
-        A new interruption of the probe or repair, which propagates without
-        optimistic rollback.
+    PublicationOutcome
+        Committed, incomplete, unknown or interrupted state for the caller.
 
     """
-    state = stack_record_faults.observe_publication_probe(
-        functools.partial(_publication_state, writer, record)
-    )
-    if state is False:
-        restored = writer.restore(previous)
-        stack_record_faults.report_restoration(failure, complete=restored)
-        return PublicationState.INCOMPLETE
-    return PublicationState.COMMITTED if state is True else PublicationState.UNKNOWN
+    try:
+        state = stack_record_faults.observe_publication_probe(
+            functools.partial(_publication_state, writer, record)
+        )
+        if state is False:
+            restored = stack_record_faults.report_restoration(
+                complete=writer.restore(previous)
+            )
+            return failed_publication(
+                failure, state=PublicationState.INCOMPLETE, restoration=restored
+            )
+    except KeyboardInterrupt as interrupted:
+        return InterruptedPublication(interrupted)
+    observed = PublicationState.COMMITTED if state is True else PublicationState.UNKNOWN
+    return failed_publication(failure, state=observed)
 
 
 def _publication_state(

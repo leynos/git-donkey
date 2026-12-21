@@ -1,8 +1,9 @@
 """Present typed refresh publication outcomes at the adapter boundary.
 
 Recovery policy reports commit state without user-facing messages. This module
-translates that state into existing warning text, uncertainty errors and static
-cancellation notes. It performs no record reads, writes or observations.
+renders existing warning text and static publication-state guidance. The caller
+result boundary decides whether to raise or return. Rendering performs no record
+reads, writes, exception mutations or observations.
 """
 
 from __future__ import annotations
@@ -54,45 +55,39 @@ def unverified_text() -> str:
     return _UNVERIFIED
 
 
-def present_publication_failure(
-    state: PublicationState,
-    failure: stack_record_ports.StackRecordError | KeyboardInterrupt,
-) -> stack_record_ports.RefreshWarning:
-    """Translate recovery state while preserving the original failure contract.
+def publication_note(state: PublicationState | None) -> str | None:
+    """Render optional cancellation guidance without deciding control flow.
 
     Parameters
     ----------
-    state : PublicationState
-        Recovery policy's observed primary commit state.
-    failure : StackRecordError | KeyboardInterrupt
-        Original publication failure, retained for incomplete or cancelled work.
+    state : PublicationState | None
+        Completed publication observation, or none for interrupted recovery.
 
     Returns
     -------
-    stack_record_ports.RefreshWarning
-        Typed degraded success after a confirmed commit with a lost acknowledgement.
-
-    Raises
-    ------
-    StackRecordError
-        Original error after known incomplete publication.
-    StackRecordPublicationUncertainError
-        If an ordinary failure has an unknown publication outcome.
-    KeyboardInterrupt
-        Original cancellation, with static commit-state guidance when available.
+    str | None
+        Static committed or unknown guidance, or no additional note.
 
     """
-    if state is PublicationState.INCOMPLETE:
-        raise failure
-    if isinstance(failure, KeyboardInterrupt):
-        failure.add_note(
-            "Primary record was committed"
-            if state is PublicationState.COMMITTED
-            else _UNVERIFIED
-        )
-        raise failure
     if state is PublicationState.COMMITTED:
-        return stack_record_ports.RefreshWarning.PUBLICATION_RECOVERED
-    raise stack_record_ports.StackRecordPublicationUncertainError(
-        _UNVERIFIED
-    ) from failure
+        return "Primary record was committed"
+    return _UNVERIFIED if state is PublicationState.UNKNOWN else None
+
+
+def capture_refusal_text(branch: str, reason: str) -> str:
+    """Render a failed pre-publication configuration query.
+
+    Parameters
+    ----------
+    branch : str
+        Bound branch whose configuration could not be captured.
+    reason : str
+        Existing Git diagnostic for operator presentation.
+
+    Returns
+    -------
+    str
+        Existing capture-refusal text, with no exception or control-flow policy.
+
+    """
+    return f"cannot capture the stack record for {branch!r}: {reason}"

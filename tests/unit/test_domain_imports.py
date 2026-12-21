@@ -54,6 +54,8 @@ _FORBIDDEN_ROOTS: typ.Final = frozenset({
     "git_donkey.stack_record_refresh",
     "git_donkey.stack_record_publication",
     "git_donkey.stack_record_refresh_messages",
+    "git_donkey.stack_record_refresh_result",
+    "git_donkey.stack_record_completion",
     "git_donkey.wheresat_refresh_queries",
     "git_donkey.wheresat_refresh_messages",
     "git_donkey.wheresat_refresh_observation",

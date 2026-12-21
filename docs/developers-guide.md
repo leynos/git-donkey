@@ -1309,15 +1309,18 @@ the timestamp parser. See
 [refresh interval bounds](stack-records.md#refresh-observation-time) for
 completion metadata and rollback.
 
-`stack_writes` calls `stack_record_refresh` while holding the record lock. The
-transaction writes fields under an invalid marker, then publishes bound
-start-only evidence as the successful primary commit. A caller-supplied upper
-bound is discarded. Completion is sampled only after publication and annotated
-under the same lock, outside the rollback boundary. Normal clock and annotation
-failures return a safe warning while preserving the success status. Known
-incomplete publication attempts rollback, while cancellation after commit
-propagates without undoing the successful primary. Cancellation of the recovery
-probe leaves possible publication untouched.
+`stack_writes` calls `stack_record_refresh.publish_locked` while holding the
+record lock. Its narrow `PrimaryPublication` operations write fields under an
+invalid marker, then publish bound start-only evidence as the successful
+primary commit. `RecoveryOperations` supplies only capture, fresh read and
+restoration. A caller-supplied upper bound is discarded. After accepting an
+ordinary `CommittedPublication`, the writer invokes `stack_record_completion`
+with only an explicit clock and an evidence writer. Completion is sampled and
+annotated under the same lock, outside the primary rollback unit. Normal clock
+and annotation failures return a safe warning while preserving the success
+status. Known incomplete publication attempts rollback, while cancellation
+after commit propagates without undoing the successful primary. Cancellation of
+the recovery probe leaves possible publication untouched.
 
 `wheresat_facts` uses the pure `integration_time_outcome()` from
 `wheresat_ordering` to decide whether an extra target ancestry question is
@@ -1337,10 +1340,13 @@ primary record.
 `StackRecordRefresher.refresh` preserves `None` for ordinary success and returns
 `RefreshWarning` for a committed state requiring guidance. Its machine states
 are `COMPLETION_UNCONFIRMED` and `PUBLICATION_RECOVERED`.
-`stack_record_publication` probes a failed acknowledgement and returns typed
-`PublicationState`, rolling back only a known pending marker.
-`stack_record_refresh_messages` translates the result at the caller boundary,
-retaining the existing warning text, uncertainty error and cancellation notes.
+`stack_record_publication` probes a failed acknowledgement and returns one of
+`CommittedPublication`, `IncompletePublication`, `UnknownPublication` or
+`InterruptedPublication`, rolling back only a known pending marker. Results
+carry the original failure and any explicit `RestorationState` without changing
+an exception. `PublicationState` describes a completed probe; an interrupted
+probe has no invented state. `stack_record_refresh_result` owns the caller's
+raise-or-warning decision. `stack_record_refresh_messages` only renders text.
 `refresh_record` appends rendered guidance to the existing warnings tuple. The
 return type permits existing writer implementations that return `None`.
 Warnings include no exception details and never assert that an unconfirmed
@@ -1396,12 +1402,16 @@ note and rendering suffix. Cancellation keeps its original exception and the
 static note. Successful writes and command exit statuses are unchanged.
 
 `RecordRecovery` is a purpose-shaped internal protocol with capture, fresh read
-and restore operations. Publication recovery receives that capability rather
-than the full `RefreshTransaction` write and clock surface. The transaction
-still coordinates one commit boundary; no second command hierarchy is needed.
-Its restore callback now requires an explicit boolean result. Expected probe
-read failures remain unknown, while unexpected implementation errors and
-cancellation propagate without optimistic rollback.
+and restore operations, bound by `RecoveryOperations`. `PrimaryPublication`
+contains only anchor, marker and primary-value writes. The seven-operation
+`RefreshTransaction` was removed. Completion annotation has no restoration or
+primary-write capability. Restore callbacks return an explicit boolean;
+`report_restoration` observes it and returns `RestorationState` without
+receiving or changing an exception. Only `raise_original_failure` at the writer
+result boundary attaches `restoration_complete` and static notes while
+preserving the original error object, arguments and cause. Probe or repair
+cancellation returns `InterruptedPublication` and reaches that same boundary
+untouched.
 
 `stack_record_faults` owns the bounded recovery observation wrapper separately
 from publication recovery policy. It also maps incomplete restoration to

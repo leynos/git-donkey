@@ -517,11 +517,25 @@ through `RefreshWriter`; lower write helpers have no default clock. Direct
 Python callers supply their own UTC callable on each refresh. Birth, cleanup
 and read-only writer operations need no refresh clock.
 
-Recovery policy returns `PublicationState` without user-facing messages.
-`stack_record_refresh_messages` presents committed, incomplete and unknown
-outcomes while retaining the original failure and cancellation contracts. The
-write port returns `RefreshWarning` for committed-but-unconfirmed states; the
-command renders it only after observing the write. Querying the observed
-record, observing write outcomes and formatting operator guidance are separate
-adapters. The first readable primary publication remains the commit point, and
-no presentation change allows rollback after successful publication.
+Primary publication and recovery return four typed outcomes:
+`CommittedPublication`, `IncompletePublication`, `UnknownPublication` and
+`InterruptedPublication`. Each retains the relevant original failure and any
+explicit restoration state without mutating an exception.
+`stack_record_refresh_result` chooses the caller's error or warning and owns
+the single re-raise boundary that attaches restoration status and static notes.
+`stack_record_refresh_messages` only renders text. The write port returns
+`RefreshWarning` for committed-but-unconfirmed states; the command renders it
+only after observing the write. Querying the observed record, observing write
+outcomes and formatting operator guidance are separate adapters. The first
+readable primary publication remains the commit point, and no presentation
+change allows rollback after successful publication.
+
+Primary publication receives only bound anchor, marker and value-write
+operations. Recovery receives only capture, fresh-read and restore operations.
+The completion unit is invoked separately after an ordinary commit and receives
+only a required clock and an evidence writer, so optional completion failure
+cannot invoke primary rollback. A recovered commit returns its existing warning
+without attempting completion. An interrupted probe or repair yields an
+`InterruptedPublication` with no invented completed probe state; the caller
+raises that interruption unchanged. `report_restoration` returns typed state
+and emits bounded observations without attaching status or notes itself.
