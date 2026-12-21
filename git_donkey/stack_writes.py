@@ -250,6 +250,9 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         if tip is None:
             return True
         try:
+            current = self._tombstone_tip(branch)
+            if current is not None:
+                return current == tip
             self._preserve_tip(branch, tip, expected_old="")
         except stack_record_ports.StackRecordError:
             return False

@@ -653,6 +653,9 @@ def test_a_create_that_cannot_retire_a_tombstone_removes_what_it_wrote(
     with pytest.raises(stack_record_ports.StackRecordError) as excinfo:
         store.create(make_record(CHILD, base))
 
+    assert excinfo.value.restoration_complete is True, (
+        "the locked but unchanged tombstone already matches the restored state"
+    )
     message = str(excinfo.value)
     assert message.startswith(f"cannot delete {ref!r}: "), (
         f"the refusal names the tombstone Git would not retire, got: {message!r}"

@@ -58,12 +58,19 @@ def _new_case(
     return repo, old, update
 
 
-def _completion_clock(repo: Repo, failure: str) -> cabc.Callable[[], dt.datetime]:
+def _completion_clock(
+    repo: Repo,
+    failure: str,
+    *,
+    observed: list[stack_records.RecordResult] | None = None,
+) -> cabc.Callable[[], dt.datetime]:
     """Observe the primary write before returning or failing its upper bound."""
 
     def complete() -> dt.datetime:
         """Require primary records to expose no optimistic completion."""
         partial = make_writer(repo).read(CHILD)
+        if observed is not None:
+            observed.append(partial)
         assert isinstance(partial, stack_records.StackRecord), partial
         assert partial.recorded_until is None, (
             "the primary commit has no upper bound yet"
@@ -111,12 +118,14 @@ def test_refresh_publishes_completion_after_the_primary_write(tmp_path: Path) ->
     """A completed record carries both bounds around its primary update."""
     repo, old, update = _new_case(tmp_path)
     writer = stack_writes.GitStackRecordWriter(repo)
+    observed: list[stack_records.RecordResult] = []
     writer.refresh(
         update,
         old.base,
         expected_record=old,
-        completion_clock=_completion_clock(repo, "none"),
+        completion_clock=_completion_clock(repo, "none", observed=observed),
     )
+    assert observed == [update], "the completion clock sees the complete new primary"
     actual = make_writer(repo).read(CHILD)
     assert actual == dataclasses.replace(update, recorded_until=_END), actual
     assert anchor(repo, CHILD) == update.base, (
@@ -132,13 +141,17 @@ def test_optional_completion_failure_preserves_successful_primary(
     """Optional observation failure never rolls back the successful primary commit."""
     repo, old, update = _new_case(tmp_path)
     writer = stack_writes.GitStackRecordWriter(repo)
+    observed: list[stack_records.RecordResult] = []
     with _metadata_failure(failure):
         warning = writer.refresh(
             update,
             old.base,
             expected_record=old,
-            completion_clock=_completion_clock(repo, failure),
+            completion_clock=_completion_clock(repo, failure, observed=observed),
         )
+    assert observed == [update], (
+        "even a failed annotation observes the complete new primary"
+    )
     assert warning is stack_record_ports.RefreshWarning.COMPLETION_UNCONFIRMED, (
         "the typed warning reports committed but unconfirmed metadata"
     )

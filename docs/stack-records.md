@@ -492,6 +492,10 @@ or any failed unset or add makes the result false. Evidence stays unpublished
 when an earlier restoration step failed. An unavailable marker stops further
 configuration edits after the anchor repair was attempted.
 
+Tombstone repair counts an unchanged prior tip as restored. It recreates a
+missing tombstone using an absence-only compare-and-swap, while a different tip
+is preserved and reported as incomplete restoration.
+
 Create and refresh consume that result without replacing the original write
 failure. `StackRecordError.restoration_complete` is `None` when no rollback ran,
 `True` after complete restoration and `False` after incomplete restoration.
