@@ -183,7 +183,7 @@ def test_repeated_matching_commit_comparisons_agree(tmp_path: Path) -> None:
     changes = wheresat_graph.GitWheresatGraph(shape.repo).changed_paths(
         landing.parents[0].hexsha, shape.landed
     )
-    repeat = wheresat_facts._landing_comparison(context, changes)
+    repeat = wheresat_facts._landing_comparison(context.graph, changes)
     for _ in range(2):
         matches, fault = wheresat_facts._reapplications((restored,), repeat)
         assert matches == (restored,), matches
@@ -291,27 +291,13 @@ def _compare_nested_ranges(
     graph: wheresat_ports.WheresatGraph,
 ) -> None:
     """Exercise the shared comparison cache through two real replay ranges."""
-    context = wheresat_collect.CollectionContext(
-        request=BoundaryRequest(
-            branch=_CHILD,
-            child_tip=tip,
-            target=shape.target,
-            parent=None,
-            deep=False,
-            heuristic_window=DEFAULT_WINDOW,
-            offline=False,
-        ),
-        target_ref=None,
-        parent=None,
-        graph=graph,
-        records=stack_store.GitStackRecordReader(shape.repo),
-    )
     landing = graph.changed_paths(f"{shape.landed}^", shape.landed)
     comparison = wheresat_facts._TreeComparison(
-        context,
+        graph,
+        tip,
         graph.tree_of(shape.landed),
         {},
-        wheresat_facts._landing_comparison(context, landing),
+        wheresat_facts._landing_comparison(graph, landing),
     )
     replay = wheresat_facts._ReplayEvidence(
         {
@@ -404,3 +390,53 @@ def test_path_restoration_ignores_unrelated_child_work(
     facts = _facts(shape, candidate=shape.boundary, child_tip=tip)
     wanted = GateOutcome.PASSED if simple else GateOutcome.FAILED
     assert _gate_seven(shape, tip, facts).outcome is wanted, facts
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_tree_comparison_uses_only_read_queries(
+    tmp_path: Path, *, unreadable: bool
+) -> None:
+    """The comparison needs graph reads and leaves every repository artefact alone."""
+    from tests.integration.wheresat_fingerprint import fingerprint
+
+    shape = _squashed_parent(tmp_path)
+    tip = git_repo_helpers.commit_file(
+        shape.repo, shape.root / "extra.txt", "child", "Child work"
+    )
+    graph = wheresat_graph.GitWheresatGraph(shape.repo)
+    before = fingerprint(shape.root, repo=shape.repo)
+
+    class Reads:
+        """Expose only the two queries the content comparison may issue."""
+
+        @staticmethod
+        def tree_of(rev: str) -> str:
+            """Delegate the immutable tree lookup."""
+            if unreadable:
+                message = "tree query unavailable"
+                raise WheresatGraphError(message)
+            return graph.tree_of(rev)
+
+        @staticmethod
+        def changed_paths(base: str, tip: str) -> cabc.Mapping[str, PathChange]:
+            """Delegate the immutable path comparison."""
+            return graph.changed_paths(base, tip)
+
+    read_graph = typ.cast("wheresat_ports.WheresatGraph", Reads())
+    comparison = wheresat_facts._TreeComparison(
+        graph=read_graph,
+        child_tip=tip,
+        tree=graph.tree_of(shape.landed),
+        trees={},
+        repeats=wheresat_facts._landing_comparison(
+            read_graph, graph.changed_paths(f"{shape.landed}^", shape.landed)
+        ),
+    )
+    matches, fault = comparison.matching_changes((tip,))
+    assert not matches, matches
+    if unreadable:
+        assert fault is not None, "an unavailable tree must remain unanswered"
+        assert "tree query unavailable" in fault.reason, fault
+    else:
+        assert fault is None, fault
+    assert not before.differences(fingerprint(shape.root, repo=shape.repo)), before

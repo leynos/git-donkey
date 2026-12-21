@@ -48,6 +48,7 @@ from git_donkey.wheresat_records import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from git_donkey.wheresat_ports import WheresatGraph
     from git_donkey.wheresat_records import PathChange
 
 
@@ -387,12 +388,16 @@ def _tree_answers(
     if landed is None or evidence.parent_head is None:
         return _TreeAnswers(twins={})
     trees: dict[str, str] = {}
-    tree, fault = _tree_of(context, landed, trees)
+    tree, fault = _tree_of(context.graph, landed, trees)
     if fault is not None:
         return _TreeAnswers(twins={}, faults=(fault,))
 
     comparison = _TreeComparison(
-        context, tree, trees, _landing_comparison(context, replay.landing)
+        context.graph,
+        context.request.child_tip,
+        tree,
+        trees,
+        _landing_comparison(context.graph, replay.landing),
     )
     twins: dict[str, tuple[str, ...]] = {}
     faults: list[Fault] = []
@@ -412,31 +417,53 @@ def _tree_answers(
 class _TreeComparison:
     """The landed tree and answers shared across one run's nested ranges."""
 
-    context: CollectionContext
+    graph: WheresatGraph
+    child_tip: str
     tree: str
     trees: dict[str, str]
     repeats: cabc.Callable[[str], tuple[bool, Fault | None]]
 
+    def matching_changes(
+        self, commits: tuple[str, ...]
+    ) -> tuple[tuple[str, ...], Fault | None]:
+        """Find changing commits that carry the landed tree through read queries."""
+        return _twins(self.graph, self.tree, commits, self.trees)
+
     def for_range(
         self, boundary: str, replay: _ReplayEvidence
     ) -> tuple[tuple[str, ...], Fault | None]:
-        """Retain a match unless the child demonstrably inherited its content."""
-        tip = self.context.request.child_tip
-        listed = replay.contents[range_key(boundary, tip)]
-        matches, fault = _twins(self.context, self.tree, listed.commits, self.trees)
+        """Compare a range after matching its commits against the landed tree."""
+        key = range_key(boundary, self.child_tip)
+        matches, fault = self.matching_changes(replay.contents[key].commits)
         if fault is not None:
             return matches, fault
-        if replay.ancestry.answers.get((boundary, tip)) is not Ancestry.ANCESTOR:
+        return self._inherited_content(boundary, replay, matches)
+
+    def _inherited_content(
+        self, boundary: str, replay: _ReplayEvidence, matches: tuple[str, ...]
+    ) -> tuple[tuple[str, ...], Fault | None]:
+        """Apply restoration clearance only to content inherited by this child."""
+        key = range_key(boundary, self.child_tip)
+        if (
+            replay.ancestry.answers.get((boundary, self.child_tip))
+            is not Ancestry.ANCESTOR
+        ):
             return matches, None
         if not matches:
-            return _path_only_reapplications(replay, range_key(boundary, tip))
-        inherited, fault = _tree_of(self.context, boundary, self.trees)
+            return _path_only_reapplications(replay, key)
+        inherited, fault = _tree_of(self.graph, boundary, self.trees)
         if inherited != self.tree:
             return matches, fault
+        return self._repeated_content(matches, replay, key)
+
+    def _repeated_content(
+        self, matches: tuple[str, ...], replay: _ReplayEvidence, key: str
+    ) -> tuple[tuple[str, ...], Fault | None]:
+        """Keep exact repeated changes before considering bounded path histories."""
         repeated, fault = _reapplications(matches, self.repeats)
         if repeated or fault is not None:
             return repeated, fault
-        return _split_reapplications(replay, range_key(boundary, tip))
+        return _split_reapplications(replay, key)
 
 
 def _path_only_reapplications(
@@ -463,7 +490,7 @@ def _split_reapplications(
 
 
 def _landing_comparison(
-    context: CollectionContext, landing: cabc.Mapping[str, PathChange] | None
+    graph: WheresatGraph, landing: cabc.Mapping[str, PathChange] | None
 ) -> cabc.Callable[[str], tuple[bool, Fault | None]]:
     """Share each matching commit's comparison across this run's replay ranges."""
 
@@ -474,7 +501,7 @@ def _landing_comparison(
             return False, Fault("landing changes unavailable", "graph_read_failed")
         changes, failure = ask(
             f"cannot read the changes {commit} introduces",
-            functools.partial(context.graph.changed_paths, f"{commit}^", commit),
+            functools.partial(graph.changed_paths, f"{commit}^", commit),
         )
         if changes is None:
             return False, failure
@@ -501,7 +528,7 @@ def _reapplications(
 
 
 def _twins(
-    context: CollectionContext,
+    graph: WheresatGraph,
     tree: str,
     commits: tuple[str, ...],
     trees: dict[str, str],
@@ -530,12 +557,12 @@ def _twins(
     """
     found: list[str] = []
     for commit in commits:
-        answer, fault = _tree_of(context, commit, trees)
+        answer, fault = _tree_of(graph, commit, trees)
         if fault is not None:
             return (), fault
         if answer != tree:
             continue
-        applied, fault = _applies_a_change(context, commit, trees)
+        applied, fault = _applies_a_change(graph, commit, trees)
         if fault is not None:
             return (), fault
         if applied:
@@ -544,7 +571,7 @@ def _twins(
 
 
 def _applies_a_change(
-    context: CollectionContext,
+    graph: WheresatGraph,
     commit: str,
     trees: dict[str, str],
 ) -> tuple[bool, Fault | None]:
@@ -564,43 +591,25 @@ def _applies_a_change(
         the fault the repository would not give one.
 
     """
-    mine, fault = _tree_of(context, commit, trees)
+    mine, fault = _tree_of(graph, commit, trees)
     if fault is not None:
         return False, fault
-    theirs, fault = _tree_of(context, f"{commit}^", trees)
+    theirs, fault = _tree_of(graph, f"{commit}^", trees)
     if fault is not None:
         return False, fault
     return mine != theirs, None
 
 
 def _tree_of(
-    context: CollectionContext,
+    graph: WheresatGraph,
     commit: str,
     trees: dict[str, str],
 ) -> tuple[str, Fault | None]:
-    """Return one commit's tree, reading it at most once per run.
-
-    The revision names a commit, and may name one commit's first parent
-    instead: that is how a comparison asks what a commit changes, and the
-    answer is memoized against the revision it was asked for either way.
-
-    A tree is forty hexadecimal characters, so an empty one is no tree at all,
-    and the fault beside it always says why the repository named none. The
-    alternative — an optional tree and a fault that the caller has to narrow
-    against — leaves the caller able to compare a commit against a tree that
-    was never read, which is the comparison this module exists not to make.
-
-    Returns
-    -------
-    tuple[str, Fault | None]
-        The commit's tree and no fault, or no tree and the fault the
-        repository would not name one.
-
-    """
+    """Read and cache a tree, preserving an explicit fault when it is unavailable."""
     if commit in trees:
         return trees[commit], None
     question = f"cannot read the tree of {commit}"
-    answer, fault = ask(question, functools.partial(context.graph.tree_of, commit))
+    answer, fault = ask(question, functools.partial(graph.tree_of, commit))
     if answer is None:
         return "", fault if fault is not None else Fault(question, "graph_read_failed")
     trees[commit] = answer

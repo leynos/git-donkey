@@ -549,10 +549,16 @@ unanswered. The prefix clause also checks replay safety independently. See the
 the division between graph reads and pure comparisons.
 
 Within one run, `_ReplayEvidence` groups the ranges, landing changes, ancestry
-answers and prefix changes. `_TreeComparison` shares tree lookups and cached
-comparisons across those ranges. Each distinct matching commit costs at most
-one extra first-parent diff. The cache retains the decision or fault for the
-rest of the run. See
+answers and prefix changes. Those answers travel together because each range
+key, ancestry result and bounded prefix list must describe the same resolved
+child tip. The record carries values rather than services. `_TreeComparison`
+holds only the graph port, child tip and shared caches. Its matching-change,
+inherited-content and repeated-content methods preserve explicit results and
+faults while separating their decisions. An absent path-only scan is delegated
+to the independent prefix clause, which returns indeterminate for unscanned
+ranges; an empty tree-match result alone cannot clear Gate 7. Each distinct
+matching commit costs at most one extra first-parent diff. The cache retains
+the decision or fault for the rest of the run. See
 [Gate 7 in the boundary recovery design](squash-restack-boundary-recovery.md#gates)
 for the refusal criteria.
 
