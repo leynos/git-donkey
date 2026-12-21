@@ -992,12 +992,13 @@ cherry-pick, revert, or bisect is already in progress there. A worktree whose
 state cannot be read is warned about too, because a run that warned about
 nothing would be read as a run with nothing to warn about.
 
-For a named-target query, the target and the remote default branch are checked
-for movement around the fork-point read. If either changes, that source gives
-no fork-point corroboration. A target with no reflog, or an absent reflog, also
-gives no corroboration. Independent evidence, such as an attestation, still
-counts. When the report identifies target movement, retry with a stable target.
-The checks cannot detect identical reflog contents restored between reads.
+A named-target query checks the selected ref for movement around the fork-point
+read. This is the explicit target ref or, when no target is given, the selected
+remote's default ref. If that ref moves or its reflog changes or is absent, it
+provides no fork-point corroboration. Independent evidence, such as an
+attestation, still counts. When the report identifies target movement, retry
+with a stable target. The checks cannot detect identical reflog contents
+restored between reads.
 
 The two honest limits documented under [`git plonk`](#git-plonk) still bound
 what a tombstone can carry here. A tombstone — primary or retained generation —
