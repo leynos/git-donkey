@@ -53,6 +53,18 @@ it on both cleanup preview and confirmation, and recheck each PID every time.
 Known process activity cannot be waived. The check is best-effort and requires
 Linux procfs, including readable `mountinfo`.
 
+## `git wheresat --record` refreshes
+
+When refreshing an existing stack record, `--record --expected-old` now also
+refuses the refresh if the record's configuration changed since it was read,
+even when the anchor ref has not moved. Re-read the record with `git wheresat`
+before retrying. Scripts that relied on the earlier acceptance must handle this
+refusal.
+
+Python callers of `StackRecordRefresher.refresh` and
+`GitStackRecordWriter.refresh` must pass the complete record observed before
+assessment as the keyword-only argument `expected_record`.
+
 ## Compatibility
 
 All commands available in 0.2.0 remain available with their existing names and

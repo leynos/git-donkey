@@ -49,6 +49,7 @@ from tests.integration.wheresat_record_helpers import (
     stored_record,
     traced,
 )
+from tests.output_assertions import require_line
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -594,12 +595,22 @@ def test_observation_read_failure_prevents_refresh(
         )
 
     assert run.exit_code == Status.INDETERMINATE, run
+    diagnostic = (
+        "cannot read the stack record for 'child': "
+        "stderr: 'initial record observation unavailable'"
+        if git_error
+        else "initial record observation unavailable"
+    )
+    reason = (
+        "the stack record for child is unusable: "
+        f"the record could not be read: {diagnostic}"
+    )
     if json_output:
         assert run.envelope["verdict"] == "indeterminate", run
         assert run.envelope["exitCode"] == Status.INDETERMINATE, run
-        assert "initial record observation unavailable" in str(run.envelope), run
+        assert run.envelope["reasons"] == [reason], run
     else:
-        assert "initial record observation unavailable" in run.stdout, run
+        require_line(run.stdout, f"  - {reason}")
     assert reads == 1, "the command must preserve the failed observation"
     assert not before.differences(reading(scenario)), (
         "a failed observation writes nothing"
@@ -661,5 +672,14 @@ def test_rollback_capture_read_failure_preserves_record(
 
     assert capture_attempted, "the validated refresh reached rollback-state capture"
     assert run.exit_code == Status.UNUSABLE, run
-    assert "rollback configuration unavailable" in str(run.envelope["error"]), run
+    expected = (
+        "the anchor for 'child' cannot be read, so it cannot be refreshed: "
+        "cannot read the anchor for 'child': "
+        "stderr: 'rollback configuration unavailable'"
+        if phase == "anchor"
+        else "the record for 'child' could not be written: "
+        "cannot capture the stack record for 'child': "
+        "stderr: 'rollback configuration unavailable'"
+    )
+    assert run.envelope["error"] == expected, run
     assert not before.differences(reading(scenario)), "no artefact changed"

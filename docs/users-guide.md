@@ -927,7 +927,9 @@ Options:
   instead of only reading it. A refresh never invents a record: a branch no one
   recorded is reported, not recorded. It also writes only a boundary the run
   established from attested evidence, so a run that had to derive one still
-  reports the boundary and warns that nothing was recorded.
+  reports the boundary and warns that nothing was recorded. If the initial
+  record observation cannot be read, the refresh is refused with the read
+  failure. The record and its anchor remain unchanged.
 - `--expected-old` names the commit the record's anchor ref must hold for
   `--record` to replace it. It is required when the anchor ref exists — a write
   that names no expectation is refused with status 2 rather than replacing a
