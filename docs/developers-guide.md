@@ -515,11 +515,10 @@ output, not rules about this one command's keys:
   diagnostic on standard error, and exits with the usage status just as the run
   that did ask for one does.
 
-The read-only `git_donkey.wheresat_fork_points` adapter owns the fork-point
-query delegated by `GitWheresatGraph.fork_point`. It returns evidence only when
-the upstream ref's reflog stays unchanged across the query and refuses shallow
-history through `wheresat_shallowness`. Pure and domain-error modules must use
-the graph port without importing this Git adapter. The collector in
+The [repository layout](repository-layout.md#git-wheresat-module-boundaries)
+documents ownership of the fork-point adapter. The adapter returns evidence
+only when the upstream ref's reflog stays unchanged across the query and
+refuses shallow history through `wheresat_shallowness`. The collector in
 `wheresat_collect` brackets each named-target fork-point query with two resolve
 checks against the pinned target. Before resolving a named target,
 `wheresat_request` obtains an opaque graph-port `reflog_snapshot` observation.

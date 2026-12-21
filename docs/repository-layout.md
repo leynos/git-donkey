@@ -648,7 +648,8 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   imports no Git adapter and leaves tombstone identities independent.
 - `git_donkey.wheresat_fork_points` (called by `wheresat_graph`) reads the
   upstream reflog around the fork-point query and refuses changed reflogs or
-  shallow history. Pure and domain-error modules must use the graph port.
+  shallow history. Pure and domain-error modules must use the graph port and
+  must not import this Git adapter.
 - `git_donkey.wheresat_shallowness` (called by `wheresat_graph`) detects a
   shallow repository and builds the refusal that tells the user to deepen it.
 - `git_donkey.wheresat_diffs` (called by `wheresat_graph`) turns Git's diff

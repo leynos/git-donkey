@@ -90,7 +90,24 @@ class WheresatGraph(typ.Protocol):
         """Return every best common ancestor of two commits."""
 
     def reflog_snapshot(self, upstream_ref: RefName) -> str:
-        """Return an opaque observation of the ref's reflog for equality checks."""
+        """Return an opaque observation of the ref's reflog for equality checks.
+
+        Parameters
+        ----------
+        upstream_ref : RefName
+            Ref identifying the reflog to observe.
+
+        Returns
+        -------
+        str
+            Adapter-owned snapshot, or an empty string when the reflog is absent.
+
+        Raises
+        ------
+        WheresatGraphError
+            If the reflog cannot be read.
+
+        """
 
     def fork_point(self, upstream_ref: RefName, head: str) -> str | None:
         """Return the reflog-derived fork point, or None when unavailable."""

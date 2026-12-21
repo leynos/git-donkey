@@ -6,6 +6,7 @@ import dataclasses
 import tempfile
 import typing as typ
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from hypothesis import example, given
@@ -97,10 +98,9 @@ def test_target_motion_during_fork_point_is_unanswered(
             scenario.repo.git.update_ref("refs/heads/main", scenario.trunk_tip)
         return answer
 
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(
-            type(scenario.repo.git), "merge_base", moving_query, raising=False
-        )
+    with mock.patch.object(
+        type(scenario.repo.git), "merge_base", new=moving_query, create=True
+    ):
         moved = _run(scenario, capsys, deep=False)
     assert observations, "the interleaving must execute the fork-point query"
     assert moved.exit_code == Status.INDETERMINATE, moved.envelope
@@ -108,7 +108,7 @@ def test_target_motion_during_fork_point_is_unanswered(
 
 
 def test_generated_target_motions_preserve_consistency(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Generated moves, restores and queries never corroborate transient targets."""
 
@@ -122,13 +122,12 @@ def test_generated_target_motions_preserve_consistency(
             scenario = dataclasses.replace(_squashed_work(Path(root)), onto=TRUNK)
             for moves in motions:
                 scenario.repo.git.update_ref("refs/heads/main", scenario.trunk_tip)
-                with monkeypatch.context() as patch:
-                    patch.setattr(
-                        type(scenario.repo.git),
-                        "merge_base",
-                        _query_with_moves(scenario, moves),
-                        raising=False,
-                    )
+                with mock.patch.object(
+                    type(scenario.repo.git),
+                    "merge_base",
+                    new=_query_with_moves(scenario, moves),
+                    create=True,
+                ):
                     run = _run(scenario, capsys, deep=False)
                 expected = (
                     Status.INDETERMINATE
@@ -149,7 +148,6 @@ def test_generated_target_motions_preserve_consistency(
 def test_target_without_reflog_cannot_corroborate_transient_target(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A round trip without reflog entries cannot supply independent evidence."""
     scenario = dataclasses.replace(_squashed_work(tmp_path), onto=TRUNK)
@@ -168,10 +166,10 @@ def test_target_without_reflog_cannot_corroborate_transient_target(
         scenario.repo.git.update_ref("refs/heads/main", scenario.trunk_tip)
         return answer
 
-    monkeypatch.setattr(
-        type(scenario.repo.git), "merge_base", moving_query, raising=False
-    )
-    moved = _run(scenario, capsys, deep=False)
+    with mock.patch.object(
+        type(scenario.repo.git), "merge_base", new=moving_query, create=True
+    ):
+        moved = _run(scenario, capsys, deep=False)
     assert observations, "the transient fork-point query must run"
     assert observations[0] == (0, scenario.base, ""), (
         "Git must answer with the transient merge base"

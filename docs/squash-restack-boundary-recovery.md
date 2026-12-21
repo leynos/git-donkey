@@ -365,21 +365,22 @@ requiring corroboration, never an answer, and why the preserved tip supplies
 one such candidate when it is the fork point the child actually used.
 
 A reset after the merge-base read can leave a live reflog that corroborates the
-old merge base and establishes a boundary across two target states. The
-collector compares the named target with the resolved commit immediately before
-and after asking Git for the fork point. A mismatch or unreadable ref leaves
-this derived source unanswered. The original ref still selects the reflog. The
-Git adapter also compares the reflog commits, selectors and messages before and
-after the query. A common opaque observation is captured before target
-resolution and checked before and after the complete collection query. This
-covers the merge-base read and gaps between the target checks and the
-query-local reflog reads. A changed or unreadable reflog leaves this source
-unanswered, including a target that moves away and back through ordinary Git
-updates. An absent reflog supplies no fork-point candidate because identical
-empty snapshots cannot establish consistency. Independent evidence may still
-establish a boundary; otherwise the uncorroborated candidate remains
-unresolved. Independent edits that restore the exact reflog contents between
-observations remain outside this guarantee.
+old merge base and establishes a boundary across two target states. For a
+named-target query, the collector compares the target with the resolved commit
+immediately before and after asking Git for the fork point. A mismatch or
+unreadable ref leaves this derived source unanswered. Tombstone queries skip
+these target observation checks and use the tombstone's own reflog checks. The
+original ref still selects the reflog. The Git adapter also compares the reflog
+commits, selectors and messages before and after the query. A common opaque
+observation is captured before target resolution and checked before and after
+the complete collection query. This covers the merge-base read and gaps between
+the target checks and the query-local reflog reads. A changed or unreadable
+reflog leaves this source unanswered, including a target that moves away and
+back through ordinary Git updates. An absent reflog supplies no fork-point
+candidate because identical empty snapshots cannot establish consistency.
+Independent evidence may still establish a boundary; otherwise the
+uncorroborated candidate remains unresolved. Independent edits that restore the
+exact reflog contents between observations remain outside this guarantee.
 
 Gate 8 infers supersession from ancestry rather than integration timing. A
 stack record stores no integration time, so the gate treats a parent's landed
