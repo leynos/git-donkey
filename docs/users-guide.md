@@ -927,14 +927,21 @@ Options:
   instead of only reading it. A refresh never invents a record: a branch no one
   recorded is reported, not recorded. It also writes only a boundary the run
   established from attested evidence, so a run that had to derive one still
-  reports the boundary and warns that nothing was recorded.
+  reports the boundary and warns that nothing was recorded. If the initial
+  record observation cannot be read, the refresh is refused with the read
+  failure. The record and its anchor remain unchanged.
 - `--expected-old` names the commit the record's anchor ref must hold for
   `--record` to replace it. It is required when the anchor ref exists — a write
   that names no expectation is refused with status 2 rather than replacing a
   record the user did not read — and must not be given when it does not,
   because re-creating a collected anchor replaces nothing. Git performs the
   same comparison again at the write, so an anchor that moves in between is
-  refused rather than overwritten.
+  refused rather than overwritten. When writers use the shared mutation lock, a
+  change to the observed record also stops the refresh, even if the anchor
+  stays put. Direct configuration edits bypass the lock. A refresh can
+  overwrite such an edit after the comparison. Before retrying, inspect the
+  [four stored configuration values](v0-3-0-migration-guide.md#inspect-a-stack-record),
+  including the parent. The anchor ref is separate.
 
 Refresh a record when its anchor ref has been collected — the configuration
 still names the boundary, and the refresh writes the ref back — or when the

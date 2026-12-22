@@ -58,7 +58,11 @@ def test_sweep_converts_an_orphan_into_a_tombstone(tmp_path: Path) -> None:
     store = make_writer(repo)
     store.create(make_record(CHILD, base))
     moved = advance(repo)
-    store.refresh(make_record(CHILD, base, tip=moved), expected_old=base)
+    store.refresh(
+        make_record(CHILD, base, tip=moved),
+        expected_record=make_record(CHILD, base),
+        expected_old=base,
+    )
     delete_ref_surgically(repo, CHILD)
 
     assert store.sweep(store.orphans()) == (CHILD,), "the orphan is converted"

@@ -266,6 +266,8 @@ def _record(
         describing that failed read.
 
     """
+    if reads.observed_record is not None:
+        return reads.observed_record, None
     try:
         return reads.records.read(branch), None
     except stack_record_ports.StackRecordError as exc:

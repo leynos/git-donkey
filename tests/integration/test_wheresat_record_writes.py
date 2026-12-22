@@ -10,12 +10,14 @@ snapshot-bearing cases and the record the branch has moved past live in
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import itertools
 import typing as typ
 from unittest import mock
 
 import pytest
+from git import Git, GitCommandError
 
 from git_donkey import (
     stack_record_git,
@@ -24,6 +26,8 @@ from git_donkey import (
     stack_store,
     stack_writes,
     wheresat,
+    wheresat_collect,
+    wheresat_facts,
     wheresat_records,
     wheresat_refs,
     wheresat_writes,
@@ -50,6 +54,7 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from git import Repo
+    from syrupy.assertion import SnapshotAssertion
 
     from tests.integration.wheresat_helpers import WheresatScenario
     from tests.observability_helpers import RecordingRecorder
@@ -190,16 +195,18 @@ def test_the_refusal_reaches_the_machine_readable_envelope(
     assert not before.differences(reading(scenario)), "and nothing was written"
 
 
+@pytest.mark.parametrize("git_error", [False, True])
 def test_a_record_read_failure_during_refresh_reaches_the_error_envelope(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    *,
+    git_error: bool,
 ) -> None:
     """A store read failure is a usage error, not an escaping exception.
 
-    The collection phase has already read the record and established the
-    boundary; the refresh reads it again to preserve the parent it names. That
-    second read can fail, and the run must report it through the same usage
-    error envelope as every other refusal.
+    The assessment has captured the record and established the boundary. The
+    writer reads it again under the mutation lock to compare the expectation.
+    A failure there must reach the same usage error envelope as any refusal.
     """
     scenario = stacked_child(tmp_path)
     before = reading(scenario)
@@ -233,6 +240,10 @@ def test_a_record_read_failure_during_refresh_reaches_the_error_envelope(
         """Fail the record read only when the refresh asks for it."""
         if during_refresh:
             msg = "the anchor disagrees"
+            if git_error:
+                error = GitCommandError(["git", "config"], 128, stderr=msg)
+                with mock.patch.object(Git, "config", side_effect=error, create=True):
+                    return original_read(self, branch)
             raise stack_record_ports.StackRecordError(msg)
         return original_read(self, branch)
 
@@ -242,7 +253,9 @@ def test_a_record_read_failure_during_refresh_reaches_the_error_envelope(
     ):
         run = run_wheresat_in(
             scenario,
-            wheresat.WheresatOptions(record=True, json=True),
+            wheresat.WheresatOptions(
+                record=True, json=True, expected_old=scenario.boundary
+            ),
             capsys,
         )
 
@@ -482,3 +495,59 @@ def test_only_a_write_run_builds_a_command_writer(
     assert len(built_records) == 1, (
         "and the run that was asked to record builds exactly one record writer"
     )
+
+
+@pytest.mark.parametrize("phase", ["assessment", "write"])
+def test_configuration_changed_during_command_is_preserved(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    snapshot: SnapshotAssertion,
+    phase: str,
+) -> None:
+    """A same-anchor winner survives a stale command at either interleaving."""
+    scenario = stacked_child(tmp_path)
+    observed = stored_record(scenario)
+    winner = dataclasses.replace(observed, evidence=stack_records.EVIDENCE_REFRESHED)
+    original = wheresat_writes.WheresatWrites.record
+    original_facts = wheresat.wheresat_facts.assemble_facts
+
+    def change() -> None:
+        """Publish the competing generation without moving the boundary."""
+        with scenario.repo() as repo:
+            stack_writes.GitStackRecordWriter(repo).refresh(
+                winner, scenario.boundary, expected_record=observed
+            )
+
+    def during_facts(
+        context: wheresat_collect.CollectionContext,
+        evidence: wheresat_collect.CollectedEvidence,
+    ) -> wheresat_facts.CollectedFacts:
+        """Interleave a writer during assessment."""
+        change()
+        return original_facts(context, evidence)
+
+    def during_write(
+        self: wheresat_writes.WheresatWrites,
+        assessment: wheresat_records.Assessment,
+        *,
+        requested: bool,
+        expected: str | None,
+    ) -> tuple[str, ...]:
+        """Interleave a writer immediately before refresh."""
+        change()
+        return original(self, assessment, requested=requested, expected=expected)
+
+    target, name, replacement = (
+        (wheresat.wheresat_facts, "assemble_facts", during_facts)
+        if phase == "assessment"
+        else (wheresat_writes.WheresatWrites, "record", during_write)
+    )
+    with mock.patch.object(target, name, replacement):
+        run = run_record(scenario, capsys, expected=scenario.boundary)
+
+    assert run.exit_code == Status.UNUSABLE, run
+    assert "changed during assessment" in run.stderr, run
+    assert scenario.child in run.stderr, run
+    assert stored_record(scenario) == winner, "the newer configuration survives"
+    assert anchor(scenario) == scenario.boundary, "the anchor is unchanged"
+    assert run.stderr == snapshot, "the refusal stays actionable"

@@ -8,11 +8,15 @@ real-repository integration suites remain the end-to-end checks.
 
 from __future__ import annotations
 
+import dataclasses
 import typing as typ
+
+import pytest
 
 from git_donkey import (
     stack_records,
     wheresat_collect,
+    wheresat_errors,
     wheresat_parent_head,
     wheresat_ports,
     wheresat_records,
@@ -34,6 +38,7 @@ if typ.TYPE_CHECKING:
         StackRecordRefresher,
     )
     from git_donkey.wheresat_ports import WheresatGraph
+    from tests.observability_helpers import RecordingRecorder
 
 _BRANCH = "topic"
 _PARENT_BRANCH = "main"
@@ -106,8 +111,15 @@ class _RecordWriter:
         """Start with no writes recorded."""
         self.refreshed: list[tuple[stack_records.StackRecord, str]] = []
 
-    def refresh(self, record: stack_records.StackRecord, expected_old: str) -> None:
+    def refresh(
+        self,
+        record: stack_records.StackRecord,
+        expected_old: str,
+        *,
+        expected_record: stack_records.StackRecord,
+    ) -> None:
         """Record one compare-and-swap refresh."""
+        assert expected_record == _record(), "guard the complete observed record"
         self.refreshed.append((record, expected_old))
 
 
@@ -335,3 +347,25 @@ def test_a_no_fetch_cache_miss_uses_the_reader_without_constructing_a_writer() -
     assert reader.queried == [parent], "the cache is read through the reader port"
     assert not constructed, "a declined fetch constructs no writer"
     assert not writer.fetches, "and never asks the writer to fetch"
+
+
+def test_malformed_observation_keeps_its_diagnostic_and_category(
+    recording_recorder: RecordingRecorder,
+) -> None:
+    """Preserve a captured failure when other evidence establishes the boundary."""
+    context = dataclasses.replace(
+        _context(),
+        observed_record=stack_records.RecordMalformed("initial Git read failed"),
+    )
+    writer = _RecordWriter()
+    writes = _writes(context, _RefWriter(), writer)
+
+    with pytest.raises(
+        wheresat_errors.WheresatUsageError, match="initial Git read failed"
+    ):
+        writes.record(_established(), requested=True, expected=OLD_BASE)
+
+    assert not writer.refreshed, "an unreadable observation cannot be written"
+    assert recording_recorder.error_kinds("stack_record_write") == [
+        "stack_record_malformed"
+    ], "the refusal retains its bounded diagnostic category"

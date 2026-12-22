@@ -578,6 +578,18 @@ the behavioural contracts callers rely on are:
   the fetch after a cache miss, an accepted `--record` refresh, or boundary
   retention. An unresolved refresh or an already durable boundary needs no
   writer for that step.
+- `GitStackRecordReader.read` translates Git ref and configuration failures
+  into `StackRecordError`, retaining the cause and Git's diagnostic detail.
+  Command code captures that domain error as a malformed observation without
+  depending on GitPython exceptions. Anchor reads and the writer's rollback
+  capture also translate failed Git reads before any refresh mutation. The
+  command reports those refusals with their diagnostic detail.
+- `StackRecordRefresher.refresh` and `GitStackRecordWriter.refresh` require
+  keyword-only `expected_record`, the complete record observed before
+  assessment. The writer compares it under the shared mutation lock before the
+  anchor compare-and-swap and raises `StackRecordConflictError` on any
+  difference. `git wheresat --record` captures the record once as an explicit
+  value and reuses that observation.
 - Every completed `git plonk` cleanup run other than `--soft` (the default and
   hard modes) sweeps orphaned records and prunes expired tombstones, through
   `StackRecordWriter.sweep_outcome` (and its `preview_outcome` dry-run

@@ -79,6 +79,7 @@ import typing as typ
 
 from git_donkey import (
     stack_record_ports,
+    stack_records,
     stack_store,
     stack_writes,
     wheresat_checkout,
@@ -399,6 +400,17 @@ class _Resolved:
     target_ref: RefName | None
     records: stack_record_ports.StackRecordReader
     identified: wheresat_parents.ParentIdentification
+    observed_record: stack_records.RecordResult | None = None
+
+
+def _observe_record(
+    records: stack_record_ports.StackRecordReader, branch: str
+) -> stack_records.RecordResult:
+    """Capture a record or its read fault before any assessment."""
+    try:
+        return records.read(branch)
+    except stack_record_ports.StackRecordError as exc:
+        return stack_records.RecordMalformed(f"the record could not be read: {exc}")
 
 
 def _resolve(options: WheresatOptions, dependencies: WheresatDependencies) -> _Resolved:
@@ -421,6 +433,7 @@ def _resolve(options: WheresatOptions, dependencies: WheresatDependencies) -> _R
         wheresat_checkout.GitWheresatCheckout(repository),
     )
     records = stack_store.GitStackRecordReader(repository)
+    observed = _observe_record(records, request.branch) if options.record else None
     identified = wheresat_parents.identify_parent(
         request,
         wheresat_parents.SearchBounds(
@@ -430,6 +443,7 @@ def _resolve(options: WheresatOptions, dependencies: WheresatDependencies) -> _R
         reads=wheresat_parents.LadderReads(
             graph=questions,
             records=records,
+            observed_record=observed,
             opener=wheresat_environment.forge_opener(
                 dependencies.github, offline=options.offline
             ),
@@ -443,6 +457,7 @@ def _resolve(options: WheresatOptions, dependencies: WheresatDependencies) -> _R
         target_ref=target_ref,
         records=records,
         identified=identified,
+        observed_record=observed,
     )
 
 
@@ -463,6 +478,7 @@ def _session(
             parent_head=_head(fetched),
             graph=resolved.graph,
             records=resolved.records,
+            observed_record=resolved.observed_record,
             shared_record=resolved.identified.shared_record,
         ),
         parent=resolved.identified,

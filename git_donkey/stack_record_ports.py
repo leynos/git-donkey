@@ -35,8 +35,14 @@ inspects or constructs a Git ref path; an adapter alone knows how a
 class StackRecordRefresher(typ.Protocol):
     """Write-only access to an existing stack record."""
 
-    def refresh(self, record: stack_records.StackRecord, expected_old: str) -> None:
-        """Update an existing record, requiring the current anchor value."""
+    def refresh(
+        self,
+        record: stack_records.StackRecord,
+        expected_old: str,
+        *,
+        expected_record: stack_records.StackRecord,
+    ) -> None:
+        """Update an existing record, requiring the observed record and anchor."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -91,7 +97,7 @@ class StackRecordReader(typ.Protocol):
     """Read-only access to stack records and tombstones."""
 
     def read(self, branch: str) -> stack_records.RecordResult:
-        """Return the reconciled record for one branch."""
+        """Return a reconciled record, raising StackRecordError if reading fails."""
 
     def anchor_ref(self, branch: str) -> RefName:
         """Return the opaque ref identifier of ``branch``'s anchor."""

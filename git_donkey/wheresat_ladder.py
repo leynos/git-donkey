@@ -93,17 +93,19 @@ class LadderReads:
         Read-only history questions, for the association search's window.
     records : stack_record_ports.StackRecordReader
         The child's own stack record, which may name a parent pull request.
-        The same reader the collection phase is handed, so both read one
-        record.
+        The same reader the collection phase is handed.
     opener : collections.abc.Callable[[], WheresatGitHub] | None
         Callable that returns a forge port, or ``None`` when the caller has
         none to offer.
+    observed_record : stack_records.RecordResult | None, optional
+        Explicit pre-assessment observation for a guarded refresh.
 
     """
 
     graph: WheresatGraph
     records: stack_record_ports.StackRecordReader
     opener: cabc.Callable[[], WheresatGitHub] | None
+    observed_record: stack_records.RecordResult | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

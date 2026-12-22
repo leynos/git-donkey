@@ -53,6 +53,37 @@ it on both cleanup preview and confirmation, and recheck each PID every time.
 Known process activity cannot be waived. The check is best-effort and requires
 Linux procfs, including readable `mountinfo`.
 
+## `git wheresat --record` refreshes
+
+For writers using the shared mutation lock, `--record --expected-old` now
+refuses a refresh if the observed record changed, even when the anchor ref has
+not moved. Direct configuration edits bypass the lock and can be overwritten
+after the comparison. Scripts must handle this refusal.
+
+Python callers of `StackRecordRefresher.refresh` and
+`GitStackRecordWriter.refresh` must pass the complete record observed before
+assessment as the keyword-only argument `expected_record`.
+
+### Inspect a stack record
+
+Before retrying, inspect all four stored configuration values, including the
+parent. The anchor ref is separate. Run this shell snippet and type the branch
+name on the next line without quotes or escapes. For example, enter `topic`,
+`topic.stack-child` or `o'brien` literally.
+
+```sh
+if IFS= read -r branch && git check-ref-format "refs/heads/$branch"; then
+    for key in stackparent stackbase stackbaserecordedfrom stackbaseevidence; do
+        printf '%s\n' "$key"
+        git config --local --get-all "branch.$branch.$key"
+    done
+fi
+```
+
+The double quotes keep the name in one argument. Apostrophes in the input are
+data. Exact keys need no regular-expression escaping. Values appear in the
+order shown above. A missing key has no value below its label.
+
 ## Compatibility
 
 All commands available in 0.2.0 remain available with their existing names and

@@ -248,7 +248,11 @@ def test_a_refresh_that_cannot_write_a_value_restores_the_record_it_found(
     with pytest.raises(
         stack_record_ports.StackRecordError, match="could not write the rest"
     ):
-        store.refresh(make_record(CHILD, moved), expected_old=base)
+        store.refresh(
+            make_record(CHILD, moved),
+            expected_record=make_record(CHILD, base),
+            expected_old=base,
+        )
 
     assert anchor(repo, CHILD) == base, (
         "the anchor is back at the commit the caller expected, not the one the "
@@ -464,7 +468,11 @@ def _assert_refresh_interrupted(
     _install_write_interrupt(monkeypatch, method, handler_factory)
 
     with pytest.raises(KeyboardInterrupt):
-        store.refresh(make_record(CHILD, moved), expected_old=base)
+        store.refresh(
+            make_record(CHILD, moved),
+            expected_record=make_record(CHILD, base),
+            expected_old=base,
+        )
 
     assert anchor(repo, CHILD) == base, "the anchor is back where the refresh found it"
     assert config_section(repo, CHILD) == before, "and the values are unchanged"

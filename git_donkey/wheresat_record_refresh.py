@@ -103,7 +103,15 @@ def _refresh(
     """Write the established boundary into the branch's stack record."""
     branch = context.request.branch
     existing = _recorded(branch, context=context)
-    anchor = context.records.anchor(branch)
+    try:
+        anchor = context.records.anchor(branch)
+    except stack_record_ports.StackRecordError as exc:
+        observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_malformed")
+        message = (
+            f"the anchor for {branch!r} cannot be read, so it "
+            f"cannot be refreshed: {exc}"
+        )
+        raise WheresatUsageError(message) from exc
     expected_old = _expected_old(branch, anchor, expected)
     record = stack_records.StackRecord(
         branch=branch,
@@ -112,7 +120,7 @@ def _refresh(
         recorded_from=context.request.child_tip,
         evidence=stack_records.EVIDENCE_REFRESHED,
     )
-    _write_record(record, expected_old, records=records_factory())
+    _write_record(record, expected_old, existing, records=records_factory())
 
 
 def _recorded(
@@ -120,7 +128,9 @@ def _recorded(
 ) -> stack_records.StackRecord:
     """Return the record ``branch`` has, which a refresh replaces."""
     try:
-        record = context.records.read(branch)
+        record = context.observed_record
+        if record is None:
+            record = context.records.read(branch)
     except stack_record_ports.StackRecordError as exc:
         observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_malformed")
         reason = (
@@ -131,6 +141,13 @@ def _recorded(
     match record:
         case stack_records.StackRecord() as found:
             return found
+        case stack_records.RecordMalformed(reason=detail):
+            observe(_RECORD_OPERATION, "rejected", error_kind="stack_record_malformed")
+            reason = (
+                f"the stack record for {branch!r} cannot be read, so it "
+                f"cannot be refreshed: {detail}"
+            )
+            raise WheresatUsageError(reason)
         case stack_records.RecordAbsent():
             reason = (
                 f"the branch {branch!r} has no stack record to refresh; a "
@@ -165,6 +182,7 @@ def _expected_old(branch: str, anchor: str | None, expected: str | None) -> str:
 def _write_record(
     record: stack_records.StackRecord,
     expected_old: str,
+    existing: stack_records.StackRecord,
     *,
     records: stack_record_ports.StackRecordRefresher,
 ) -> None:
@@ -172,7 +190,7 @@ def _write_record(
     observe(_RECORD_OPERATION, "started")
     with observability.get_recorder().span(_RECORD_OPERATION):
         try:
-            records.refresh(record, expected_old)
+            records.refresh(record, expected_old, expected_record=existing)
         except stack_record_ports.StackRecordConflictError as exc:
             observe(_RECORD_OPERATION, "failure", error_kind="stack_record_conflict")
             msg = f"the record for {record.branch!r} could not be refreshed: {exc}"

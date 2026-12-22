@@ -167,7 +167,12 @@ writer does not itself write a remote-tracking parent.
 - **Life — `git wheresat`.** It reads the record as its highest-precedence
   evidence, validates it against everything else it can observe, and under
   `--record` refreshes it after a restack, with an expected-old check so a
-  concurrent writer loses rather than silently overwriting.
+  concurrent writer loses rather than silently overwriting. The command keeps
+  its first record observation through assessment. Under the shared mutation
+  lock the writer compares the complete decoded record before the anchor
+  compare-and-swap and holds the lock through any rollback. Equivalent repeated
+  values compare equal. A changed tip, parent or evidence conflicts even if the
+  anchor has stayed still.
 - **Death — `git plonk`.** Before deleting a branch it preserves that branch's
   tip by writing `refs/stack-tombstones/<encoded-branch>`, deletes the branch,
   and clears the live record once the branch has gone. An earlier primary tip

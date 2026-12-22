@@ -113,6 +113,8 @@ class CollectionContext:
         by the pipeline. It is a value rather than a reader so that a rung
         cannot read a different record than the one the pipeline provisioned
         the parent head from.
+    observed_record : stack_records.RecordResult | None, optional
+        Record captured before assessment for a guarded refresh.
     shared_record : wheresat_shared_record.SharedRecordResult, optional
         What the child's pull request body claimed, as the identification
         ladder read it. It is a value for the same reason ``record`` is, and it
@@ -157,6 +159,7 @@ class CollectionContext:
     shared_record: wheresat_shared_record.SharedRecordResult = dataclasses.field(
         default_factory=wheresat_shared_record.SharedRecordAbsent
     )
+    observed_record: stack_records.RecordResult | None = None
     parent_head: ParentHead | None = None
     scan: wheresat_deep.Scan = dataclasses.field(default_factory=wheresat_deep.Scan)
 
@@ -732,6 +735,8 @@ def _read_record(context: CollectionContext) -> stack_records.RecordResult:
         The record, or a malformed one naming the read failure.
 
     """
+    if context.observed_record is not None:
+        return context.observed_record
     try:
         return context.records.read(context.request.branch)
     except stack_record_ports.StackRecordError as exc:
