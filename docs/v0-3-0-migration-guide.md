@@ -18,6 +18,15 @@ source repository, creation time, retention class and reproducibility. Tasks
 expire after 48 hours by default, and creation prints the expiry date.
 Expiration makes a task eligible for review. It does not authorize removal.
 
+## `git wheresat` fork-point checks
+
+Fork-point corroboration now checks the selected target ref for movement. This
+is the explicit target ref or, if omitted, the selected remote's default ref.
+Changed or absent reflogs provide no corroboration. Independent evidence can
+still establish a boundary. Reports that cannot answer because a target moved
+now return `indeterminate` with exit status `3`. Scripts must handle this
+result. See the [fork-point guidance](users-guide.md#git-wheresat).
+
 ## New command
 
 Create a task with the intended retention category and a short purpose:

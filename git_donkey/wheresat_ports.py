@@ -89,8 +89,49 @@ class WheresatGraph(typ.Protocol):
     def merge_bases(self, left: str, right: str) -> tuple[str, ...]:
         """Return every best common ancestor of two commits."""
 
+    def reflog_snapshot(self, upstream_ref: RefName) -> str:
+        """Return an opaque observation of the ref's reflog for equality checks.
+
+        Parameters
+        ----------
+        upstream_ref : RefName
+            Ref identifying the reflog to observe.
+
+        Returns
+        -------
+        str
+            Adapter-owned snapshot, or an empty string when the reflog is absent.
+
+        Raises
+        ------
+        WheresatGraphError
+            If the reflog cannot be read.
+
+        """
+
     def fork_point(self, upstream_ref: RefName, head: str) -> str | None:
-        """Return the reflog-derived fork point, or None when unavailable."""
+        """Find the fork point using a stable upstream reflog.
+
+        Parameters
+        ----------
+        upstream_ref : RefName
+            Ref whose reflog supplies the candidate.
+        head : str
+            Child commit whose fork point is sought.
+
+        Returns
+        -------
+        str | None
+            Fork-point commit, or ``None`` for an absent reflog or no match.
+
+        Raises
+        ------
+        ShallowHistoryError
+            If shallow history prevents a complete traversal.
+        WheresatGraphError
+            If the reflog changes, cannot be read, or Git cannot answer.
+
+        """
 
     def ref_name(self, rev: str) -> RefName | None:
         """Return the ref identifier a revision names, or None when it names none."""

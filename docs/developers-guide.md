@@ -515,6 +515,21 @@ output, not rules about this one command's keys:
   diagnostic on standard error, and exits with the usage status just as the run
   that did ask for one does.
 
+The [repository layout](repository-layout.md#git-wheresat-module-boundaries)
+documents ownership of the fork-point adapter. The adapter returns evidence
+only when the upstream ref's reflog stays unchanged across the query and
+refuses shallow history through `wheresat_shallowness`. The collector in
+`wheresat_collect` brackets each named-target fork-point query with two resolve
+checks against the pinned target. Before resolving a named target,
+`wheresat_request` obtains an opaque graph-port `reflog_snapshot` observation.
+The immutable `BoundaryRequest.target_observation` carries that value, or its
+read failure, to the collector. The collector delegates to
+`wheresat_target_observation`, which compares it before the target check and
+after the complete query, so ref movements between the individual checks cannot
+escape detection. Snapshot failures are retained for the derived source without
+vetoing stronger independent evidence. Tombstone refs retain their own identity
+and query-local consistency checks.
+
 `git_donkey.wheresat_report` is the presentation edge: it owns both renderers,
 JSON serialization, and shell quoting, and neither renderer reads anything.
 Exit-status and verdict tables (`EXIT_CODES`, `EXIT_USAGE`, `VERDICT_WORDS`,

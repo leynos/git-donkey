@@ -35,7 +35,7 @@ import typing as typ
 
 import pytest
 
-from git_donkey import stack_record_git, wheresat_request
+from git_donkey import stack_record_git, wheresat_records, wheresat_request
 from git_donkey.wheresat_checkout import GitWheresatCheckout
 from git_donkey.wheresat_errors import (
     DefaultBranchError,
@@ -99,6 +99,12 @@ class _Graph:
             # answers that the revision names no ref of its own.
             return
         raise WheresatGraphError(self.refusal)
+
+    @staticmethod
+    def reflog_snapshot(upstream_ref: str) -> str:
+        """Return an unchanged observation for the resolution-only ref double."""
+        del upstream_ref
+        return "unchanged"
 
     def symbolic_ref(self, name: str) -> str | None:
         """Return what the named symbolic ref points at, or ``None``."""
@@ -179,7 +185,7 @@ def _target(
     *,
     repos: _Repos,
     repo: Repo | None = None,
-) -> tuple[str, str | None]:
+) -> tuple[str, str | None, wheresat_records.RefObservation | None]:
     """Return what resolving ``request`` gives over a real repository."""
     resolved = repo if repo is not None else repos()
     return wheresat_request._target(
@@ -213,7 +219,7 @@ def test_a_target_git_cannot_be_asked_about_is_a_request_failure(
 def test_a_target_that_names_no_ref_is_still_a_target(repos: _Repos) -> None:
     """An object ID resolves to a commit with no reflog, and that is an answer."""
     repo = repos()
-    target, ref = _target(
+    target, ref, observation = _target(
         wheresat_request.ResolutionRequest(target="main"),
         _Graph(),
         repos=repos,
@@ -221,6 +227,7 @@ def test_a_target_that_names_no_ref_is_still_a_target(repos: _Repos) -> None:
     )
 
     assert target == _COMMIT, "the target is the commit its name resolved to"
+    assert observation is None, "an object ID has no ref observation"
     assert ref is None, "a name that is not a ref has no reflog to read"
 
 
@@ -261,11 +268,14 @@ def test_a_target_without_onto_uses_the_principal_remote(repos: _Repos) -> None:
     graph = _Graph(symbolic="refs/remotes/origin/main")
     repo = repos(remotes=("origin", "fork"))
 
-    target, ref = _target(
+    target, ref, observation = _target(
         wheresat_request.ResolutionRequest(), graph, repos=repos, repo=repo
     )
 
     assert target == _COMMIT, "the remote's default branch is resolved to a commit"
+    assert observation == wheresat_records.RefObservation("unchanged"), (
+        "the default target must retain its pre-resolution reflog observation"
+    )
     assert ref == "refs/remotes/origin/main", (
         "the target is read from the principal remote's default branch ref"
     )

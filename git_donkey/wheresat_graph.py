@@ -45,7 +45,12 @@ import typing as typ
 
 from git import GitCommandError, Repo
 
-from git_donkey import stack_record_git, wheresat_diffs, wheresat_objects
+from git_donkey import (
+    stack_record_git,
+    wheresat_diffs,
+    wheresat_fork_points,
+    wheresat_objects,
+)
 from git_donkey._constants import (
     GIT_ANSWERED_NO,
     GIT_ANSWERED_YES,
@@ -235,6 +240,29 @@ class GitWheresatGraph:
             raise WheresatGraphError(msg)
         return tuple(str(output).split())
 
+    def reflog_snapshot(self, upstream_ref: RefName) -> str:
+        """Return the ref's opaque reflog observation for consistency checks.
+
+        Parameters
+        ----------
+        upstream_ref : RefName
+            Ref identifying the reflog to observe.
+
+        Returns
+        -------
+        str
+            Adapter-owned snapshot, empty when no reflog exists.
+
+        Raises
+        ------
+        WheresatGraphError
+            If Git cannot read the reflog.
+
+        """
+        return wheresat_fork_points.reflog_snapshot(
+            self.repo, str(upstream_ref), offline=self.offline
+        )
+
     def fork_point(self, upstream_ref: RefName, head: str) -> str | None:
         """Return the reflog-derived fork point, or ``None`` when unavailable.
 
@@ -262,29 +290,12 @@ class GitWheresatGraph:
         ShallowHistoryError
             If the repository's history is shallow.
         WheresatGraphError
-            If Git cannot answer.
+            If the reflog changes, cannot be read, or Git cannot answer.
 
         """
-        upstream = str(upstream_ref)
-        question = f"cannot trust a fork point of {head} and {upstream}"
-        self._refuse_if_shallow(question)
-        status, output, stderr = self.repo.git.merge_base(
-            "--fork-point",
-            "--end-of-options",
-            upstream,
-            head,
-            with_extended_output=True,
-            with_exceptions=False,
-            env=self._git_env(),
+        return wheresat_fork_points.fork_point(
+            self.repo, upstream_ref, head, offline=self.offline
         )
-        self._refuse_if_shallow(question)
-        if status not in {GIT_ANSWERED_YES, GIT_ANSWERED_NO}:
-            reported = failure_line(stderr, status)
-            msg = f"cannot find the fork point of {head} and {upstream}: {reported}"
-            raise WheresatGraphError(msg)
-        if status == GIT_ANSWERED_NO:
-            return None
-        return str(output).strip()
 
     def ref_name(self, rev: str) -> RefName | None:
         """Return the ref identifier a revision names, or ``None`` when it names none.

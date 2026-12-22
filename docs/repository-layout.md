@@ -390,11 +390,12 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   `local_branch_ref()` and `remote_head_ref()`, so request resolution names no
   ref prefix. The two diff reads it delegates — the cumulative patch identifier
   and the per-path before-and-after states — are in `wheresat_diffs`. The
-  remote-tracking candidate search lives in `wheresat_remote_tracking`, which
-  is the only place that enumerates remote ref spellings. A worktree stopped
-  mid-rebase is left behind by its branch rather than holding it, so the port
-  reads both the worktree listing and the operation's own state directory
-  before naming the worktree a branch belongs to.
+  fork-point query is delegated to `wheresat_fork_points`. The remote-tracking
+  candidate search lives in `wheresat_remote_tracking`, which is the only place
+  that enumerates remote ref spellings. A worktree stopped mid-rebase is left
+  behind by its branch rather than holding it, so the port reads both the
+  worktree listing and the operation's own state directory before naming the
+  worktree a branch belongs to.
 - `git_donkey.wheresat_worktrees` is the other half of that port: it reads
   whether the worktree holding a branch is in a state a replay could be run in.
   It shares nothing with the history reader but the failure vocabulary, and is
@@ -603,7 +604,10 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   claim the ladder already refused — one unusable claim is reported once, where
   it was found. The parent head the gates ask about is the one `wheresat_heads`
   recovered. Each rung's outcome is returned on the collected evidence for the
-  orchestrator to record, not emitted here.
+  orchestrator to record, not emitted here. Named-target fork-point queries are
+  bracketed with resolve checks against the pinned target and comparisons with
+  its pre-resolution opaque reflog observation; tombstone refs retain their own
+  identity.
 - `git_donkey.wheresat_deep` is the content-comparison scan behind `--deep`,
   and the one rung that answers a question of its own rather than reading
   something recorded: has the work a child commit carries already landed on the
@@ -645,6 +649,14 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   refusal responses into the bounded error kinds observability records.
 - `git_donkey.wheresat_merges` (called by `wheresat_graph`) lists the merge
   commits in a range, which a default rebase would drop.
+- `git_donkey.wheresat_target_observation` is the collector's consistency
+  orchestration. It compares opaque pre-resolution observations around the
+  complete target check and fork-point query, through the graph port. It
+  imports no Git adapter and leaves tombstone identities independent.
+- `git_donkey.wheresat_fork_points` (called by `wheresat_graph`) reads the
+  upstream reflog around the fork-point query and refuses changed reflogs or
+  shallow history. Pure and domain-error modules must use the graph port and
+  must not import this Git adapter.
 - `git_donkey.wheresat_shallowness` (called by `wheresat_graph`) detects a
   shallow repository and builds the refusal that tells the user to deepen it.
 - `git_donkey.wheresat_diffs` (called by `wheresat_graph`) turns Git's diff

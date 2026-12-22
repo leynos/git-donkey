@@ -372,13 +372,25 @@ is not recovered. This is why fork-point output is a derived candidate
 requiring corroboration, never an answer, and why the preserved tip supplies
 one such candidate when it is the fork point the child actually used.
 
-Fork-point and merge-base evidence can describe different target states. The
-collector resolves the target commit for merge-base evidence when the request
-is resolved, while fork-point evidence reads a live ref and its reflog. A reset
-between the two reads can make those inputs refer to different target states.
-Whether that can produce an incorrect full assessment has not been established:
-it is an unverified assessment risk, not a proven incorrect verdict, tracked in
-[#214](https://github.com/leynos/git-donkey/issues/214).
+A reset after the merge-base read can leave a live reflog that corroborates the
+old merge base and establishes a boundary across two target states. For a
+named-target query, the collector compares the target with the resolved commit
+immediately before and after asking Git for the fork point. A mismatch or
+unreadable ref leaves this derived source unanswered. Tombstone queries skip
+these target observation checks and use the tombstone's own reflog checks. The
+original ref still selects the reflog. The Git adapter also compares the reflog
+commits, selectors and messages before and after the query. A common opaque
+observation is captured before target resolution and checked before and after
+the complete collection query. This covers the merge-base read and gaps between
+the target checks and the query-local reflog reads. A changed or unreadable
+reflog leaves this source unanswered, including a target that moves away and
+back through ordinary Git updates. An absent reflog supplies no fork-point
+candidate because identical empty snapshots cannot establish consistency.
+Independent evidence may still establish a boundary. If a changed or unreadable
+reflog prevents a decision, the result is `indeterminate` with exit status 3.
+When collection succeeds but the evidence does not corroborate a boundary, the
+result is `unresolved` with exit status 1. Independent edits that restore the
+exact reflog contents between observations remain outside this guarantee.
 
 Gate 8 infers supersession from ancestry rather than integration timing. A
 stack record stores no integration time, so the gate treats a parent's landed

@@ -1008,15 +1008,25 @@ cherry-pick, revert, or bisect is already in progress there. A worktree whose
 state cannot be read is warned about too, because a run that warned about
 nothing would be read as a run with nothing to warn about.
 
+A named-target query checks the selected ref for movement around the fork-point
+read. This is the explicit target ref or, when no target is given, the selected
+remote's default ref. If that ref moves or its reflog changes or is absent, it
+provides no fork-point corroboration. Independent evidence, such as an
+attestation, still counts. When the report identifies target movement, retry
+with a stable target. The checks cannot detect identical reflog contents
+restored between reads.
+
 The two honest limits documented under [`git plonk`](#git-plonk) still bound
 what a tombstone can carry here. A tombstone — primary or retained generation —
 preserves a deleted branch's tip but not its original reflog history; that tip
 can still supply the fork point when it is the commit the child forked from,
 but it need not be the birth boundary because the branch may have moved after
-the child was cut. And a branch deleted through plain Git leaves an anchor that
-names a base and no tip, so a run whose only record of the parent is that
-anchor has no parent head to judge and reports the checks that read one as not
-applicable rather than answering them.
+the child was cut. Tombstone queries skip target observation checks and use the
+tombstone's own reflog checks, so target movement during such a query does not
+necessarily make fork-point evidence unavailable. A branch deleted through
+plain Git leaves an anchor that names a base and no tip, so a run whose only
+record of the parent is that anchor has no parent head to judge and reports the
+checks that read one as not applicable rather than answering them.
 
 ## git donkey-template
 

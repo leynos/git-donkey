@@ -1,0 +1,310 @@
+# serializer version: 1
+# name: test_target_motion_during_fork_point_is_unanswered[move-and-return]
+  tuple(
+    '''
+      {
+        "schema": "git-wheresat/1",
+        "verdict": "indeterminate",
+        "exitCode": 3,
+        "error": null,
+        "child": {
+          "branch": "child",
+          "tip": "<OID>"
+        },
+        "target": "<OID>",
+        "parent": null,
+        "parentHead": null,
+        "landed": null,
+        "oldBase": null,
+        "durableRef": null,
+        "included": {
+          "commits": [],
+          "count": 0,
+          "withheld": 0,
+          "cutShort": false
+        },
+        "excluded": {
+          "commits": [],
+          "count": 0,
+          "withheld": 0,
+          "cutShort": false
+        },
+        "support": [],
+        "candidates": [
+          {
+            "commit": "<OID>",
+            "kind": "merge-base",
+            "tier": "derived",
+            "source": "merge base of the target and the child"
+          }
+        ],
+        "gates": [
+          {
+            "name": "parent-identity-matches",
+            "outcome": "indeterminate",
+            "detail": "the run did not set out to consult a parent pull request",
+            "applicable": false
+          },
+          {
+            "name": "parent-merged",
+            "outcome": "indeterminate",
+            "detail": "the run did not set out to consult a parent pull request",
+            "applicable": false
+          },
+          {
+            "name": "landed-reachable-from-target",
+            "outcome": "indeterminate",
+            "detail": "the run did not set out to consult a parent pull request",
+            "applicable": false
+          },
+          {
+            "name": "boundary-is-ancestor-of-child",
+            "outcome": "passed",
+            "detail": "<OID> is an ancestor of <OID>",
+            "applicable": true
+          },
+          {
+            "name": "replay-range-non-empty",
+            "outcome": "passed",
+            "detail": "the replay range <OID>..<OID> holds 2 commit(s)",
+            "applicable": true
+          },
+          {
+            "name": "parent-history-intact",
+            "outcome": "indeterminate",
+            "detail": "no parent head was recovered or sought",
+            "applicable": false
+          },
+          {
+            "name": "replay-range-excludes-landed-work",
+            "outcome": "indeterminate",
+            "detail": "no parent integration is in play",
+            "applicable": false
+          },
+          {
+            "name": "record-not-superseded",
+            "outcome": "indeterminate",
+            "detail": "the candidate is not a stack record",
+            "applicable": false
+          }
+        ],
+        "reasons": [
+          "cannot find the fork point of <OID> and refs/heads/main: reflog of refs/heads/main changed during fork-point collection",
+          "<OID> rests on one source of derived evidence, merge-base, which needs a source of another kind"
+        ],
+        "warnings": [],
+        "includedMerges": [],
+        "rebaseCommand": null,
+        "backupRef": null
+      }
+  
+    ''',
+    '',
+  )
+# ---
+# name: test_target_motion_during_fork_point_is_unanswered[move]
+  tuple(
+    '''
+      {
+        "schema": "git-wheresat/1",
+        "verdict": "indeterminate",
+        "exitCode": 3,
+        "error": null,
+        "child": {
+          "branch": "child",
+          "tip": "<OID>"
+        },
+        "target": "<OID>",
+        "parent": null,
+        "parentHead": null,
+        "landed": null,
+        "oldBase": null,
+        "durableRef": null,
+        "included": {
+          "commits": [],
+          "count": 0,
+          "withheld": 0,
+          "cutShort": false
+        },
+        "excluded": {
+          "commits": [],
+          "count": 0,
+          "withheld": 0,
+          "cutShort": false
+        },
+        "support": [],
+        "candidates": [
+          {
+            "commit": "<OID>",
+            "kind": "merge-base",
+            "tier": "derived",
+            "source": "merge base of the target and the child"
+          }
+        ],
+        "gates": [
+          {
+            "name": "parent-identity-matches",
+            "outcome": "indeterminate",
+            "detail": "the run did not set out to consult a parent pull request",
+            "applicable": false
+          },
+          {
+            "name": "parent-merged",
+            "outcome": "indeterminate",
+            "detail": "the run did not set out to consult a parent pull request",
+            "applicable": false
+          },
+          {
+            "name": "landed-reachable-from-target",
+            "outcome": "indeterminate",
+            "detail": "the run did not set out to consult a parent pull request",
+            "applicable": false
+          },
+          {
+            "name": "boundary-is-ancestor-of-child",
+            "outcome": "passed",
+            "detail": "<OID> is an ancestor of <OID>",
+            "applicable": true
+          },
+          {
+            "name": "replay-range-non-empty",
+            "outcome": "passed",
+            "detail": "the replay range <OID>..<OID> holds 2 commit(s)",
+            "applicable": true
+          },
+          {
+            "name": "parent-history-intact",
+            "outcome": "indeterminate",
+            "detail": "no parent head was recovered or sought",
+            "applicable": false
+          },
+          {
+            "name": "replay-range-excludes-landed-work",
+            "outcome": "indeterminate",
+            "detail": "no parent integration is in play",
+            "applicable": false
+          },
+          {
+            "name": "record-not-superseded",
+            "outcome": "indeterminate",
+            "detail": "the candidate is not a stack record",
+            "applicable": false
+          }
+        ],
+        "reasons": [
+          "cannot find the fork point of <OID> and refs/heads/main: reflog of refs/heads/main changed during fork-point collection",
+          "<OID> rests on one source of derived evidence, merge-base, which needs a source of another kind"
+        ],
+        "warnings": [],
+        "includedMerges": [],
+        "rebaseCommand": null,
+        "backupRef": null
+      }
+  
+    ''',
+    '',
+  )
+# ---
+# name: test_target_reset_cannot_supply_the_second_derived_source
+  tuple(
+    '''
+      {
+        "schema": "git-wheresat/1",
+        "verdict": "indeterminate",
+        "exitCode": 3,
+        "error": null,
+        "child": {
+          "branch": "child",
+          "tip": "<OID>"
+        },
+        "target": "<OID>",
+        "parent": null,
+        "parentHead": null,
+        "landed": null,
+        "oldBase": null,
+        "durableRef": null,
+        "included": {
+          "commits": [],
+          "count": 0,
+          "withheld": 0,
+          "cutShort": false
+        },
+        "excluded": {
+          "commits": [],
+          "count": 0,
+          "withheld": 0,
+          "cutShort": false
+        },
+        "support": [],
+        "candidates": [
+          {
+            "commit": "<OID>",
+            "kind": "merge-base",
+            "tier": "derived",
+            "source": "merge base of the target and the child"
+          }
+        ],
+        "gates": [
+          {
+            "name": "parent-identity-matches",
+            "outcome": "indeterminate",
+            "detail": "the run did not set out to consult a parent pull request",
+            "applicable": false
+          },
+          {
+            "name": "parent-merged",
+            "outcome": "indeterminate",
+            "detail": "the run did not set out to consult a parent pull request",
+            "applicable": false
+          },
+          {
+            "name": "landed-reachable-from-target",
+            "outcome": "indeterminate",
+            "detail": "the run did not set out to consult a parent pull request",
+            "applicable": false
+          },
+          {
+            "name": "boundary-is-ancestor-of-child",
+            "outcome": "passed",
+            "detail": "<OID> is an ancestor of <OID>",
+            "applicable": true
+          },
+          {
+            "name": "replay-range-non-empty",
+            "outcome": "passed",
+            "detail": "the replay range <OID>..<OID> holds 2 commit(s)",
+            "applicable": true
+          },
+          {
+            "name": "parent-history-intact",
+            "outcome": "indeterminate",
+            "detail": "no parent head was recovered or sought",
+            "applicable": false
+          },
+          {
+            "name": "replay-range-excludes-landed-work",
+            "outcome": "indeterminate",
+            "detail": "no parent integration is in play",
+            "applicable": false
+          },
+          {
+            "name": "record-not-superseded",
+            "outcome": "indeterminate",
+            "detail": "the candidate is not a stack record",
+            "applicable": false
+          }
+        ],
+        "reasons": [
+          "cannot find the fork point of <OID> and refs/heads/main: target reflog of refs/heads/main changed since target resolution",
+          "<OID> rests on one source of derived evidence, merge-base, which needs a source of another kind"
+        ],
+        "warnings": [],
+        "includedMerges": [],
+        "rebaseCommand": null,
+        "backupRef": null
+      }
+  
+    ''',
+    '',
+  )
+# ---

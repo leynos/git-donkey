@@ -11,7 +11,12 @@ options. A question the repository cannot answer is never quietly widened into
 a weaker one, which is why the target defaults to the branch the principal
 remote's own ``HEAD`` names rather than to a local guess.
 
-Nothing here reads evidence or writes anything, and no question is put twice:
+Target resolution also captures an opaque ref observation before reading its
+commit. That observation is carried into collection so a changed reflog cannot
+corroborate a merge base from another target state. A snapshot failure is
+retained for the derived source, while the other evidence remains assessable.
+
+Nothing here writes anything, and no question is put twice:
 :func:`resolve` asks each one once and hands the run the question every later
 phase reads, so the answer the gates weigh is the one the run set out to ask
 (:mod:`git_donkey.wheresat`). The request type lives here because it *is* what
@@ -117,7 +122,7 @@ def resolve(
 
     """
     branch, branch_ref = _branch(request, graph, checkout)
-    target, target_ref = _target(request, graph, checkout)
+    target, target_ref, observation = _target(request, graph, checkout)
     # The tip is read from the branch's own ref rather than from the bare name,
     # because a bare name is resolved by Git's precedence rules: a tag, or a
     # file, that happens to carry the branch's name would answer for it. The
@@ -127,6 +132,7 @@ def resolve(
             branch=branch,
             child_tip=object_id(graph, branch_ref, what=f"the branch {branch}"),
             target=target,
+            target_observation=observation,
             parent=_named_parent(request),
             deep=request.deep,
             heuristic_window=request.heuristic_window,
@@ -212,7 +218,7 @@ def _target(
     request: ResolutionRequest,
     graph: WheresatGraph,
     checkout: WheresatCheckout,
-) -> tuple[str, RefName | None]:
+) -> tuple[str, RefName | None, wheresat_records.RefObservation | None]:
     """Return the replay target and the ref it was read from, if any.
 
     A target named by the request is resolved as given. Without one the target
@@ -232,9 +238,9 @@ def _target(
 
     Returns
     -------
-    tuple[str, RefName | None]
-        The target as an immutable object ID, and the opaque ref identifier it
-        was resolved from when it was resolved from one. A fork-point question
+    tuple[str, RefName | None, RefObservation | None]
+        The target as an immutable object ID, the opaque ref identifier it was
+        resolved from, and that ref's pre-resolution observation. A fork-point question
         can only be asked about a ref, so a target that named none has no
         reflog to read.
 
@@ -247,14 +253,29 @@ def _target(
     """
     if request.target is not None:
         what = f"the target {request.target}"
+        ref = _ref_name(graph, request.target, what=what)
+        observation = _observe_target(graph, ref)
         target = object_id(graph, request.target, what=what)
-        return target, _ref_name(graph, request.target, what=what)
+        return target, ref, observation
     remote = (
         request.remote if request.remote is not None else _principal_remote(checkout)
     )
     ref = _default_branch_ref(remote, graph)
+    observation = _observe_target(graph, ref)
     target = object_id(graph, ref, what=f"the default branch of {remote!r}")
-    return target, ref
+    return target, ref, observation
+
+
+def _observe_target(
+    graph: WheresatGraph, ref: RefName | None
+) -> wheresat_records.RefObservation | None:
+    """Observe before resolution, retaining read failures for the evidence rung."""
+    if ref is None:
+        return None
+    try:
+        return wheresat_records.RefObservation(graph.reflog_snapshot(ref))
+    except WheresatGraphError as exc:
+        return wheresat_records.RefObservation(None, str(exc))
 
 
 def _principal_remote(checkout: WheresatCheckout) -> str:

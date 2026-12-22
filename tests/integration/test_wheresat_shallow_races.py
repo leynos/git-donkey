@@ -48,6 +48,7 @@ class _TogglingGit:
         self._inner = inner
         self._action = action
         self.rev_parse = inner.rev_parse
+        self.reflog = inner.reflog
 
     def rev_list(self, *args: object, **kwargs: object) -> object:
         """Run ``rev-list`` and then apply the graft change."""

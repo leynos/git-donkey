@@ -411,6 +411,23 @@ class ParentPullRequest:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class RefObservation:
+    """An opaque ref snapshot, or the retained reason it could not be read.
+
+    Parameters
+    ----------
+    snapshot : str | None
+        Adapter-owned observation, compared only for equality; ``None`` on failure.
+    failure : str | None, optional
+        Why the observation could not be obtained, reported by the evidence rung.
+
+    """
+
+    snapshot: str | None
+    failure: str | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class BoundaryRequest:
     """Everything the user asked for, resolved to immutable object IDs.
 
@@ -425,6 +442,11 @@ class BoundaryRequest:
     than a rung's, because it is what the user asked for and what the scan's
     cost is linear in, and it has no default: a construction site that forgot it
     would be a run that silently scanned someone else's idea of a window.
+
+    ``target_observation`` is the optional opaque pre-resolution ref snapshot.
+    The collector compares it for equality without interpreting its encoding.
+    A retained read failure belongs to the derived source and leaves stronger
+    independent evidence assessable.
     """
 
     branch: str
@@ -434,6 +456,7 @@ class BoundaryRequest:
     deep: bool
     heuristic_window: int
     offline: bool
+    target_observation: RefObservation | None = None
 
 
 class GitOperation(enum.StrEnum):
