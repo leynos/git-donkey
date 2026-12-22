@@ -290,7 +290,7 @@ class GitWheresatGraph:
         ShallowHistoryError
             If the repository's history is shallow.
         WheresatGraphError
-            If Git cannot answer.
+            If the reflog changes, cannot be read, or Git cannot answer.
 
         """
         return wheresat_fork_points.fork_point(

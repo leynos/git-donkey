@@ -378,8 +378,10 @@ the target checks and the query-local reflog reads. A changed or unreadable
 reflog leaves this source unanswered, including a target that moves away and
 back through ordinary Git updates. An absent reflog supplies no fork-point
 candidate because identical empty snapshots cannot establish consistency.
-Independent evidence may still establish a boundary; otherwise the
-uncorroborated candidate remains unresolved. Independent edits that restore the
+Independent evidence may still establish a boundary. If a changed or unreadable
+reflog prevents a decision, the result is `indeterminate` with exit status 3.
+When collection succeeds but the evidence does not corroborate a boundary, the
+result is `unresolved` with exit status 1. Independent edits that restore the
 exact reflog contents between observations remain outside this guarantee.
 
 Gate 8 infers supersession from ancestry rather than integration timing. A

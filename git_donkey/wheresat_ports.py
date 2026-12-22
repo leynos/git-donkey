@@ -110,7 +110,28 @@ class WheresatGraph(typ.Protocol):
         """
 
     def fork_point(self, upstream_ref: RefName, head: str) -> str | None:
-        """Return the reflog-derived fork point, or None when unavailable."""
+        """Find the fork point using a stable upstream reflog.
+
+        Parameters
+        ----------
+        upstream_ref : RefName
+            Ref whose reflog supplies the candidate.
+        head : str
+            Child commit whose fork point is sought.
+
+        Returns
+        -------
+        str | None
+            Fork-point commit, or ``None`` for an absent reflog or no match.
+
+        Raises
+        ------
+        ShallowHistoryError
+            If shallow history prevents a complete traversal.
+        WheresatGraphError
+            If the reflog changes, cannot be read, or Git cannot answer.
+
+        """
 
     def ref_name(self, rev: str) -> RefName | None:
         """Return the ref identifier a revision names, or None when it names none."""
