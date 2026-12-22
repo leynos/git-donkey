@@ -84,7 +84,7 @@ class _DelayedPublication:
                             _END if self.release.is_set() else _START
                         ),
                     )
-            except BaseException as exc:  # ruff: ignore[blind-except] - asserted by finish
+            except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - asserted by finish
                 self.errors.append(exc)
 
         self.thread = threading.Thread(target=refresh)

@@ -79,7 +79,7 @@ class _DelayedRefresh:
                         expected_record=old,
                         completion_clock=lambda: _END,
                     )
-            except BaseException as exc:  # ruff: ignore[blind-except] - surfaced by finish assertions
+            except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by finish assertions
                 self.errors.append(exc)
 
         self.thread = threading.Thread(target=refresh)
