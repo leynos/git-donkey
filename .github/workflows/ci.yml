@@ -65,7 +65,7 @@ jobs:
           # through uv, so that pin is the single source of truth.
           for tool in mbake pyscn; do uv tool install ${tool}; done
           # Pin Ruff so CI matches local runs; keep in sync with Makefile RUFF_VERSION.
-          uv tool install ruff==0.16.6
+          uv tool install ruff==0.17.8
 
       - name: Install mdtablefix
         # `make check-fmt` runs `mdtablefix --check --git`; 0.6.0 is the

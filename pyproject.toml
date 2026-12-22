@@ -51,7 +51,7 @@ dev = [
     "pytest",
     "PyYAML>=6.0.3,<7",
     "hypothesis>=6.168.3,<7",
-    "ruff==0.16.10",
+    "ruff==0.17.8",
     "pyright",
     "pytest-timeout",
     "pytest-xdist",
@@ -66,6 +66,7 @@ dev = [
 ]
 
 [tool.ruff]
+required-version = ">=0.17.7"
 line-length = 88
 preview = true
 
@@ -108,14 +109,14 @@ select = [
     "C90",
     "PLR",
     "modified-iterating-set",
-    "no-classmethod-decorator",
-    "no-staticmethod-decorator",
+    "non-decorator-classmethod",
+    "non-decorator-staticmethod",
     "too-many-locals",
     "too-many-boolean-expressions",
     "too-many-nested-blocks",
     "non-augmented-assignment",
     "literal-membership",
-    "no-self-use",
+    "unused-self",
     "unnecessary-lambda",
     "none-not-at-end-of-union",
     "class-with-mixed-type-vars",
@@ -124,15 +125,15 @@ select = [
     "property-without-return",
 ]
 extend-ignore = [
-    "incorrect-blank-line-before-class",  # Conflicts with D211; prefer enforcing no blank line before class docstring.
-    "multi-line-summary-second-line",  # Conflicts with D212; keep summary on the first line.
+    "incorrect-blank-line-before-class-docstring",  # Conflicts with D211; prefer enforcing no blank line before class docstring.
+    "multiline-docstring-summary-on-first-line",  # Conflicts with D212; keep summary on the first line.
     # Conflicts with this project's public-API convention. The rule wants
     # exceptions a function does not raise *directly* removed from its
     # docstring, but a propagated exception is still part of the caller-visible
     # contract: donkey.py and template_cmd.py both catch the ValueError that
     # templates.py propagates out of _get_repo_url. Under-documentation, the
     # dangerous direction, is still caught by DOC501.
-    "docstring-extraneous-exception",
+    "extraneous-docstring-exception",
 ]
 
 [tool.ruff.lint.per-file-ignores]

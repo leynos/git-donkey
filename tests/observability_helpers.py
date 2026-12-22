@@ -77,7 +77,7 @@ class RecordingRecorder(observability.Recorder):
         self.observations.append(observation)
 
     @contextlib.contextmanager
-    def span(self, operation: observability.Operation, /) -> cabc.Iterator[None]:
+    def span(self, operation: observability.Operation, /) -> cabc.Generator[None]:
         """Retain ``operation`` and the duration of the timed block."""
         started = time.perf_counter()
         try:
