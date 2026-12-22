@@ -611,6 +611,10 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   whole-tree comparison, then a cumulative-patch comparison for the child
   commits the first left unmatched — and the window it scans is bounded, so a
   scan the window cut short is a caveat rather than a complete answer.
+- `git_donkey.wheresat_ancestry` plans initial and refresh-order ancestry
+  questions from completed domain values. It deduplicates ordered pairs while
+  preserving evidence order, strongest candidate tiers and shared fault scope.
+  It performs no repository reads and leaves verdicts to the gates.
 - `git_donkey.wheresat_facts` asks every graph question the eight gates will
   read, before any gate runs. The gates are then a pure function of a
   `GraphFacts` value, which is what lets a property test hand the policy an
@@ -669,7 +673,7 @@ graph facts, the gates, the policy, and the two renderers are separate modules;
   never put. Gate 7 is evaluated through `wheresat_landed`.
 - `git_donkey.wheresat_ordering` owns the pure `integration_time_outcome()`
   comparison between a refresh interval and a forge integration instant. Both
-  `wheresat_gates` and the `wheresat_facts` ancestry-question planner use this
+  `wheresat_gates` and the `wheresat_ancestry` question planner use this
   decision, which assumes synchronized UTC clocks and leaves overlapping or
   same-second observations indeterminate.
 - `wheresat_record_refresh` coordinates admission and compare-and-swap writes.

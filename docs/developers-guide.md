@@ -1322,7 +1322,7 @@ status. Known incomplete publication attempts rollback, while cancellation
 after commit propagates without undoing the successful primary. Cancellation of
 the recovery probe leaves possible publication untouched.
 
-`wheresat_facts` uses the pure `integration_time_outcome()` from
+`wheresat_ancestry` uses the pure `integration_time_outcome()` from
 `wheresat_ordering` to decide whether an extra target ancestry question is
 needed. `wheresat_gates` uses the same decision to apply Gate 8. The comparison
 assumes synchronized clocks. A start without an upper bound cannot prove a
@@ -1384,14 +1384,18 @@ gates, incomplete takes precedence. Provider times rejected by a decoder are
 missing observations, never a new unbounded label. The error kinds describe
 diagnostic availability, not command status.
 
-The pure `_ordering_questions` planner reuses `integration_time_outcome` only
-to omit an irrelevant target-ancestry query. Completed initial answers are
-inputs, not mutable state; the planner performs no I/O and emits no verdict.
-The separate executor asks the questions, and Gate 8 uses the same decision to
-judge the assembled facts. The command's `evidence_collection` span covers all
-collection, including this optional query. Recovery and collection spans carry
-only fixed operation names and durations. No branch names, paths, commit
-identities, timestamps or exception messages become observation labels.
+The pure `wheresat_ancestry.ordering_questions` planner reuses
+`integration_time_outcome` only to omit an irrelevant target-ancestry query.
+Completed initial answers are inputs, not mutable state; the planner performs
+no I/O and emits no verdict. `initial_questions` plans candidate and shared
+ancestry pairs in evidence order, retaining strongest candidate tiers and
+untiered shared fault scope. Both planners accept domain values without port
+handles. The executor in `wheresat_facts` asks the questions, and Gate 8 uses
+the same decision to judge the assembled facts. The command's
+`evidence_collection` span covers all collection, including this optional
+query. Recovery and collection spans carry only fixed operation names and
+durations. No branch names, paths, commit identities, timestamps or exception
+messages become observation labels.
 
 ### Stack-record restoration results
 

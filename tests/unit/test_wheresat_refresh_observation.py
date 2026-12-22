@@ -15,7 +15,7 @@ import typing as typ
 import pytest
 
 from git_donkey import wheresat_collect, wheresat_observation, wheresat_records
-from git_donkey.wheresat_facts import _ordering_questions
+from git_donkey.wheresat_ancestry import ordering_questions
 from git_donkey.wheresat_gates import gate_results
 from git_donkey.wheresat_ordering import integration_time_uncertainty
 from tests.unit.test_wheresat_writes import _context
@@ -96,7 +96,7 @@ def test_pure_query_planner_reuses_chronology_only_to_select_questions(
     )
     answers = {(OLD_BASE, LANDED): wheresat_records.Ancestry.NOT_ANCESTOR}
     original = dict(answers)
-    questions = _ordering_questions(context, evidence, answers)
+    questions = ordering_questions(context.parent, evidence, answers)
     assert bool(questions) is (not before_refresh), (
         "chronology only controls target-query necessity"
     )

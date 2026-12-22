@@ -94,6 +94,7 @@ _PURE_MODULES: typ.Final = (
     "wheresat_deep",
     "wheresat_patches",
     "wheresat_facts",
+    "wheresat_ancestry",
     "wheresat_request",
     "wheresat_ports",
     "wheresat_payload",
