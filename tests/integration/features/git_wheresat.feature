@@ -43,6 +43,8 @@ Feature: Locate the replay boundary for a squash-merged parent
     Given the parent pull request was opened from a fork of the child repository
     When I run git wheresat, naming the parent pull request
     Then the pull request head is fetched from the fork rather than from origin
+    And the report cites pull request head ancestry as the establishing evidence
+    And the report omits the unordered birth record from its evidence
     And the report names the pull request head as the exclusive replay boundary
     And the command exits with status 0
 
@@ -58,3 +60,5 @@ Feature: Locate the replay boundary for a squash-merged parent
     When I run git wheresat, naming the parent pull request
     Then no branch, tag, remote-tracking ref, index entry, or tracked file changes
     And the only new refs are under the evidence namespace
+    And the report cites pull request head ancestry as the establishing evidence
+    And the report omits the unordered birth record from its evidence

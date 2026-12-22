@@ -421,6 +421,11 @@ Gate 8 compares typed instants and rounds down to whole seconds. It parses no
 stored timestamp spelling. Chronological outcomes state their synchronized
 clock assumption explicitly and remain an inference under that assumption.
 
+When a squash excludes the recorded boundary, a birth record alone cannot
+establish the order of integration. The report omits that record from its
+supporting evidence. A pull request head that independently establishes the
+same boundary still supports replay. This also applies to forked parents.
+
 The Git storage adapter decodes the evidence wire field through
 `git_donkey.stack_record_evidence` before constructing `RecordFields`. The
 domain receives the evidence kind, target, typed observations and explicit
@@ -450,7 +455,7 @@ earlier restoration step succeeds. If the marker cannot be published,
 configuration edits stop while preserving the attempted anchor restoration. An
 unrepaired pre-commit publication remains malformed.
 
-After commit there is no rollback. Ordinary completion-clock or annotation
+After commit, there is no rollback. Ordinary completion-clock or annotation
 failures preserve the successful primary and return an unconfirmed-metadata
 warning without changing the success status. A failed clock leaves start-only
 evidence; an annotation may have applied before its acknowledgement failed.
@@ -469,10 +474,11 @@ another observed state leaves publication unknown, so no rollback occurs.
 A confirmed commit after a reported Git error returns success with a static
 warning and retains the start-only record. An unknown error outcome raises
 `StackRecordPublicationUncertainError` and requires inspection before retrying.
-An original write `KeyboardInterrupt` propagates with a static note naming
-confirmed or unknown publication when the probe completes. Cancellation during
-the probe propagates directly and leaves its unknown outcome untouched. Probe
-and annotation diagnostics are never interpolated into warnings or those notes.
+A `KeyboardInterrupt` raised by the original write propagates with a static
+note naming confirmed or unknown publication when the probe completes.
+Cancellation during the probe propagates directly and leaves its unknown
+outcome untouched. Probe and annotation diagnostics are never interpolated into
+warnings or those notes.
 
 The recovery probe uses the writer's bound `read` method, which discards cached
 configuration listings on entry and exit. Substituted readers retain this

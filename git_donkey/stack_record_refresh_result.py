@@ -42,28 +42,24 @@ def finish_publication(
         Original write or recovery cancellation with any required static note.
 
     """
-    match outcome:
-        case stack_record_publication.CommittedPublication():
-            return (
-                stack_record_ports.RefreshWarning.PUBLICATION_RECOVERED
-                if outcome.failure is not None
-                else None
-            )
-        case stack_record_publication.UnknownPublication():
-            message = stack_record_refresh_messages.unverified_text()
-            raise stack_record_ports.StackRecordPublicationUncertainError(
-                message
-            ) from outcome.failure
-        case stack_record_publication.IncompletePublication():
-            return raise_original_failure(
-                outcome.failure, restoration=outcome.restoration
-            )
-        case stack_record_publication.InterruptedPublication():
-            return raise_original_failure(
-                outcome.failure,
-                restoration=outcome.restoration,
-                publication_state=outcome.state,
-            )
+    if isinstance(outcome, stack_record_publication.UnknownPublication):
+        message = stack_record_refresh_messages.unverified_text()
+        raise stack_record_ports.StackRecordPublicationUncertainError(
+            message
+        ) from outcome.failure
+    if isinstance(outcome, stack_record_publication.IncompletePublication):
+        raise_original_failure(outcome.failure, restoration=outcome.restoration)
+    if isinstance(outcome, stack_record_publication.InterruptedPublication):
+        raise_original_failure(
+            outcome.failure,
+            restoration=outcome.restoration,
+            publication_state=outcome.state,
+        )
+    return (
+        stack_record_ports.RefreshWarning.PUBLICATION_RECOVERED
+        if outcome.failure is not None
+        else None
+    )
 
 
 def raise_original_failure(

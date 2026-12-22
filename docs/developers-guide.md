@@ -1347,10 +1347,11 @@ carry the original failure and any explicit `RestorationState` without changing
 an exception. `PublicationState` describes a completed probe; an interrupted
 probe has no invented state. `stack_record_refresh_result` owns the caller's
 raise-or-warning decision. `stack_record_refresh_messages` only renders text.
-`refresh_record` appends rendered guidance to the existing warnings tuple. The
-return type permits existing writer implementations that return `None`.
-Warnings include no exception details and never assert that an unconfirmed
-annotation is absent.
+The `StackRecordRefresher.refresh` port returns `RefreshWarning | None`.
+`refresh_record` returns a tuple of warning strings. It appends rendered
+guidance when present and keeps the existing warnings when the writer returns
+`None`. Warnings include no exception details and never assert that an
+unconfirmed annotation is absent.
 
 The command composition root binds `utc_clock.utc_now` when the public clock
 dependency is omitted. `_PortFactories.clock` and the transaction's completion

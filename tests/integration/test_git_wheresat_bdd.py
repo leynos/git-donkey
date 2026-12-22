@@ -574,6 +574,12 @@ def evidence_is_the_pull_request_head(scenario: WheresatJourney) -> None:
     )
 
 
+@then("the report omits the unordered birth record from its evidence")
+def unordered_birth_record_is_omitted(scenario: WheresatJourney) -> None:
+    """Exclude birth evidence when the squash leaves its timing unknown."""
+    _require_rows(_reported(scenario), "attested", "stack-record-birth", count=0)
+
+
 @then("the report names the parent-history-intact gate as the reason")
 def parent_history_gate_failed(scenario: WheresatJourney) -> None:
     """Check the report fails the gate that asks whether the parent's history survived.
