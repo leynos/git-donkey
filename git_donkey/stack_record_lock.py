@@ -47,7 +47,7 @@ class RecordLockError(RuntimeError):
 
 
 @contextlib.contextmanager
-def record_lock(repo: Repo) -> cabc.Iterator[None]:
+def record_lock(repo: Repo) -> cabc.Generator[None]:
     """Hold one exclusive lock over the record's artefacts for one mutation.
 
     Parameters

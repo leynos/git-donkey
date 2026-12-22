@@ -266,7 +266,7 @@ class LoggingRecorder:
         )
 
     @contextlib.contextmanager
-    def span(self, operation: Operation, /) -> cabc.Iterator[None]:
+    def span(self, operation: Operation, /) -> cabc.Generator[None]:
         """Log ``operation`` and its duration once the timed block finishes."""
         started = time.perf_counter()
         try:

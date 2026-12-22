@@ -243,7 +243,7 @@ def test_write_ports(task: Task) -> None:
     moves: list[tuple[Path, Path]] = []
 
     @contextlib.contextmanager
-    def lock(root: Path) -> cabc.Iterator[int]:
+    def lock(root: Path) -> cabc.Generator[int]:
         """Record the scope of each transaction."""
         locks.append(root)
         with locked(root) as fd:

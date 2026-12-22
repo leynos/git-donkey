@@ -86,7 +86,7 @@ def test_a_lock_held_in_one_checkout_blocks_a_writer_in_another(
         try:
             with stack_record_lock.record_lock(linked):
                 acquired.set()
-        except BaseException as exc:  # ruff: ignore[blind-except] - surfaced below
+        except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced below
             errors.append(exc)
 
     with stack_record_lock.record_lock(repo):

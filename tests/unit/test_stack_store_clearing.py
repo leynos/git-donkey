@@ -448,7 +448,7 @@ def test_a_prune_keeps_a_repeated_tip_rewritten_during_the_prune(
         try:
             store.preserve_tip(CHILD, other)
             store.preserve_tip(CHILD, base)
-        except BaseException as exc:  # ruff: ignore[blind-except] - surfaced by assertions
+        except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by assertions
             errors.append(exc)
         finally:
             rewritten.set()

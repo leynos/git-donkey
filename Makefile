@@ -11,7 +11,7 @@ MDTABLEFIX_RULES = --wrap --renumber --breaks --ellipsis --fences
 # Pin Ruff so local and CI runs agree; keep in sync with the ruff== dev
 # dependency in pyproject.toml and .github/workflows/ci.yml. Invoking it through
 # uv means the pinned version is used regardless of what is on PATH.
-RUFF_VERSION ?= 0.16.6
+RUFF_VERSION ?= 0.17.8
 RUFF ?= $(UV_ENV) uv tool run ruff@$(RUFF_VERSION)
 # Pin ty likewise. This is the sole ty version declaration: CI runs
 # `make typecheck` and installs no separate ty. Diagnostics differ between ty

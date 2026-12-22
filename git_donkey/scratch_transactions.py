@@ -185,7 +185,7 @@ def _prepare(root_fd: int, category: Category) -> None:
 
 
 @contextmanager
-def _directory(parent_fd: int, name: str) -> cabc.Iterator[int]:
+def _directory(parent_fd: int, name: str) -> cabc.Generator[int]:
     """Hold the selected directory independently of later path substitutions."""
     fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
     try:
@@ -252,7 +252,7 @@ def _move_item(runtime: Runtime, item: int, source: Path, target: Path) -> None:
 @contextmanager
 def _promotion(
     runtime: Runtime, item: int, source: Path, moved: Path
-) -> cabc.Iterator[None]:
+) -> cabc.Generator[None]:
     """Apply the same identity checks to promotion and rollback."""
     _move_item(runtime, item, source, moved)
     try:

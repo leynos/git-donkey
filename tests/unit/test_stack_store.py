@@ -211,7 +211,7 @@ def test_a_refresh_waits_for_the_record_lock(tmp_path: Path) -> None:
         """Refresh from a second thread, recording any failure and the finish."""
         try:
             make_writer(repo).refresh(make_record(CHILD, moved), expected_old=base)
-        except BaseException as exc:  # ruff: ignore[blind-except] - surfaced by the assertions
+        except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by the assertions
             errors.append(exc)
         finally:
             finished.set()
@@ -253,7 +253,7 @@ def test_a_preserve_tip_waits_for_the_record_lock(tmp_path: Path) -> None:
         """Preserve a tip from a second thread, recording the finish."""
         try:
             store.preserve_tip(CHILD, other)
-        except BaseException as exc:  # ruff: ignore[blind-except] - surfaced by assertions
+        except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by assertions
             errors.append(exc)
         finally:
             finished.set()

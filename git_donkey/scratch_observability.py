@@ -26,7 +26,7 @@ _LOGGER = logging.getLogger(__name__)
 @contextlib.contextmanager
 def _transaction(
     recorder: observability.Recorder, operation: observability.Operation
-) -> cabc.Iterator[None]:
+) -> cabc.Generator[None]:
     """Record only a bounded outcome and operation duration."""
     with recorder.span(operation):
         try:
