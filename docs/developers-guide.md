@@ -534,6 +534,34 @@ transport's `open_github_session()` accepts an injectable token source, with
 the default reading the environment and credential cache, so transport tests
 supply a token directly without mutating the environment.
 
+## Gate 7 restoration comparisons
+
+Gate 7 distinguishes a temporary edit followed by restoration from replayed
+parent work. For each prefix within the heuristic window, compare the
+cumulative patch and track each landed path separately until it returns to its
+landed state. The tree comparison first retains a whole-tree match when the
+boundary tree differs from the landing; that branch needs no restoration
+clearance. Path tracking runs for the other restoration comparisons. A reset or
+several intermediate states can indicate reapplication even if unrelated child
+edits prevent a whole-tree match. Missing evidence leaves the comparison
+unanswered. The prefix clause also checks replay safety independently. See the
+[module boundaries](repository-layout.md#git-wheresat-module-boundaries) for
+the division between graph reads and pure comparisons.
+
+Within one run, `_ReplayEvidence` groups the ranges, landing changes, ancestry
+answers and prefix changes. Those answers travel together because each range
+key, ancestry result and bounded prefix list must describe the same resolved
+child tip. The record carries values rather than services. `_TreeComparison`
+holds only the graph port, child tip and shared caches. Its matching-change,
+inherited-content and repeated-content methods preserve explicit results and
+faults while separating their decisions. An absent path-only scan is delegated
+to the independent prefix clause, which returns indeterminate for unscanned
+ranges; an empty tree-match result alone cannot clear Gate 7. Each distinct
+matching commit costs at most one extra first-parent diff. The cache retains
+the decision or fault for the rest of the run. See
+[Gate 7 in the boundary recovery design](squash-restack-boundary-recovery.md#gates)
+for the refusal criteria.
+
 ## Shared stack-record internal API
 
 `git donkey`, `git plonk` and `git wheresat` share one versioned record of a

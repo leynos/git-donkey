@@ -670,23 +670,15 @@ def test_a_linear_child_range_is_cleared_by_the_prefix_clause(tmp_path: Path) ->
     assert gate.outcome is GateOutcome.PASSED, gate
 
 
-def test_a_change_and_restore_range_is_refused_by_the_tree_clause(
+def test_restoring_inherited_content_does_not_repeat_the_landing(
     tmp_path: Path,
 ) -> None:
-    """A range that restores the landed content is refused by the tree clause.
-
-    The child edits the parent's file, restores it, and then commits its own
-    work. The restoring commit's tree is the landed tree, so the tree clause
-    names it; the prefix clause's path comparison reads the first prefix as
-    building on the landed content and the later prefixes as touching only
-    child paths, so it passes. The prefix scan still records one patch and one
-    path-change mapping per prefix length.
-    """
+    """A temporary edit followed by restoration leaves only the child's work."""
     shape = _squashed_parent(tmp_path)
     git_repo_helpers.commit_file(
         shape.repo, shape.root / _PARENT_FILE, "changed", "Change the parent work"
     )
-    restoring = git_repo_helpers.commit_file(
+    git_repo_helpers.commit_file(
         shape.repo, shape.root / _PARENT_FILE, _PARENT_WORK, "Re-apply the parent work"
     )
     tip = git_repo_helpers.commit_file(
@@ -707,26 +699,15 @@ def test_a_change_and_restore_range_is_refused_by_the_tree_clause(
     assert suffix.outcome is GateOutcome.PASSED, suffix
     assert patch.outcome is GateOutcome.PASSED, patch
     assert prefix.outcome is GateOutcome.PASSED, prefix
-    assert tree.outcome is GateOutcome.FAILED, tree
-    assert restoring in tree.detail or restoring[:7] in tree.detail, tree.detail
-    assert gate.outcome is GateOutcome.FAILED, gate
-    assert gate.detail == tree.detail, (
-        "the tree clause is the one that refuses the change-and-restore range"
-    )
+    assert tree.outcome is GateOutcome.PASSED, tree
+    assert gate.outcome is GateOutcome.PASSED, gate
 
 
-def test_a_range_names_the_commit_applying_the_landed_content(tmp_path: Path) -> None:
-    """The range names the commit that applies it, and not the no-op above it.
-
-    The child edits the file the landing carried and then puts it back, so the
-    range holds one commit that reaches the landed content by applying a
-    change, and one above it that applies nothing. Only the first is a second
-    application of that content, so only the first is named.
-    """
+def test_reapplying_the_exact_landed_change_still_fails(tmp_path: Path) -> None:
+    """Deleting the inherited file and repeating the original addition is unsafe."""
     shape = _squashed_parent(tmp_path)
-    git_repo_helpers.commit_file(
-        shape.repo, shape.root / _PARENT_FILE, _CHILD_EDIT, "Change the parent's file"
-    )
+    shape.repo.git.rm(_PARENT_FILE)
+    shape.repo.git.commit("-m", "Remove the parent's file")
     restored = git_repo_helpers.commit_file(
         shape.repo,
         shape.root / _PARENT_FILE,
@@ -740,3 +721,34 @@ def test_a_range_names_the_commit_applying_the_landed_content(tmp_path: Path) ->
     assert facts.landed_twins[range_key(shape.boundary, nothing)] == (restored,), (
         "the commit applying the landed content is named, and the no-op is not"
     )
+    assert _gate_seven(shape, nothing, facts).outcome is GateOutcome.FAILED, facts
+
+
+def test_unknown_boundary_tree_cannot_clear_a_restoration(tmp_path: Path) -> None:
+    """A failed comparison leaves the tree question unanswered."""
+    shape = _squashed_parent(tmp_path)
+
+    class MissingTree(wheresat_graph.GitWheresatGraph):
+        """Refuse the candidate tree while answering the remaining questions."""
+
+        def tree_of(self, rev: str) -> str:
+            """Simulate a missing tree at the replay boundary."""
+            if rev == shape.boundary:
+                message = "boundary tree unavailable"
+                raise WheresatGraphError(message)
+            return super().tree_of(rev)
+
+    git_repo_helpers.commit_file(
+        shape.repo, shape.root / _PARENT_FILE, _CHILD_EDIT, "Temporary edit"
+    )
+    tip = git_repo_helpers.commit_file(
+        shape.repo, shape.root / _PARENT_FILE, _PARENT_WORK, "Restore"
+    )
+    failing = dataclasses.replace(shape, graph=MissingTree(shape.repo))
+    collected = _collected(failing, candidate=shape.boundary, child_tip=tip)
+    facts = collected.facts
+    assert range_key(shape.boundary, tip) not in facts.landed_twins, facts
+    assert any(
+        "boundary tree unavailable" in _fault_text(one) for one in collected.faults
+    ), collected
+    assert _gate_seven(shape, tip, facts).outcome is not GateOutcome.PASSED, facts

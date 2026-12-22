@@ -478,7 +478,8 @@ class GraphFacts:
     a question never put to Git is not a negative answer.
 
     ``landed_twins`` is keyed the same way the replay ranges are, and names the
-    commits in that range carrying the tree the landed commit carries. It is
+    commits carrying landed content or ambiguously rebuilding a landed path.
+    A whole-tree match and a path return can both name such a commit. It is
     the fact that survives a parent being rewritten: a rebase or an amend
     changes which commits hold the parent's work, and the merge that follows
     still lands that work as one commit, so the content says what the commit

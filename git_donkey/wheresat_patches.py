@@ -320,3 +320,57 @@ def _prefix_commits(
     if fault is not None:
         return None, fault
     return tuple(answer or ()), None
+
+
+def _ambiguous_matches(
+    commits: tuple[str, ...],
+    prefixes: tuple[cabc.Mapping[str, PathChange], ...],
+    landing: cabc.Mapping[str, PathChange],
+) -> tuple[str, ...]:
+    """Find ambiguous returns to landed path states independently of whole trees."""
+    states: dict[str, set[tuple[str, str] | None]] = {}
+    found: list[str] = []
+    for commit, changes in zip(commits, prefixes, strict=True):
+        _record_intermediate_states(states, changes, landing)
+        if _returned_landed_paths(states, changes, landing):
+            found.append(commit)
+    return tuple(found)
+
+
+def _returned_landed_paths(
+    states: dict[str, set[tuple[str, str] | None]],
+    changes: cabc.Mapping[str, PathChange],
+    landing: cabc.Mapping[str, PathChange],
+) -> bool:
+    """Close each path interval as soon as its landed state is restored."""
+    returned = {
+        path: states.pop(path)
+        for path in tuple(states)
+        if path not in changes or changes[path].after == landing[path].after
+    }
+    return _ambiguous_restoration(returned, landing)
+
+
+def _record_intermediate_states(
+    states: dict[str, set[tuple[str, str] | None]],
+    changes: cabc.Mapping[str, PathChange],
+    landing: cabc.Mapping[str, PathChange],
+) -> None:
+    """Keep distinct deviations on inherited paths until each path is restored."""
+    for path in changes.keys() & landing.keys():
+        state = changes[path].after
+        if changes[path].before != landing[path].after:
+            continue
+        if state != landing[path].after:
+            states.setdefault(path, set()).add(state)
+
+
+def _ambiguous_restoration(
+    states: cabc.Mapping[str, set[tuple[str, str] | None]],
+    landing: cabc.Mapping[str, PathChange],
+) -> bool:
+    """Detect a reset or several states that cannot prove a simple child edit."""
+    return any(
+        len(observed) > 1 or landing[path].before in observed
+        for path, observed in states.items()
+    )

@@ -986,6 +986,15 @@ identity). Only attested and derived evidence can establish a boundary;
 inferred evidence is reported but never decides. `--explain` shows the tier of
 each line of evidence and the eight named checks.
 
+Gate 7 checks for repeated work. Restoring content already present at the
+boundary after a temporary edit does not by itself count as repeating the
+parent's work. Recreating landed content after returning a path to its
+pre-integration state, including across several commits, still blocks replay.
+Several different intermediate versions on a landed path also leave the
+restoration uncertain and conservatively refused. Separate temporary edits,
+each followed by restoration, remain permitted. Adding or editing unrelated
+files before or between these changes does not hide a repeated landed path.
+
 Warnings change neither the verdict nor the exit status. The run warns when the
 worktree holding the branch has uncommitted changes, and when a rebase, merge,
 cherry-pick, revert, or bisect is already in progress there. A worktree whose

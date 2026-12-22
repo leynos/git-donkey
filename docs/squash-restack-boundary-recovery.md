@@ -183,34 +183,42 @@ boundary under evaluation.
 7. **`replay-range-excludes-landed-work`** — four checks, of which the gate
    reports the worst answer. No commit in `C..child_tip` is reachable from
    `PARENT_HEAD`; the cumulative patch identifier of the range differs from the
-   patch identifier of `LANDED`; no commit in the range both carries the tree
-   `LANDED` carries and changes its own parent, because a commit that changes
-   nothing replays nothing — an empty commit above the boundary can sit at
-   `LANDED`'s tree without re-applying any of its work; and each _prefix_ of
-   the range is compared with the landing. The tree check is what answers a
-   parent rewritten before it was merged: the rewrite leaves the parent's old
-   commits reached by nothing, while the landed content survives in the range
-   the child would replay. That tree check is conservative: a child commit that
-   makes a temporary change and then restores the boundary's existing content
-   changes its first parent's tree and ends at `LANDED`'s tree, so the check
-   refuses it even though it re-applies none of the landed work. It does not
-   attempt to distinguish restoration from reapplication, preferring a refusal
-   to an unsupported clearance. The prefix check answers a range that inherits
-   the old parent's work beside its own — say an inherited `a` beside a child
-   `c` — which matches none of the whole-range signatures even while the replay
-   would re-apply `a`: the rewritten parent head reaches none of the range, the
-   range's patch is `a` plus `c` rather than `a`, and no commit carries the
-   landed tree `a` plus `b`. A prefix whose cumulative patch identifier equals
-   the landing's fails the gate. A patch identifier alone does not catch a
-   single prefix commit that combines landed work `a` with child work `c`,
-   because the combined patch identifier differs from `a`; each prefix's
-   per-path before-and-after states (mode and blob, from Git's raw diff) are
-   therefore compared with the landing's changes. A prefix that makes the
-   landing's exact change to a path fails the clause; a prefix that overlaps a
-   landed path in any other way makes the clause `INDETERMINATE` unless it
-   starts from the state the landing produced, because the evidence cannot
-   establish that the range is safe; a prefix touching only disjoint paths
-   passes. The prefix check is bounded by the run's `--heuristic-window`,
+   patch identifier of `LANDED`; the tree check looks for changes reaching the
+   landed tree, and each _prefix_ of the range is compared with the landing.
+   Empty commits apply nothing. A changed commit reaching the landed tree is
+   evidence of reapplication even after a parent rewrite, unless the boundary
+   already held that tree. In that case the collector compares the commit's
+   first-parent path changes with the landing. Repeating an exact
+   before-and-after change on any landed path still fails. A temporary edit
+   followed by restoration alone does not. The collector also reuses the
+   bounded prefix path states independently of whole-tree matches. Each landed
+   path is checked whenever it returns to its landed state, so unrelated child
+   files cannot hide a split reapplication. The pure comparison in
+   `wheresat_patches` consumes the existing scan from `wheresat_facts` and
+   retains ambiguous matches. A simple restoration visits at most one distinct
+   changed state per landed path. Returning to the path's pre-integration
+   state, or visiting several intermediate states on that path, can rebuild
+   landed work and remains conservatively refused. Separate simple
+   edit-and-restore intervals remain permitted. Unrelated paths do not count
+   toward this comparison. Missing prefix evidence leaves that restoration
+   comparison unanswered. A missing tree or diff leaves the comparison
+   unanswered. The collector reads at most one additional diff per distinct
+   matching change, shared across ranges. The prefix check answers a range that
+   inherits the old parent's work beside its own — say an inherited `a` beside
+   a child `c` — which matches none of the whole-range signatures even while
+   the replay would re-apply `a`: the rewritten parent head reaches none of the
+   range, the range's patch is `a` plus `c` rather than `a`, and no commit
+   carries the landed tree `a` plus `b`. A prefix whose cumulative patch
+   identifier equals the landing's fails the gate. A patch identifier alone
+   does not catch a single prefix commit that combines landed work `a` with
+   child work `c`, because the combined patch identifier differs from `a`; each
+   prefix's per-path before-and-after states (mode and blob, from Git's raw
+   diff) are therefore compared with the landing's changes. A prefix that makes
+   the landing's exact change to a path fails the clause; a prefix that
+   overlaps a landed path in any other way makes the clause `INDETERMINATE`
+   unless it starts from the state the landing produced, because the evidence
+   cannot establish that the range is safe; a prefix touching only disjoint
+   paths passes. The prefix check is bounded by the run's `--heuristic-window`,
    because it costs a diff, a patch identifier and a raw diff per position: a
    range longer than the window is not scanned, and the prefix clause answers
    `INDETERMINATE` with the unavailable-prefix diagnostic, without naming the
@@ -389,10 +397,7 @@ states rather than treating a non-matching patch identifier as proof of safety:
 a prefix that re-applies landed work beside child work has a different patch
 identifier and is refused by path comparison, and a prefix that touches a
 landed path in a way the evidence cannot relate to the landing's change is left
-indeterminate rather than cleared. Gate 7's tree check is likewise
-conservative: a child commit that restores the boundary's existing content is
-refused for reaching the landed tree even though it re-applies none of the
-landed work.
+indeterminate rather than cleared.
 
 ## Verification contract
 
