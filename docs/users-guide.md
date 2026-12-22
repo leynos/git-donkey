@@ -936,9 +936,12 @@ Options:
   record the user did not read — and must not be given when it does not,
   because re-creating a collected anchor replaces nothing. Git performs the
   same comparison again at the write, so an anchor that moves in between is
-  refused rather than overwritten. A concurrent change to the record's
-  configuration also stops the refresh, even if the anchor stays put. Read the
-  updated record before retrying.
+  refused rather than overwritten. When writers use the shared mutation lock, a
+  change to the observed record also stops the refresh, even if the anchor
+  stays put. Direct configuration edits bypass the lock. A refresh can
+  overwrite such an edit after the comparison. Before retrying, inspect the
+  full stored values, including the parent. For a branch named `topic`, run
+  `git config --local --get-regexp '^branch\.topic\.stack'`.
 
 Refresh a record when its anchor ref has been collected — the configuration
 still names the boundary, and the refresh writes the ref back — or when the

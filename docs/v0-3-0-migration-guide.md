@@ -55,11 +55,15 @@ Linux procfs, including readable `mountinfo`.
 
 ## `git wheresat --record` refreshes
 
-When refreshing an existing stack record, `--record --expected-old` now also
-refuses the refresh if the record's configuration changed since it was read,
-even when the anchor ref has not moved. Re-read the record with `git wheresat`
-before retrying. Scripts that relied on the earlier acceptance must handle this
-refusal.
+For writers using the shared mutation lock, `--record --expected-old` now
+refuses a refresh if the observed record changed, even when the anchor ref has
+not moved. Direct configuration edits bypass the lock and can be overwritten
+after the comparison. Scripts must handle this refusal.
+
+Before retrying, inspect the full stored values, including the parent. For a
+branch named `topic`, run
+`git config --local --get-regexp '^branch\.topic\.stack'`. For another branch,
+replace `topic` with its name, escaping any regular expression metacharacters.
 
 Python callers of `StackRecordRefresher.refresh` and
 `GitStackRecordWriter.refresh` must pass the complete record observed before
