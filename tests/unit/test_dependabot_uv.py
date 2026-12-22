@@ -56,8 +56,8 @@ def test_uv_separates_release_pins_from_project_lock() -> None:
     )
 
 
-def test_uv_locks_the_build_requirements() -> None:
-    """Every build requirement must participate in uv's lock resolution."""
+def test_build_group_matches_the_build_requirements() -> None:
+    """The group and build system must declare the same requirements."""
     project = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     required = {Requirement(entry) for entry in project["build-system"]["requires"]}
     group = project["dependency-groups"].get("build", [])

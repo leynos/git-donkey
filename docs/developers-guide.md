@@ -180,7 +180,9 @@ it whenever those requirements change.
 Keep the non-default `build` dependency group in sync with
 `[build-system] requires`. The group gives Dependabot a `uv.lock` entry for
 each build tool without installing those tools as runtime dependencies. Use
-lower-case distribution names because the updater matches them by case.
+lower-case distribution names because the updater matches them by case. Run
+`uv lock` after changing the group. The integration tests reject a lock that no
+longer matches `pyproject.toml`.
 
 The uv job excludes the generated `build-constraints.txt` to keep release pins
 separate from project dependency resolution. When reviewing a build tool
