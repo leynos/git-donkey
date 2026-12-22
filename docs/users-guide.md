@@ -940,8 +940,8 @@ Options:
   change to the observed record also stops the refresh, even if the anchor
   stays put. Direct configuration edits bypass the lock. A refresh can
   overwrite such an edit after the comparison. Before retrying, inspect the
-  full stored values, including the parent. For a branch named `topic`, run
-  `git config --local --get-regexp '^branch\.topic\.stack'`.
+  [four stored configuration values](v0-3-0-migration-guide.md#inspect-a-stack-record),
+  including the parent. The anchor ref is separate.
 
 Refresh a record when its anchor ref has been collected — the configuration
 still names the boundary, and the refresh writes the ref back — or when the
