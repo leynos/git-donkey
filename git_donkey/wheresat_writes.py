@@ -12,10 +12,12 @@ its write is actually needed.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import typing as typ
 
 from git_donkey.wheresat_boundary_retention import retain_boundary
-from git_donkey.wheresat_record_refresh import refresh_record
+from git_donkey.wheresat_errors import WheresatUsageError
+from git_donkey.wheresat_record_refresh import RefreshWriter, refresh_record
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -40,12 +42,15 @@ class WheresatWrites:
     records_factory : collections.abc.Callable[[], StackRecordRefresher]
         Builds the record writer a refresh needs. It is invoked only when a
         record is actually written.
+    clock : collections.abc.Callable[[], datetime.datetime]
+        Required UTC observation port bound once by command composition.
 
     """
 
     context: wheresat_collect.CollectionContext
     writer_factory: cabc.Callable[[], WheresatRefWriter]
     records_factory: cabc.Callable[[], stack_record_ports.StackRecordRefresher]
+    clock: cabc.Callable[[], dt.datetime]
 
     def record(
         self,
@@ -60,8 +65,11 @@ class WheresatWrites:
         return refresh_record(
             assessment,
             expected=expected,
-            context=self.context,
-            records_factory=self.records_factory,
+            context=dataclasses.replace(
+                self.context,
+                refresh_time=_observation_time(self.clock),
+            ),
+            writer=RefreshWriter(self.records_factory, self.clock),
         )
 
     def retain(
@@ -74,3 +82,14 @@ class WheresatWrites:
             context=self.context,
             writer_factory=self.writer_factory,
         )
+
+
+def _observation_time(
+    clock: cabc.Callable[[], dt.datetime],
+) -> dt.datetime:
+    """Reject non-UTC clocks before constructing a record for the writer."""
+    observed = clock()
+    if observed.utcoffset() != dt.timedelta(0):
+        message = "the refresh clock must return an aware UTC observation"
+        raise WheresatUsageError(message)
+    return observed

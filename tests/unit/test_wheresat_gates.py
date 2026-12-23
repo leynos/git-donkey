@@ -20,21 +20,24 @@ candidates they judged, are pinned in ``test_wheresat_policy``.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import typing as typ
 
 import pytest
 
-from git_donkey.wheresat_gates import ancestry_outcome, short_commit
+from git_donkey.wheresat_gates import ancestry_outcome, gate_results, short_commit
 from git_donkey.wheresat_records import (
     GATE_NAMES,
     Ancestry,
     Established,
+    EvidenceKind,
     GateName,
     GateOutcome,
     Indeterminate,
     Unresolved,
 )
 from git_donkey.wheresat_run_policy import EXIT_CODES
+from tests.unit.wheresat_candidates import attested
 from tests.unit.wheresat_helpers import (
     BOUNDARY_PATCH,
     CHILD_BELOW,
@@ -48,9 +51,11 @@ from tests.unit.wheresat_helpers import (
     OLD_BASE,
     PARENT_GATES,
     REPLAY_RANGE,
+    TARGET,
     Case,
     assessment_of,
     failed_gates,
+    parent_pull_request,
     permissive,
     undecided_gates,
 )
@@ -506,3 +511,102 @@ def test_gate_eight_reports_the_ancestry_it_could_not_answer(
     assert reported[0].detail == detail, (
         f"gate 8 must report the question Git could not answer: {reported[0].detail}"
     )
+
+
+@pytest.mark.parametrize(
+    ("snapshot", "included", "later", "verdict"),
+    [
+        (TARGET, Ancestry.ANCESTOR, Ancestry.NOT_ANCESTOR, Established),
+        (CHILD_BELOW, Ancestry.NOT_ANCESTOR, Ancestry.ANCESTOR, Indeterminate),
+        (None, Ancestry.UNKNOWN, Ancestry.UNKNOWN, Indeterminate),
+        (CHILD_BELOW, Ancestry.NOT_ANCESTOR, Ancestry.NOT_ANCESTOR, Indeterminate),
+    ],
+)
+def test_squash_order_controls_record_eligibility(
+    snapshot: str | None,
+    included: Ancestry,
+    later: Ancestry,
+    verdict: type[Established | Unresolved | Indeterminate],
+) -> None:
+    """An old target cannot prove whether refresh preceded integration."""
+    case = permissive()
+    answers = dict(case.facts.ancestry)
+    answers[OLD_BASE, LANDED] = Ancestry.NOT_ANCESTOR
+    if snapshot is not None:
+        answers[LANDED, snapshot] = included
+        answers[snapshot, LANDED] = later
+    facts = dataclasses.replace(case.facts, ancestry=answers, recorded_target=snapshot)
+    candidate = attested(OLD_BASE, EvidenceKind.STACK_RECORD_REFRESHED)
+    result = assessment_of(
+        dataclasses.replace(case, facts=facts, candidates=(candidate,))
+    )
+
+    assert isinstance(result, verdict), result
+
+
+@pytest.mark.parametrize(
+    ("observed", "merged", "outcome"),
+    [
+        (
+            dt.datetime(2026, 9, 1, 9, 29, tzinfo=dt.UTC),
+            dt.datetime(2026, 9, 1, 9, 30, tzinfo=dt.UTC),
+            GateOutcome.FAILED,
+        ),
+        (
+            dt.datetime(2026, 9, 1, 9, 31, tzinfo=dt.UTC),
+            dt.datetime(2026, 9, 1, 9, 30, tzinfo=dt.UTC),
+            GateOutcome.PASSED,
+        ),
+        (
+            dt.datetime(2026, 9, 1, 9, 30, microsecond=900000, tzinfo=dt.UTC),
+            dt.datetime(2026, 9, 1, 9, 30, tzinfo=dt.UTC),
+            GateOutcome.INDETERMINATE,
+        ),
+        (
+            None,
+            dt.datetime(2026, 9, 1, 9, 30, tzinfo=dt.UTC),
+            GateOutcome.INDETERMINATE,
+        ),
+        (
+            dt.datetime(2026, 9, 1, 9, 29, tzinfo=dt.UTC),
+            None,
+            GateOutcome.INDETERMINATE,
+        ),
+    ],
+)
+def test_only_strict_utc_observation_orders_integration(
+    observed: dt.datetime | None,
+    merged: dt.datetime | None,
+    outcome: GateOutcome,
+) -> None:
+    """Typed forge and refresh observations use conservative second precision."""
+    case = permissive()
+    answers = dict(case.facts.ancestry)
+    answers[OLD_BASE, LANDED] = Ancestry.NOT_ANCESTOR
+    case = dataclasses.replace(
+        case,
+        facts=dataclasses.replace(
+            case.facts, ancestry=answers, recorded_at=observed, recorded_until=observed
+        ),
+        parent=dataclasses.replace(parent_pull_request(), merge_instant=merged),
+        candidates=(attested(OLD_BASE),),
+    )
+    gates = gate_results(case.request, case.candidates[0], case.facts, case.parent)
+    gate = next(one for one in gates if one.name is GateName.RECORD_NOT_SUPERSEDED)
+    assert gate.outcome is outcome, gate
+
+
+def test_overlapping_refresh_interval_keeps_gate_pending() -> None:
+    """An integration during a blocked refresh has no strict chronological order."""
+    case = permissive()
+    answers = dict(case.facts.ancestry)
+    answers[OLD_BASE, LANDED] = Ancestry.NOT_ANCESTOR
+    facts = dataclasses.replace(
+        case.facts,
+        ancestry=answers,
+        recorded_at=dt.datetime(2026, 9, 1, 9, 29, tzinfo=dt.UTC),
+        recorded_until=dt.datetime(2026, 9, 1, 9, 31, tzinfo=dt.UTC),
+    )
+    gates = gate_results(case.request, attested(OLD_BASE), facts, parent_pull_request())
+    gate = next(one for one in gates if one.name is GateName.RECORD_NOT_SUPERSEDED)
+    assert gate.outcome is GateOutcome.INDETERMINATE, "overlap cannot demote the record"

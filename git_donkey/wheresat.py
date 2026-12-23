@@ -78,10 +78,12 @@ import dataclasses
 import typing as typ
 
 from git_donkey import (
+    observability,
     stack_record_ports,
     stack_records,
     stack_store,
     stack_writes,
+    utc_clock,
     wheresat_checkout,
     wheresat_collect,
     wheresat_environment,
@@ -109,6 +111,7 @@ from git_donkey.wheresat_graph import GitWheresatGraph
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import datetime as dt
 
     from git import Repo
 
@@ -251,6 +254,7 @@ class _PortFactories:
     ref_reader: cabc.Callable[[Repo], WheresatRefReader]
     ref_writer: cabc.Callable[[Repo], WheresatRefWriter]
     record_writer: cabc.Callable[[Repo], stack_record_ports.StackRecordRefresher]
+    clock: cabc.Callable[[], dt.datetime]
 
 
 def run_git_wheresat(
@@ -285,10 +289,14 @@ def run_git_wheresat(
 
     """
     selected = dependencies if dependencies is not None else WheresatDependencies()
+    observation_clock = (
+        selected.clock if selected.clock is not None else utc_clock.utc_now
+    )
     factories = _PortFactories(
         ref_reader=selected.ref_reader or wheresat_refs.GitWheresatRefReader,
         ref_writer=selected.ref_writer or wheresat_refs.GitWheresatRefWriter,
         record_writer=(selected.record_writer or stack_writes.GitStackRecordWriter),
+        clock=observation_clock,
     )
     try:
         result = _perform(options, selected, factories)
@@ -511,6 +519,7 @@ def _apply_writes(
         session.context,
         ref_writer,
         record_writer,
+        factories.clock,
     )
     if not session.options.record:
         return writes.retain(assessment), ()
@@ -612,9 +621,10 @@ def _assess(
         warns about the reach of its own evidence.
 
     """
-    evidence = wheresat_collect.collect_evidence(session.context)
-    wheresat_observation.observe_collection(evidence.rung_outcomes)
-    facts = wheresat_facts.assemble_facts(session.context, evidence)
+    with observability.get_recorder().span("evidence_collection"):
+        evidence = wheresat_collect.collect_evidence(session.context)
+        wheresat_observation.observe_collection(evidence.rung_outcomes)
+        facts = wheresat_facts.assemble_facts(session.context, evidence)
     assessment = wheresat_policy.assess(
         session.context.request,
         evidence.candidates,

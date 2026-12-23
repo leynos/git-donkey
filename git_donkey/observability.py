@@ -29,8 +29,10 @@ execution, worktree creation, comparison fetch, comparison, the cleanup
 boundaries (worktree preflight, worktree removal, and branch deletion), and the
 completion fallback boundaries (the GitHub query and the upstream query).
 Scratch spans cover creation, migration, update, lock acquisition, inspection
-and withdrawal. Scratch review records decisions separately. A
-span reports the operation name and its duration only; outcomes are reported by
+and withdrawal. Scratch review records decisions separately. Wheresat evidence
+collection timing includes the optional integration-ordering query, and
+stack-record recovery times its lock-held acknowledgement probe. A span reports
+the operation name and its duration only; outcomes are reported by
 :meth:`Recorder.record`.
 
 Completion resolution has its own operation. When a fallback tier completes or
@@ -65,6 +67,8 @@ type Operation = typ.Literal[
     "pull_execution",
     "worktree_creation",
     "stack_record_write",
+    "stack_record_recovery",
+    "stack_record_restore",
     "stack_record_sweep",
     "stack_record_prune",
     "stack_record_entomb",
@@ -98,8 +102,15 @@ type Outcome = typ.Literal[
     "empty",
     "skipped",
     "unverified",
+    "recovered",
+    "interrupted",
 ]
-"""Fixed outcomes an operation can report."""
+"""Fixed outcomes an operation can report.
+
+``recovered`` reports a successful primary publication after a failed
+acknowledgement. ``interrupted`` reports cancellation while preserving the
+original interruption. Neither implies unavailable completion annotation.
+"""
 
 type PullModeLabel = typ.Literal["none", "rebase", "ff_only"]
 """Fixed labels for the selected base-update strategy."""
@@ -118,6 +129,11 @@ type ErrorKind = typ.Literal[
     "worktree_creation_error",
     "stack_record_conflict",
     "stack_record_malformed",
+    "stack_record_publication_unverified",
+    "stack_record_rollback_incomplete",
+    "stack_record_completion_unavailable",
+    "refresh_order_incomplete",
+    "refresh_order_overlapping",
     "github_api_error",
     "credential_unavailable",
     "shallow_history",

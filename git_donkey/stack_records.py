@@ -5,10 +5,12 @@ creates a branch from a base that is not the trunk, ``git wheresat`` reads it as
 its strongest boundary evidence and refreshes it, and ``git plonk`` converts it
 into a tombstone before deleting the branch and sweeps the records whose branch
 has gone. This module owns the record's types and pure decisions; it contains
-no GitPython, filesystem, network, or process access, and names no ref path,
-configuration key, or stored spelling — that vocabulary belongs to the Git
-adapter in :mod:`git_donkey.stack_record_git`, which decodes a stored section
+no GitPython, filesystem, network, or process access. Ref paths and
+configuration keys belong to the Git adapter in
+:mod:`git_donkey.stack_record_git`, which decodes a stored section
 into :class:`RecordFields` before :func:`reconcile` is asked to decide.
+The Git adapter translates reserved evidence fields into classified kinds,
+object IDs and UTC instants before these decisions run.
 
 A record is split across two artefacts with different lifetimes. The four
 configuration keys in the branch's own section hold the *values*, and the
@@ -31,6 +33,9 @@ import dataclasses
 import enum
 import re
 import typing as typ
+
+if typ.TYPE_CHECKING:
+    import datetime as dt
 
 EVIDENCE_BIRTH: typ.Final = "stack-record-birth"
 """Evidence kind written when the record is created at branch birth."""
@@ -157,6 +162,12 @@ class StackRecord:
         The child tip observed when the record was written.
     evidence : str
         The evidence kind that established the boundary.
+    recorded_target : str | None, optional
+        Resolved replay target at refresh, absent on birth and legacy records.
+    recorded_at : datetime.datetime | None, optional
+        Aware UTC observation captured before lock admission.
+    recorded_until : datetime.datetime | None, optional
+        Upper bound captured after the primary refresh write.
 
     """
 
@@ -165,6 +176,9 @@ class StackRecord:
     base: str
     recorded_from: str
     evidence: str
+    recorded_target: str | None = None
+    recorded_at: dt.datetime | None = None
+    recorded_until: dt.datetime | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -365,6 +379,14 @@ class RecordFields:
         The stored child tip, as written.
     evidence : str | None
         The stored evidence kind, as written.
+    recorded_target : str | None, optional
+        Refresh target already translated by the storage adapter.
+    recorded_at : datetime.datetime | None, optional
+        Aware UTC refresh observation already translated by the adapter.
+    recorded_until : datetime.datetime | None, optional
+        Upper bound of the primary write already translated by the adapter.
+    evidence_error : str | None, optional
+        Explicit decoding failure from the storage adapter.
     repeated_values : tuple[tuple[str, tuple[str, ...]], ...]
         Every value seen for a record key that appeared more than once, keyed
         by the canonical lower-case key name. Reconciliation rejects a field
@@ -379,6 +401,10 @@ class RecordFields:
     recorded_from: str | None = None
     evidence: str | None = None
     repeated_values: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    recorded_target: str | None = None
+    recorded_at: dt.datetime | None = None
+    recorded_until: dt.datetime | None = None
+    evidence_error: str | None = None
 
 
 def _missing_fields(fields: RecordFields) -> list[str]:
@@ -407,23 +433,36 @@ def _parse_record(branch: str, fields: RecordFields) -> StackRecord | RecordMalf
         )
     base = fields.base or ""
     recorded_from = fields.recorded_from or ""
-    if not is_object_id(base):
-        return RecordMalformed(
-            f"the record for {branch!r} names a boundary that is not a full "
-            f"object ID: {base!r}"
-        )
-    if not is_object_id(recorded_from):
-        return RecordMalformed(
-            f"the record for {branch!r} names a child tip that is not a full "
-            f"object ID: {recorded_from!r}"
-        )
+    identity_error = _record_identity_error(branch, base, recorded_from)
+    if identity_error is not None:
+        return identity_error
+    if fields.evidence_error is not None:
+        return RecordMalformed(f"{fields.evidence_error} for {branch!r}")
     return StackRecord(
         branch=branch,
         parent=fields.parent,
         base=base,
         recorded_from=recorded_from,
         evidence=fields.evidence or "",
+        recorded_target=fields.recorded_target,
+        recorded_at=fields.recorded_at,
+        recorded_until=fields.recorded_until,
     )
+
+
+def _record_identity_error(
+    branch: str,
+    base: str,
+    recorded_from: str,
+) -> RecordMalformed | None:
+    """Validate the required object identities in a decoded record."""
+    for name, value in (("boundary", base), ("child tip", recorded_from)):
+        if not is_object_id(value):
+            return RecordMalformed(
+                f"the record for {branch!r} names a {name} that is not a full "
+                f"object ID: {value!r}"
+            )
+    return None
 
 
 def reconcile(

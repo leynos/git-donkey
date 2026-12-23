@@ -23,6 +23,7 @@ import typing as typ
 
 from git_donkey import stack_records
 from git_donkey import wheresat_policy as policy
+from git_donkey.utc_observations import parse_utc_observation
 from git_donkey.wheresat_records import (
     Ancestry,
     Assessment,
@@ -291,7 +292,10 @@ def parent_pull_request(
         landed=LANDED,
         stacked=False,
     )
-    return dataclasses.replace(base, **overrides)
+    parent = dataclasses.replace(base, **overrides)
+    return dataclasses.replace(
+        parent, merge_instant=parse_utc_observation(parent.merged_at)
+    )
 
 
 def assessment_of(case: Case) -> Assessment:

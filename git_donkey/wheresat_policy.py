@@ -472,6 +472,11 @@ def _candidate_reason(checked: _Checked) -> str:
             f"{commit} was demoted by {_gate_summary(checked.gates)}, leaving "
             "derived evidence that needs a source of another kind"
         )
+    if isinstance(support, AttestedCandidate):
+        return (
+            f"{commit} has sufficient attested evidence, but an unresolved rival "
+            "prevents selection"
+        )
     return (
         f"{commit} rests on one source of derived evidence, {support.kind.value}, "
         "which needs a source of another kind"
@@ -481,6 +486,23 @@ def _candidate_reason(checked: _Checked) -> str:
 def _originals(checked: cabc.Sequence[_Checked]) -> tuple[Candidate, ...]:
     """Return the candidates as the sources handed them to the assessment."""
     return tuple(one.original for one in checked)
+
+
+def _pending_rival(
+    checked: cabc.Sequence[_Checked],
+    serving: cabc.Mapping[str, tuple[_Checked, ...]],
+    commit: str,
+) -> bool:
+    """Check whether unanswered evidence could establish a rival at this rank."""
+    rank = _rank(serving[commit])
+    possible = _grouped(tuple(one for one in checked if not one.refused))
+    return any(
+        rival != commit
+        and any(one.pending for one in supporters)
+        and may_establish(_supports(supporters))
+        and _rank(supporters) <= rank
+        for rival, supporters in possible.items()
+    )
 
 
 def _gates(checked: cabc.Sequence[_Checked]) -> tuple[GateResult, ...]:
@@ -673,6 +695,8 @@ def assess(
     commits = _preferred(serving)
     match commits:
         case (commit,):
+            if _pending_rival(checked, serving, commit):
+                return _refusal(_originals(checked), _gates(checked), checked)
             return _established(request, facts, serving[commit], commit)
         case (_, *_):
             return _ambiguous(_originals(checked), _gates(checked), checked, commits)

@@ -4,7 +4,8 @@ This is the write half of the record store, and :mod:`git_donkey.stack_store`
 is the read half: between them they are the only modules in the package that
 touch a record's two artefacts, so no command builds a ref path, parses a
 configuration value, or decides for itself which of two artefacts wins. The
-format and its pure decisions live in :mod:`git_donkey.stack_records`.
+pure decisions live in :mod:`git_donkey.stack_records`; the storage codec is
+owned by :mod:`git_donkey.stack_record_evidence`.
 
 A caller that only reads holds a
 :class:`~git_donkey.stack_record_ports.StackRecordReader` and cannot write through it.
@@ -14,7 +15,8 @@ under ``--record``.
 
 Creation requires an absent anchor. Refresh compares the complete record
 under the shared lock before Git compares the expected anchor (INV-7).
-A failed configuration write restores both artefacts before unlocking.
+A failed primary publication attempts rollback before unlocking. Completion
+annotation is optional and cannot roll back a successful primary commit.
 
 Deletion can be refused, so preserve the tip before deleting the branch
 and clear its record only after success. A sweep leaves live branches
@@ -35,23 +37,30 @@ from its own reflog.
 
 from __future__ import annotations
 
-import collections.abc as cabc
-import contextlib
 import dataclasses
+import functools
 import typing as typ
 
 from git import GitCommandError
 
 from git_donkey import (
+    stack_record_completion,
+    stack_record_evidence,
     stack_record_faults,
     stack_record_git,
     stack_record_ports,
+    stack_record_publication,
+    stack_record_refresh,
+    stack_record_refresh_result,
     stack_record_sweep,
     stack_records,
     stack_store,
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    import datetime as dt
+
     from git import Repo
 
 _MISSING_CONFIG_KEY: typ.Final = 5
@@ -123,31 +132,8 @@ class StackRecordWriter(
         """Delete tombstones older than ``expire``; return those deleted."""
 
 
-def _grouped_values(
-    entries: cabc.Sequence[tuple[str, str]],
-) -> dict[str, tuple[str, ...]]:
-    """Group repeated configuration entries while preserving their order."""
-    grouped: dict[str, tuple[str, ...]] = {}
-    for key, value in entries:
-        grouped[key] = (*grouped.get(key, ()), value)
-    return grouped
-
-
 def _is_ancestor(repo: Repo, ancestor: str, descendant: str) -> bool:
-    """Return whether Git can see ``ancestor`` in ``descendant``'s history.
-
-    Only a zero status answers yes. An unanswered question is treated as no,
-    because every caller uses the answer to decide whether an old tombstone may
-    be replaced or retired; not proving that its tip is reachable from the new
-    one therefore retains the evidence rather than discarding it.
-
-    Returns
-    -------
-    bool
-        ``True`` only when Git exited zero, proving ``ancestor`` is reachable
-        from ``descendant``; any other status means it could not be proven.
-
-    """
+    """Require proven ancestry before discarding an older tombstone tip."""
     status, _, _ = repo.git.merge_base(
         "--is-ancestor",
         "--end-of-options",
@@ -163,17 +149,14 @@ def _is_ancestor(repo: Repo, ancestor: str, descendant: str) -> bool:
 class GitStackRecordWriter(stack_store.GitStackRecordReader):
     """Git-backed writes of stack records, anchors, and tombstones.
 
-    This class is constructed only by a caller that will write: ``git donkey``
-    at branch birth, ``git plonk`` around a deletion, and ``git wheresat``
-    under ``--record``. A caller that only reads holds a
-    :class:`~git_donkey.stack_store.GitStackRecordReader` and cannot write
-    through it.
+    Constructed only for writes from ``git donkey``, ``git plonk`` or
+    ``git wheresat --record``. Read-only callers hold
+    :class:`~git_donkey.stack_store.GitStackRecordReader`.
 
     Parameters
     ----------
     repo : Repo
         Repository holding the configuration and the refs.
-
     """
 
     def create(self, record: stack_records.StackRecord) -> None:
@@ -254,13 +237,26 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                 self._retire_tombstone(record.branch, record.base, old_tip)
         except stack_record_ports.StackRecordConflictError:
             raise
-        except (stack_record_ports.StackRecordError, KeyboardInterrupt):
-            self._undo_write(record, expected_old="", previous={})
-            if old_tip is not None:
-                # Restore the tombstone only if no writer has replaced it.
-                with contextlib.suppress(stack_record_ports.StackRecordError):
-                    self._preserve_tip(record.branch, old_tip, expected_old="")
-            raise
+        except (stack_record_ports.StackRecordError, KeyboardInterrupt) as exc:
+            restored = self._undo_write(record, expected_old="", previous={})
+            restored = self._restore_tombstone(record.branch, old_tip) and restored
+            restoration = stack_record_faults.report_restoration(complete=restored)
+            stack_record_refresh_result.raise_original_failure(
+                exc, restoration=restoration
+            )
+
+    def _restore_tombstone(self, branch: str, tip: str | None) -> bool:
+        """Restore a retired tombstone only if no writer has replaced it."""
+        if tip is None:
+            return True
+        try:
+            current = self._tombstone_tip(branch)
+            if current is not None:
+                return current == tip
+            self._preserve_tip(branch, tip, expected_old="")
+        except stack_record_ports.StackRecordError:
+            return False
+        return True
 
     def refresh(
         self,
@@ -268,42 +264,50 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         expected_old: str,
         *,
         expected_record: stack_records.StackRecord,
-    ) -> None:
+        completion_clock: cabc.Callable[[], dt.datetime],
+    ) -> stack_record_ports.RefreshWarning | None:
         """Update a record, requiring the anchor to still hold ``expected_old``.
 
-        The anchor is written first, with Git's compare-and-swap enforcing the
-        expectation, so a stale caller changes nothing at all. An
-        ``expected_old`` of ``""`` therefore means "the anchor must not exist",
-        which is Git's own reading of an empty expected value.
+        The lock-held record comparison and anchor compare-and-swap reject
+        stale input. An empty ``expected_old`` requires an absent anchor.
 
         Parameters
         ----------
         record : stack_records.StackRecord
-            The record to store.
+            The record to store. Supplied completion bounds are discarded.
         expected_old : str
-            The commit the caller observed in the anchor ref, or ``""`` when it
-            observed no anchor at all.
+            Expected anchor commit, or ``""`` to require an absent anchor.
         expected_record : stack_records.StackRecord
             Complete record observed by the caller before assessment.
+        completion_clock : collections.abc.Callable[[], datetime.datetime]
+            Required UTC observation sampled only after primary publication.
+
+        Returns
+        -------
+        stack_record_ports.RefreshWarning | None
+            Typed committed state for caller presentation, or ordinary success.
 
         Raises
         ------
+        stack_record_ports.StackRecordPublicationUncertainError
+            If final acknowledgement fails and publication cannot be verified.
         stack_record_ports.StackRecordConflictError
             If the record changed, the anchor differs from ``expected_old``,
             or the anchor cannot be written. Nothing has been written.
         stack_record_ports.StackRecordError
-            If a configuration value cannot be written. The values and the
-            anchor are put back as this call found them, so a failed refresh
-            leaves the record unrefreshed rather than half updated.
+            If primary evidence cannot be published. Rollback is attempted.
+            Optional clock or annotation failure preserves primary success
+            and returns a safe warning.
         KeyboardInterrupt
-            If the process is interrupted after the anchor was moved. The same
-            repair runs before the interrupt is re-raised.
+            Known incomplete publication attempts rollback. Cancellation after
+            commit or during recovery preserves possible publication and propagates.
         ValueError
             If the record is not one this package's reader reads back, or the
             branch name would be unsafe in a ref path. Nothing has been
             written in those cases either.
 
         """
+        record = dataclasses.replace(record, recorded_until=None)
         values = stack_record_git.record_values(record)
         with stack_record_faults.mutation_lock(self.repo):
             if self.read(record.branch) != expected_record:
@@ -311,7 +315,12 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                     f"the stack record for {record.branch!r} changed during assessment"
                 )
                 raise stack_record_ports.StackRecordConflictError(message)
-            self._refresh_locked(record, values, expected_old=expected_old)
+            return self._refresh_locked(
+                record,
+                values,
+                expected_old=expected_old,
+                completion_clock=completion_clock,
+            )
 
     def _refresh_locked(
         self,
@@ -319,29 +328,36 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         values: cabc.Mapping[stack_record_git.RecordKey, str],
         *,
         expected_old: str,
-    ) -> None:
+        completion_clock: cabc.Callable[[], dt.datetime],
+    ) -> stack_record_ports.RefreshWarning | None:
         """Update ``record`` with the record lock already held."""
-        try:
-            previous = self._branch_config(record.branch)
-        except GitCommandError as exc:
-            detail = stack_record_faults.git_failure(exc)
-            message = f"cannot capture the stack record for {record.branch!r}: {detail}"
-            raise stack_record_ports.StackRecordError(message) from exc
-        # The anchor and the values are one commit boundary. A failed anchor
-        # CAS changed nothing and must not undo a concurrent writer's record, so
-        # that refusal is re-raised before the rollback handler.
-        try:
-            self._write_anchor(record, expected_old=expected_old)
-            self._write_configuration(record, values)
-        except stack_record_ports.StackRecordConflictError:
-            raise
-        except (stack_record_ports.StackRecordError, KeyboardInterrupt):
-            # The record the caller found is put back rather than deleted, so a
-            # refresh that fails part way through changes nothing at all. A
-            # Ctrl-C is undone the same way and then re-raised, because it is
-            # the process stopping rather than a refusal the caller can weigh.
-            self._undo_write(record, expected_old=expected_old, previous=previous)
-            raise
+        publisher = stack_record_refresh.PrimaryPublication(
+            write_anchor=functools.partial(
+                self._write_anchor, record, expected_old=expected_old
+            ),
+            mark_pending=functools.partial(self._invalidate_record, record.branch),
+            write_values=functools.partial(self._write_configuration, record),
+        )
+        recovery = stack_record_publication.RecoveryOperations(
+            capture=functools.partial(self._branch_config, record.branch),
+            read_current=functools.partial(self.read, record.branch),
+            restore=lambda previous: self._undo_write(
+                record, expected_old=expected_old, previous=previous
+            ),
+        )
+        outcome = stack_record_refresh.publish_locked(
+            publisher, recovery, record, values
+        )
+        warning = stack_record_refresh_result.finish_publication(outcome)
+        if warning is not None:
+            return warning
+        return stack_record_completion.annotate_completion(
+            record,
+            clock=completion_clock,
+            write_evidence=lambda completed, value: self._write_configuration(
+                completed, {stack_record_git.RecordKey.EVIDENCE: value}
+            ),
+        )
 
     def sweep(self, orphans: cabc.Sequence[str]) -> tuple[str, ...]:
         """Clear the records of branches that no longer exist.
@@ -428,21 +444,7 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         record: stack_records.StackRecord,
         values: cabc.Mapping[stack_record_git.RecordKey, str],
     ) -> None:
-        """Write the record's four configuration values.
-
-        A Git refusal is reported as a failed record write rather than as the
-        Git error itself, because both callers have already published an anchor
-        by the time this runs and both respond by undoing that anchor. The
-        reader's cached listing is discarded first, whether or not the write
-        reaches its last value, so no later read is answered from what the
-        configuration held before.
-
-        Raises
-        ------
-        stack_record_ports.StackRecordError
-            If a value cannot be written, with Git's own explanation.
-
-        """
+        """Write selected values after invalidating the cached listing."""
         self._forget_config_entries()
         for key, value in values.items():
             try:
@@ -459,67 +461,56 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
                 )
                 raise stack_record_ports.StackRecordError(msg) from exc
 
+    def _invalidate_record(self, branch: str) -> None:
+        """Publish an invalid evidence value before changing record fields."""
+        self._forget_config_entries()
+        try:
+            self.repo.git.config(
+                "--local",
+                "--replace-all",
+                f"branch.{branch}.{stack_record_git.RecordKey.EVIDENCE.value}",
+                stack_record_evidence.REFRESH_IN_PROGRESS,
+            )
+        except GitCommandError as exc:
+            message = (
+                f"cannot invalidate the stack record for {branch!r}: "
+                f"{stack_record_faults.git_failure(exc)}"
+            )
+            raise stack_record_ports.StackRecordError(message) from exc
+
     def _undo_write(
         self,
         record: stack_records.StackRecord,
         *,
         expected_old: str,
         previous: cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]],
-    ) -> None:
-        """Put a branch's record back as a write that then failed found it.
-
-        The record keys are cleared and ``previous`` is restored in their
-        place: empty for a create, whose branch had no record, and the branch's
-        own values for a refresh. The anchor is moved back to ``expected_old``
-        under the commit this call wrote, so the repair cannot undo a writer
-        that followed it, and an empty ``expected_old`` — a create — asks for
-        the anchor this call made to be deleted instead.
-
-        The repair is best effort. A failure here is not reported, because the
-        caller is already being told its write failed and a second error would
-        replace that one; what it leaves is a record the next read reports as
-        malformed, which is the state this call exists to avoid. Every step is
-        repaired on its own for the same reason: a step that fails leaves the
-        rest repaired rather than abandoning the record part way back, and the
-        anchor is moved before the values are restored so that the boundary a
-        reader needs is the repair that is attempted first. Both the Git error
-        and the record error this class reports it as are suppressed, because a
-        ref moved by hand and a value Git refuses to unset are the same thing
-        here: a step this call could not repair.
-
-        Parameters
-        ----------
-        record : stack_records.StackRecord
-            The record the failed write was writing.
-        expected_old : str
-            The anchor value the failed write required, which is the value the
-            anchor held before it.
-        previous : cabc.Mapping[str, str] | cabc.Sequence[tuple[str, str]]
-            The record's configuration before the failed write, keyed without
-            the ``branch.<name>.`` prefix. Repeated values are restored in
-            order.
-
-        """
+    ) -> bool:
+        """Restore prior state and report whether every repair step completed."""
+        # Restore the anchor first even if configuration is unwritable, then
+        # publish the guard before editing fields. Evidence is restored last.
+        restored = True
         ref = stack_record_git.base_ref_path(record.branch)
-        with contextlib.suppress(GitCommandError):
+        try:
             if expected_old:
                 self.repo.git.update_ref(ref, expected_old, record.base)
             else:
                 self.repo.git.update_ref("-d", ref, record.base)
-        configured = (
-            dict(previous)
-            if isinstance(previous, cabc.Mapping)
-            else _grouped_values(previous)
+        except GitCommandError:
+            restored = False
+        try:
+            self._invalidate_record(record.branch)
+        except stack_record_ports.StackRecordError:
+            return False
+        return stack_record_refresh.restore_configuration(
+            previous,
+            unset=lambda key: self._unset_configuration(
+                f"branch.{record.branch}.{key}"
+            ),
+            add=lambda key, value: self.repo.git.config(
+                "--local", "--add", f"branch.{record.branch}.{key}", value
+            ),
+            can_publish=restored,
         )
-        for key in stack_record_git.RecordKey:
-            key_path = f"branch.{record.branch}.{key.value}"
-            with contextlib.suppress(
-                GitCommandError, stack_record_ports.StackRecordError
-            ):
-                self._unset_configuration(key_path)
-            for value in configured.get(key.value, ()):
-                with contextlib.suppress(GitCommandError):
-                    self.repo.git.config("--local", "--add", key_path, value)
 
     def preserve_tip(self, branch: str, tip: str) -> None:
         """Write the tombstone ref for ``branch``, with a reflog to age it by.
@@ -565,39 +556,19 @@ class GitStackRecordWriter(stack_store.GitStackRecordReader):
         *,
         expected_old: str | None,
     ) -> None:
-        """Write ``branch``'s tombstone, optionally only if it still holds a value.
+        """Preserve a tip without losing another generation of the branch.
 
-        The expected value is what lets a sweep delete only the generation of
-        tombstone it classified: a sweep that found no tombstone when it read
-        the orphan writes one only if none has appeared since, so a tombstone
-        written after classification survives rather than being replaced by the
-        older tip the sweep happened to read.
-
-        When the write is unconditional and the primary tombstone holds a tip
-        the new one does not reach, the old tip is first retained under its
-        generation-qualified ref. A branch name can be reused, and an old
-        child's boundary is still an ancestor of the old tip even when the new
-        incarnation branched from the trunk.
-
-        Parameters
-        ----------
-        branch : str
-            Branch whose tip is preserved.
-        tip : str
-            Commit to preserve.
-        expected_old : str | None
-            When given, the tombstone must currently hold this value, which
-            ``""`` states as "must not exist". When ``None`` the write replaces
-            whatever is there.
+        A sweep may replace only the generation it classified. An empty
+        expected value requires that the tombstone still be absent. With
+        ``None``, archive any unreachable incumbent before replacing it so
+        children of an earlier branch incarnation retain their evidence.
 
         Raises
         ------
         stack_record_ports.StackRecordError
-            If Git refuses the write, including a write whose expected-old value
-            the tombstone no longer holds, or if an earlier tombstone cannot be
-            retained.
+            If the expected generation changed or Git refuses a write.
         ValueError
-            If the branch name would be unsafe in a ref path.
+            If the branch name is unsafe in a ref path.
 
         """
         ref = stack_record_git.tombstone_ref_path(branch)

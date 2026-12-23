@@ -9,9 +9,15 @@ its rival rather than above it.
 
 from __future__ import annotations
 
+import dataclasses
+
+import pytest
+
 from git_donkey.wheresat_records import (
+    Ancestry,
     Established,
     EvidenceKind,
+    Indeterminate,
     Unresolved,
 )
 from tests.unit.wheresat_candidates import (
@@ -23,6 +29,8 @@ from tests.unit.wheresat_candidates import (
     derived,
 )
 from tests.unit.wheresat_helpers import (
+    CHILD_TIP,
+    LANDED,
     OLD_BASE,
     OTHER_BASE,
     assessment_of,
@@ -157,4 +165,79 @@ def test_a_demoted_record_no_longer_outranks_the_evidence_that_superseded_it() -
     )
     assert short(OTHER_BASE) in refused.reasons[0], (
         f"and its rival: {refused.reasons[0]}"
+    )
+
+
+@pytest.mark.parametrize("rival", [OLD_BASE, OTHER_BASE])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_pending_record_only_allows_independent_agreement(
+    rival: str, *, reverse: bool
+) -> None:
+    """An unanswered attestation blocks a different equally ranked boundary."""
+    case = permissive()
+    answers = dict(case.facts.ancestry)
+    answers[OLD_BASE, LANDED] = Ancestry.NOT_ANCESTOR
+    case = dataclasses.replace(
+        case, facts=dataclasses.replace(case.facts, ancestry=answers)
+    )
+    case = with_candidates(
+        case,
+        attested(OLD_BASE, EvidenceKind.STACK_RECORD_REFRESHED),
+        attested(rival, EvidenceKind.SHARED_RECORD, source=SHARED_SOURCE),
+    )
+    if reverse:
+        case = dataclasses.replace(case, candidates=tuple(reversed(case.candidates)))
+    assessment = assessment_of(case)
+    expected = Established if rival == OLD_BASE else Indeterminate
+    assert isinstance(assessment, expected), assessment
+    if isinstance(assessment, Indeterminate):
+        cleared = next(
+            reason for reason in assessment.reasons if reason.startswith(short(rival))
+        )
+        assert "attested" in cleared, cleared
+        assert "rival" in cleared, cleared
+        assert "derived" not in cleared, cleared
+
+
+@pytest.mark.parametrize("corroborated", [False, True])
+def test_pending_derived_rival_cannot_override_clear_attestation(
+    *,
+    corroborated: bool,
+) -> None:
+    """A pending computation leaves the stronger attested answer intact."""
+    case = permissive()
+    answers = dict(case.facts.ancestry)
+    answers[OTHER_BASE, CHILD_TIP] = Ancestry.UNKNOWN
+    candidates = (
+        attested(OLD_BASE),
+        derived(OTHER_BASE, EvidenceKind.FORK_POINT, source=FORK_POINT_SOURCE),
+    )
+    if corroborated:
+        candidates += (derived(OTHER_BASE),)
+    case = dataclasses.replace(
+        case,
+        facts=dataclasses.replace(case.facts, ancestry=answers),
+        candidates=candidates,
+    )
+    assessment = assessment_of(case)
+    assert isinstance(assessment, Established), assessment
+    assert assessment.old_base == OLD_BASE, assessment
+
+
+def test_pending_attestation_blocks_corroborated_derived_rival() -> None:
+    """A possible stronger declaration prevents settling on computed history."""
+    case = permissive()
+    answers = dict(case.facts.ancestry)
+    answers[OLD_BASE, LANDED] = Ancestry.NOT_ANCESTOR
+    case = dataclasses.replace(
+        case, facts=dataclasses.replace(case.facts, ancestry=answers)
+    )
+    case = with_candidates(
+        case,
+        attested(OLD_BASE, EvidenceKind.STACK_RECORD_REFRESHED),
+        derived(OTHER_BASE, EvidenceKind.FORK_POINT, source=FORK_POINT_SOURCE),
+        derived(OTHER_BASE),
+    )
+    assert isinstance(assessment_of(case), Indeterminate), (
+        "The stronger pending record must block the rival"
     )

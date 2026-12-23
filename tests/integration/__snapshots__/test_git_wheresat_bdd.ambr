@@ -207,7 +207,6 @@
       Evidence
         derived   merge-base               <OID>  merge base of the parent head and the child
         attested  pull-request-head        <OID>  the head of octocat/hello-world#42
-        attested  stack-record-birth       <OID>  refs/stack-bases/child
       
       Included (2 commits)
         <OID>
@@ -243,7 +242,6 @@
       Evidence
         derived   merge-base               <OID>  merge base of the parent head and the child
         attested  pull-request-head        <OID>  the head of octocat/hello-world#42
-        attested  stack-record-birth       <OID>  refs/stack-bases/child
       
       Included (2 commits)
         <OID>

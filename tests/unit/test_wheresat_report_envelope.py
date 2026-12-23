@@ -31,6 +31,7 @@ from git_donkey.wheresat_records import (
     EvidenceKind,
     Indeterminate,
     Unresolved,
+    demoted,
 )
 from git_donkey.wheresat_run_policy import EXIT_CODES, EXIT_USAGE, VERDICT_WORDS
 from tests.unit.test_wheresat_report import (
@@ -238,3 +239,15 @@ def test_an_indeterminate_envelope_is_not_an_unresolved_one() -> None:
     assert payload["exitCode"] != EXIT_CODES[Unresolved], (
         "an environment that could not answer is not a refusal"
     )
+
+
+def test_reports_use_the_effective_tier_of_a_demoted_record() -> None:
+    """A superseded record supports a boundary only as derived evidence."""
+    established, request = _established()
+    record = demoted(attested(OLD_BASE, EvidenceKind.STACK_RECORD_REFRESHED))
+    result = dataclasses.replace(established, support=(record, _fetched_head(OLD_BASE)))
+    payload = json.loads(report.render_json(result, request))
+    assert payload["support"][0]["tier"] == "derived", payload
+    text = report.render_text(result, request, explain=True)
+    row = next(line for line in text.splitlines() if "stack-record-refreshed" in line)
+    assert row.split()[0] == "derived", row

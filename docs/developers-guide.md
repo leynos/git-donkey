@@ -585,6 +585,25 @@ stack-record API are documented in the
 [repository layout guide](repository-layout.md#git-wheresat-module-boundaries);
 the behavioural contracts callers rely on are:
 
+- `StackRecord.recorded_target` contains the resolved replay target captured
+  at refresh and is `None` for birth and legacy records. The shared parser and
+  `encode_refresh_evidence` in `stack_record_evidence` own the evidence format
+  `stack-record-refreshed@v1:<JSON>`. The start is captured before lock
+  admission, and the optional completion bound is written after the primary
+  update under the same lock. Malformed targets or timestamps make the record
+  malformed. See the [stack-record design](stack-records.md) for the canonical
+  format.
+- Before primary commit, refresh compares the complete record under the shared
+  lock and attempts rollback if publication fails. Completion annotation runs
+  after commit and never rolls back the successful record. See the
+  [stack-record design](stack-records.md) for the mutation contract.
+- Gate 8 asks one additional ancestry question when the landing excludes the
+  boundary. The query planner takes completed initial answers as values before
+  executing the extra question. A missing, ancestral, divergent or unreadable
+  target needs independent UTC observations to order the events. Both renderers
+  use the effective tier after demotion. A pending rival of equal or stronger
+  rank blocks establishment of a different boundary. See the
+  [recovery design](squash-restack-boundary-recovery.md) for the verdict policy.
 - `git_donkey.stack_record_lock` owns the advisory lock every record mutation
   holds, placed in the repository's common directory so every linked worktree
   contends for the same lock; no other module locks a record directly.
@@ -601,10 +620,11 @@ the behavioural contracts callers rely on are:
   command reports those refusals with their diagnostic detail.
 - `StackRecordRefresher.refresh` and `GitStackRecordWriter.refresh` require
   keyword-only `expected_record`, the complete record observed before
-  assessment. The writer compares it under the shared mutation lock before the
-  anchor compare-and-swap and raises `StackRecordConflictError` on any
-  difference. `git wheresat --record` captures the record once as an explicit
-  value and reuses that observation.
+  assessment, and `completion_clock`, an explicit UTC callable. The writer
+  compares the record under the shared mutation lock before the anchor
+  compare-and-swap and raises `StackRecordConflictError` on any difference.
+  `git wheresat --record` captures the record once as an explicit value and
+  reuses that observation.
 - Every completed `git plonk` cleanup run other than `--soft` (the default and
   hard modes) sweeps orphaned records and prunes expired tombstones, through
   `StackRecordWriter.sweep_outcome` (and its `preview_outcome` dry-run
@@ -1262,3 +1282,170 @@ change what the lint reports). CI installs the same pinned versions with the
 `install-yaml-lint` action of `leynos/shared-actions` before it runs
 `make lint`. The `YAMLLINT` and `ACTIONLINT` variables name the commands when
 they are not on `PATH`.
+
+### Refresh observation time
+
+`StackRecord.recorded_at` and `GraphFacts.recorded_at` carry the aware UTC
+start. `recorded_until` is the optional completion bound.
+`WheresatDependencies.clock` injects both observation reads. Production uses
+the host UTC clock. The adapter codec in `stack_record_evidence` owns the
+evidence wire format. The primary commit includes a start-only observation. A
+completion bound is sampled after primary publication and annotated as optional
+metadata. The pure gate compares this interval with the validated forge
+`merge_instant` at whole-second precision under the
+[synchronized-clock assumption](squash-restack-boundary-recovery.md#refresh-observation-time).
+An integration after completion demotes the record. An integration strictly
+before the start preserves it. Overlapping and same-second observations remain
+indeterminate. Read failures carry known boundary scope in `Fault.boundaries`,
+so independent same-boundary evidence survives an unreadable refresh target.
+The pure query planner consumes completed answer mappings and never reads
+consumer mutations.
+
+### Typed UTC observations
+
+See [typed UTC observations](stack-records.md#typed-utc-observations) for the
+timestamp, comparison and decoding contracts, and
+[refresh interval bounds](stack-records.md#refresh-observation-time) for
+completion metadata and rollback.
+
+`stack_writes` calls `stack_record_refresh.publish_locked` while holding the
+record lock. Its narrow `PrimaryPublication` operations write fields under an
+invalid marker, then publish bound start-only evidence as the successful
+primary commit. `RecoveryOperations` supplies only capture, fresh read and
+restoration. A caller-supplied upper bound is discarded. After accepting an
+ordinary `CommittedPublication`, the writer invokes `stack_record_completion`
+with only an explicit clock and an evidence writer. Completion is sampled and
+annotated under the same lock, outside the primary rollback unit. Normal clock
+and annotation failures return a safe warning while preserving the success
+status. Known incomplete publication attempts rollback, while cancellation
+after commit propagates without undoing the successful primary. Cancellation of
+the recovery probe leaves possible publication untouched.
+
+`wheresat_ancestry` uses the pure `integration_time_outcome()` from
+`wheresat_ordering` to decide whether an extra target ancestry question is
+needed. `wheresat_gates` uses the same decision to apply Gate 8. The comparison
+assumes synchronized clocks. A start without an upper bound cannot prove a
+later integration. The canonical ownership map is the
+[git-wheresat module-boundary guide](repository-layout.md#git-wheresat-module-boundaries).
+
+The wire codec binds interval observations to the stored boundary, recorded
+child tip and parent. `record_fields` checks that binding before passing typed
+values to domain decisions. Stop older writers before using the new writer.
+Released bare kinds remain readable. Unreleased delimiter-only extended forms
+are rejected. A failed primary publication leaves the marker malformed when
+repair cannot write configuration; failed annotation leaves a valid successful
+primary record.
+
+`StackRecordRefresher.refresh` preserves `None` for ordinary success and returns
+`RefreshWarning` for a committed state requiring guidance. Its machine states
+are `COMPLETION_UNCONFIRMED` and `PUBLICATION_RECOVERED`.
+`stack_record_publication` probes a failed acknowledgement and returns one of
+`CommittedPublication`, `IncompletePublication`, `UnknownPublication` or
+`InterruptedPublication`, rolling back only a known pending marker. Results
+carry the original failure and any explicit `RestorationState` without changing
+an exception. `PublicationState` describes a completed probe; an interrupted
+probe has no invented state. `stack_record_refresh_result` owns the caller's
+raise-or-warning decision. `stack_record_refresh_messages` only renders text.
+The `StackRecordRefresher.refresh` port returns `RefreshWarning | None`.
+`refresh_record` returns a tuple of warning strings. It appends rendered
+guidance when present and keeps the existing warnings when the writer returns
+`None`. Warnings include no exception details and never assert that an
+unconfirmed annotation is absent.
+
+The command composition root binds `utc_clock.utc_now` when the public clock
+dependency is omitted. `_PortFactories.clock` and the transaction's completion
+clock are explicit callables. `WheresatWrites.clock` is required. Direct
+callers must pass `completion_clock` to `refresh()`; the writer has no
+`refresh_clock` constructor argument and no host-clock fallback. The same
+composition-root callable supplies the start and optional completion samples.
+Non-refresh writer construction needs no clock. Tests use explicit fixed UTC
+clocks or controlled failure clocks.
+
+### Refresh observability and query planning
+
+`stack_record_recovery` records `success` for a confirmed primary, `rejected`
+for known incomplete publication and `unverified` for an unknown or cancelled
+probe. Its span measures the lock-held re-read through the writer's bound
+`read` method. That reader must discard stale configuration listings, as the
+Git implementation does on both entry and exit. A probe interruption propagates
+without rollback.
+
+The command records uncertain publication as `stack_record_write` failure with
+`stack_record_publication_unverified`. A committed primary with unconfirmed
+completion metadata uses outcome `unavailable` and
+`stack_record_completion_unavailable`, while the command remains successful.
+Recovered primary publication uses outcome `recovered` without the completion
+error label. Write cancellation uses outcome `interrupted` and preserves the
+original interruption, arguments and cause. `GateResult.ordering_uncertainty`
+carries only `incomplete` or `overlapping` from the pure chronology decision.
+`observe_assessment` maps these to `refresh_order_incomplete` or
+`refresh_order_overlapping` error kinds. When both occur across candidate
+gates, incomplete takes precedence. Provider times rejected by a decoder are
+missing observations, never a new unbounded label. The error kinds describe
+diagnostic availability, not command status.
+
+The pure `wheresat_ancestry.ordering_questions` planner reuses
+`integration_time_outcome` only to omit an irrelevant target-ancestry query.
+Completed initial answers are inputs, not mutable state; the planner performs
+no I/O and emits no verdict. `initial_questions` plans candidate and shared
+ancestry pairs in evidence order, retaining strongest candidate tiers and
+untiered shared fault scope. Both planners accept domain values without port
+handles. The executor in `wheresat_facts` asks the questions, and Gate 8 uses
+the same decision to judge the assembled facts. The command's
+`evidence_collection` span covers all collection, including this optional
+query. Recovery and collection spans carry only fixed operation names and
+durations. No branch names, paths, commit identities, timestamps or exception
+messages become observation labels.
+
+### Stack-record restoration results
+
+The adapter's `restore_configuration()` and `_undo_write()` return a boolean
+covering every attempted anchor, marker and configuration restoration step.
+Both create and refresh consume it. A create also accounts for restoration of a
+tombstone retired by that attempt. The original error remains the raised object
+with its arguments and cause. `StackRecordError.restoration_complete` exposes
+complete, incomplete or unattempted repair. The domain error's `str()`,
+arguments and cause remain the original diagnostic.
+`stack_record_refresh_messages` owns `restoration_note()` and `error_text()`:
+the result boundary attaches the static note, and create and refresh command
+presentation adds the guidance from typed state. Cancellation keeps its
+original exception and static note. Successful writes and command exit statuses
+are unchanged.
+
+`RecordRecovery` is a purpose-shaped internal protocol with capture, fresh read
+and restore operations, bound by `RecoveryOperations`. `PrimaryPublication`
+contains only anchor, marker and primary-value writes. The seven-operation
+`RefreshTransaction` was removed. Completion annotation has no restoration or
+primary-write capability. Restore callbacks return an explicit boolean;
+`report_restoration` observes it and returns `RestorationState` without
+receiving or changing an exception. Only `raise_original_failure` at the writer
+result boundary attaches `restoration_complete` and static notes while
+preserving the original error object, arguments and cause. Probe or repair
+cancellation returns `InterruptedPublication` and reaches that same boundary
+untouched.
+
+`stack_record_faults` owns the bounded recovery observation wrapper separately
+from publication recovery policy. It also maps incomplete restoration to
+`stack_record_rollback_incomplete`. The `stack_record_restore` operation
+records success or failure, and the command's write observation preserves that
+error kind. Exception details and record identities are never observation
+attributes. See [restoration outcomes](stack-records.md#restoration-outcomes)
+for the operator contract and the conservative meaning of an incomplete result.
+
+### Refresh command adapter boundaries
+
+`RefreshWriter` carries only the lazy writer factory and required completion
+clock. `wheresat_record_refresh` retains refresh admission, expected-record
+checks and orchestration. `wheresat_refresh_queries` reads the retained record
+or reader port and the separate anchor, without formatting or observation.
+`wheresat_refresh_observation` times a supplied write and maps typed outcomes
+to the existing bounded vocabulary, preserving failures unchanged.
+`wheresat_refresh_messages` formats command refusals without opening a record
+port or emitting observations. These adapters retain the existing command text,
+exit statuses, lazy factory behaviour and comparison-token reuse.
+
+Generated codec properties vary branch and pull-request parent identities,
+SHA-1 and SHA-256 object spellings, replay targets and UTC intervals. They
+check complete round-trips, rejection of identity mismatches and reversed
+intervals, and unchanged released bare-kind behaviour. Separate restoration
+properties preserve arbitrary repeated configuration values and their order.

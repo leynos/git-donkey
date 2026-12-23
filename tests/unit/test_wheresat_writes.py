@@ -9,6 +9,7 @@ real-repository integration suites remain the end-to-end checks.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import typing as typ
 
 import pytest
@@ -29,10 +30,13 @@ from tests.unit.wheresat_helpers import (
     OLD_BASE,
     PARENT_HEAD,
     PR_REPOSITORY,
+    TARGET,
     parent_pull_request,
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from git_donkey.stack_record_ports import (
         StackRecordReader,
         StackRecordRefresher,
@@ -117,6 +121,7 @@ class _RecordWriter:
         expected_old: str,
         *,
         expected_record: stack_records.StackRecord,
+        completion_clock: cabc.Callable[[], dt.datetime],
     ) -> None:
         """Record one compare-and-swap refresh."""
         assert expected_record == _record(), "guard the complete observed record"
@@ -154,7 +159,7 @@ def _context(*, reachable: bool = False) -> wheresat_collect.CollectionContext:
         request=wheresat_records.BoundaryRequest(
             branch=_BRANCH,
             child_tip=CHILD_TIP,
-            target=CHILD_TIP,
+            target=TARGET,
             parent=None,
             deep=False,
             heuristic_window=DEFAULT_WINDOW,
@@ -200,6 +205,7 @@ def _writes(
         context,
         make_ref_writer,
         make_record_writer,
+        clock=lambda: dt.datetime(2026, 9, 1, tzinfo=dt.UTC),
     )
 
 
@@ -213,18 +219,15 @@ def test_a_record_refresh_is_written_through_the_record_writer_port() -> None:
     result = writes.record(_established(), requested=True, expected=OLD_BASE)
 
     assert not result, "a successful refresh leaves no warning"
-    assert record_writer.refreshed == [
-        (
-            stack_records.StackRecord(
-                branch=_BRANCH,
-                parent=_record().parent,
-                base=OLD_BASE,
-                recorded_from=CHILD_TIP,
-                evidence=stack_records.EVIDENCE_REFRESHED,
-            ),
-            OLD_BASE,
-        )
-    ], "the refresh is one compare-and-swap through the record writer port"
+    refreshed = dataclasses.replace(
+        _record(),
+        evidence=stack_records.EVIDENCE_REFRESHED,
+        recorded_target=TARGET,
+        recorded_at=dt.datetime(2026, 9, 1, tzinfo=dt.UTC),
+    )
+    assert record_writer.refreshed == [(refreshed, OLD_BASE)], (
+        "the refresh is one compare-and-swap through the record writer port"
+    )
     assert not ref_writer.retained, "recording a stack record retains no boundary"
 
 
@@ -369,3 +372,13 @@ def test_malformed_observation_keeps_its_diagnostic_and_category(
     assert recording_recorder.error_kinds("stack_record_write") == [
         "stack_record_malformed"
     ], "the refusal retains its bounded diagnostic category"
+
+
+def test_write_composition_requires_an_explicit_clock() -> None:
+    """The lower write surface has no independent wall-clock default."""
+    construct = typ.cast(
+        "cabc.Callable[..., wheresat_writes.WheresatWrites]",
+        wheresat_writes.WheresatWrites,
+    )
+    with pytest.raises(TypeError, match="clock"):
+        construct(_context(), _RefWriter, _RecordWriter)

@@ -857,8 +857,13 @@ git wheresat --branch issue-123-fix
 ```
 
 Without `--record` the command never moves a branch, never changes a worktree
-or the index, and writes no stack record. It does add persistent evidence refs
-under `refs/wheresat/`: a fetched parent head is cached at
+or the index, and writes no stack record. With `--record`, the command stores
+when the refresh starts and finishes. A squash that overlaps that write leaves
+its ordering uncertain. The tool treats an integration as later only when it
+follows the completed write. See the
+[refresh interval contract](stack-records.md#refresh-observation-time). The
+command also adds persistent evidence refs under `refs/wheresat/`: a fetched
+parent head is cached at
 `refs/wheresat/parent-head/<owner>/<repository>/<number>` so later runs need
 not fetch it again, and a boundary ref is retained at
 `refs/wheresat/boundary/<branch>` for a boundary that nothing else reaches, so
@@ -942,6 +947,20 @@ Options:
   overwrite such an edit after the comparison. Before retrying, inspect the
   [four stored configuration values](v0-3-0-migration-guide.md#inspect-a-stack-record),
   including the parent. The anchor ref is separate.
+
+A refresh records the replay target and the host's UTC time. A squash already
+included in that target does not weaken the record. An earlier target alone
+cannot prove when the squash happened. Gate 8 can compare the forge merge time
+with the refresh time if the clocks are synchronized. A later squash that
+excludes the boundary demotes the record to derived evidence. Both text and
+JSON reports retain the source kind and show its effective tier.
+
+Missing timestamps and observations in the same second leave the order unknown
+when inclusion cannot be established. Independent evidence may still establish
+the same boundary. A pending rival with equally strong or stronger evidence
+prevents establishing a different boundary. See the
+[recovery design](squash-restack-boundary-recovery.md#refresh-observation-time)
+for the clock assumption.
 
 Refresh a record when its anchor ref has been collected — the configuration
 still names the boundary, and the refresh writes the ref back — or when the
@@ -1027,6 +1046,28 @@ necessarily make fork-point evidence unavailable. A branch deleted through
 plain Git leaves an anchor that names a base and no tip, so a run whose only
 record of the parent is that anchor has no parent head to judge and reports the
 checks that read one as not applicable rather than answering them.
+
+Before using refresh records from this release, stop older processes that write
+stack records. Concurrent old and new writers are unsupported. Existing
+released records remain readable. A refresh commits when its primary evidence
+is published. Completion metadata is optional. Failure to confirm it preserves
+success and prints a warning without changing the success status. Git may have
+applied the annotation before reporting failure, so the warning does not assert
+that the bound is absent. An interruption before commit may leave a malformed
+marker that requires inspection and repair. An interruption after commit
+preserves the successful record. Inspect the record before retrying. See the
+[publication contract](stack-records.md#concurrent-refresh-publication).
+
+A failed acknowledgement after primary publication may still have committed the
+record. A confirmed commit returns success with a safe warning. An unverified
+outcome requires inspecting the record before retrying. Interrupts retain the
+successful primary when commit is confirmed and leave unknown outcomes
+untouched. Warnings omit underlying exception diagnostics.
+
+A failed write that also reports `Rollback incomplete` retains the primary
+failure and adds guidance to inspect the stack record before retrying. The
+attempted repair could not complete every step, so the record's state needs
+inspection even if some original fields remain readable.
 
 ## git donkey-template
 

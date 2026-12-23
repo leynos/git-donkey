@@ -26,6 +26,7 @@ from git_donkey import (
     observability,
     stack_record_faults,
     stack_record_ports,
+    stack_record_refresh_messages,
     stack_records,
     stack_writes,
 )
@@ -435,9 +436,10 @@ def _write_birth_record(
             writer=stack.writer,
         )
     except (stack_record_ports.StackRecordError, GitCommandError, ValueError) as exc:
+        message = stack_record_refresh_messages.error_text(exc)
         helpers._print_error(
             _GIT_DONKEY_PREFIX,
-            f"the branch was created but its stack record was not written: {exc}",
+            f"the branch was created but its stack record was not written: {message}",
         )
         # Reported before it is raised, under the same prefix and emoji every
         # other exit here is reported under, and raised under this class so a

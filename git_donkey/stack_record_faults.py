@@ -4,7 +4,10 @@ A caller that catches a refused record operation records a bounded failure kind,
 so the mapping from the store's exception classes to that vocabulary lives in
 one adapter module rather than in every caller. The record lock wrapper and the
 Git-failure line extractor live here too, so the read and write halves and the
-sweep share one implementation without importing one another.
+sweep share one implementation without importing one another. Restoration
+outcomes and probe timing are observed here separately from recovery policy;
+only bounded states reach the recorder. Restoration reporting returns typed
+state for the caller's re-raise boundary and never changes an exception.
 """
 
 from __future__ import annotations
@@ -33,7 +36,8 @@ def refusal_kind(exc: BaseException) -> observability.ErrorKind | None:
     says only that the operation did not happen. The conflict is named through
     its own class rather than the base error it derives from, because an
     existing record and an anchor write that lost the race are the same
-    finding.
+    finding. An incomplete rollback is reported ahead of the primary failure's
+    broader class, without losing the primary exception or diagnostic.
 
     Parameters
     ----------
@@ -50,6 +54,8 @@ def refusal_kind(exc: BaseException) -> observability.ErrorKind | None:
 
     """
     match exc:
+        case stack_record_ports.StackRecordError(restoration_complete=False):
+            return "stack_record_rollback_incomplete"
         case stack_record_ports.StackRecordConflictError():
             return "stack_record_conflict"
         case ValueError():
@@ -105,3 +111,76 @@ def git_failure(exc: GitCommandError) -> str:
     if lines:
         return lines[0]
     return f"git exited with status {exc.status}"
+
+
+def report_restoration(*, complete: bool) -> stack_record_ports.RestorationState:
+    """Observe and return restoration state without touching a caller's error.
+
+    Parameters
+    ----------
+    complete : bool
+        Whether every restoration step completed successfully.
+
+    Returns
+    -------
+    stack_record_ports.RestorationState
+        Explicit state for the caller's later re-raise boundary.
+
+    """
+    observability.get_recorder().record(
+        observability.Observation(
+            operation="stack_record_restore",
+            outcome="success" if complete else "failure",
+            error_kind=None if complete else "stack_record_rollback_incomplete",
+        )
+    )
+    return (
+        stack_record_ports.RestorationState.COMPLETE
+        if complete
+        else stack_record_ports.RestorationState.INCOMPLETE
+    )
+
+
+def observe_publication_probe(probe: cabc.Callable[[], bool | None]) -> bool | None:
+    """Time and label a recovery query without deciding its restoration policy.
+
+    Parameters
+    ----------
+    probe : collections.abc.Callable
+        Read-only probe returning committed, incomplete or unknown state.
+
+    Returns
+    -------
+    bool | None
+        The probe's result, unchanged.
+
+    Raises
+    ------
+    KeyboardInterrupt
+        If the probe is interrupted, after observing an unknown result.
+
+    """
+    try:
+        with observability.get_recorder().span("stack_record_recovery"):
+            state = probe()
+    except KeyboardInterrupt:
+        _observe_recovery(state=None)
+        raise
+    _observe_recovery(state=state)
+    return state
+
+
+def _observe_recovery(*, state: bool | None) -> None:
+    """Report only the bounded acknowledgement state."""
+    outcomes: dict[bool | None, observability.Outcome] = {
+        True: "success",
+        False: "rejected",
+        None: "unverified",
+    }
+    observability.get_recorder().record(
+        observability.Observation(
+            operation="stack_record_recovery",
+            outcome=outcomes[state],
+            error_kind="stack_record_publication_unverified" if state is None else None,
+        )
+    )

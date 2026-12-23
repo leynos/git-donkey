@@ -14,10 +14,12 @@ See ``docs/stack-records.md`` for the read and write contract.
 from __future__ import annotations
 
 import dataclasses
+import enum
 import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import datetime as dt
 
     from git_donkey import stack_records
 
@@ -32,6 +34,20 @@ inspects or constructs a Git ref path; an adapter alone knows how a
 """
 
 
+class RefreshWarning(enum.Enum):
+    """Typed successful refresh states that need caller-facing guidance."""
+
+    COMPLETION_UNCONFIRMED = "completion_unconfirmed"
+    PUBLICATION_RECOVERED = "publication_recovered"
+
+
+class RestorationState(enum.Enum):
+    """Explicit completion state of a best-effort record restoration."""
+
+    COMPLETE = "complete"
+    INCOMPLETE = "incomplete"
+
+
 class StackRecordRefresher(typ.Protocol):
     """Write-only access to an existing stack record."""
 
@@ -41,8 +57,28 @@ class StackRecordRefresher(typ.Protocol):
         expected_old: str,
         *,
         expected_record: stack_records.StackRecord,
-    ) -> None:
-        """Update an existing record, requiring the observed record and anchor."""
+        completion_clock: cabc.Callable[[], dt.datetime],
+    ) -> RefreshWarning | None:
+        """Update a record and optionally report a committed metadata warning.
+
+        Parameters
+        ----------
+        record : stack_records.StackRecord
+            New primary record to publish.
+        expected_old : str
+            Anchor object identity the caller observed.
+        expected_record : stack_records.StackRecord
+            Complete record observed before assessment.
+        completion_clock : collections.abc.Callable[[], datetime.datetime]
+            Explicit UTC observation sampled after primary publication.
+
+        Returns
+        -------
+        RefreshWarning | None
+            A typed committed state for caller presentation, or no warning on
+            ordinary success.
+
+        """
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -82,7 +118,18 @@ class StackRecordClock(typ.Protocol):
 
 
 class StackRecordError(RuntimeError):
-    """A stack record could not be read or written as the caller required."""
+    """A stack record could not be read or written as the caller required.
+
+    Attributes
+    ----------
+    restoration_complete : bool | None
+        Whether attempted rollback completed, or none when no rollback ran.
+        Typed repair state for caller adapters. The original diagnostic,
+        exception arguments and cause remain unchanged.
+
+    """
+
+    restoration_complete: bool | None = None
 
 
 class StackRecordConflictError(StackRecordError):
@@ -157,3 +204,7 @@ class StackRecordReader(typ.Protocol):
             is not in the past, which is how Git reads an expression it cannot
             parse and is therefore a typo rather than a window.
         """
+
+
+class StackRecordPublicationUncertainError(StackRecordError):
+    """A failed acknowledgement whose primary publication could not be verified."""

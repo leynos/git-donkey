@@ -48,6 +48,7 @@ from git_donkey.wheresat_errors import WheresatGraphError
 from git_donkey.wheresat_faults import Fault
 from git_donkey.wheresat_heads import ParentHead
 from git_donkey.wheresat_records import (
+    Ancestry,
     AttestedCandidate,
     BoundaryRequest,
     EvidenceKind,
@@ -144,6 +145,7 @@ class _SquashedParent:
     landed: str
     target: str
     graph: object = None
+    recorded_target: str | None = None
 
 
 def _squashed_parent(root: Path) -> _SquashedParent:
@@ -335,6 +337,7 @@ def _collected(
             ),
             parent_head=head,
             recorded_from=None,
+            recorded_target=shape.recorded_target,
         ),
     )
 
@@ -380,6 +383,17 @@ class _FailingPrefixListing:
         return self._inner.commits_in_range(
             exclude, include, not_reachable_from=not_reachable_from
         )
+
+
+def test_ordering_a_squash_against_an_earlier_refresh_target(tmp_path: Path) -> None:
+    """The actual graph distinguishes a later landing from divergent histories."""
+    shape = _squashed_parent(tmp_path)
+    tip = git_repo_helpers.advance(shape.repo, message="Child work")
+    before = shape.repo.commit(shape.landed).parents[0].hexsha
+    earlier = dataclasses.replace(shape, recorded_target=before)
+    facts = _facts(earlier, candidate=shape.boundary, child_tip=tip)
+    assert facts.ancestry[shape.landed, before] is Ancestry.NOT_ANCESTOR, facts
+    assert (before, shape.landed) not in facts.ancestry, facts
 
 
 def test_a_commit_that_applies_nothing_is_not_a_twin(tmp_path: Path) -> None:

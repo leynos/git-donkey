@@ -49,6 +49,7 @@ from tests.integration.wheresat_record_helpers import (
     stored_record,
     traced,
 )
+from tests.unit.stack_store_helpers import fixed_refresh_clock
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -158,7 +159,7 @@ def test_an_absent_anchor_is_written_from_the_record_that_still_carries_it(
     assert values[_RECORDED_FROM] == scenario.tip, (
         "the record names the child tip this run was made at"
     )
-    assert values[_EVIDENCE] == stack_records.EVIDENCE_REFRESHED, (
+    assert values[_EVIDENCE].partition("@")[0] == stack_records.EVIDENCE_REFRESHED, (
         "and the evidence kind that says a later run re-stated it"
     )
     assert values[_PARENT] == _parent_value(), (
@@ -290,6 +291,8 @@ def test_a_matching_expectation_refreshes_the_record_in_place(
     assert anchor(scenario) == scenario.boundary, "the anchor is not moved"
     record = stored_record(scenario)
     assert record.base == scenario.boundary, "and the record still names it"
+    with scenario.repo() as repo:
+        assert record.recorded_target == repo.commit("origin/HEAD").hexsha, record
     assert record.recorded_from == scenario.tip, (
         "while naming the child tip the refresh was made at"
     )
@@ -515,7 +518,10 @@ def test_configuration_changed_during_command_is_preserved(
         """Publish the competing generation without moving the boundary."""
         with scenario.repo() as repo:
             stack_writes.GitStackRecordWriter(repo).refresh(
-                winner, scenario.boundary, expected_record=observed
+                winner,
+                scenario.boundary,
+                expected_record=observed,
+                completion_clock=fixed_refresh_clock,
             )
 
     def during_facts(

@@ -44,6 +44,7 @@ from tests.unit.stack_store_helpers import (
     commit_on,
     delete_branch,
     delete_ref_surgically,
+    fixed_refresh_clock,
     make_record,
     make_repo,
     make_writer,
@@ -400,6 +401,7 @@ def _perform(
                 make_record(CHILD, base),
                 expected_record=make_record(CHILD, base),
                 expected_old=base,
+                completion_clock=fixed_refresh_clock,
             )
         case "preserve-without-deleting":
             store.preserve_tip(CHILD, base)

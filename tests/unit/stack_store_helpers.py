@@ -20,6 +20,7 @@ itself.
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 import time
 import typing as typ
@@ -191,3 +192,8 @@ def backdate_tombstone_ref(repo: Repo, ref: str, *, days: int) -> None:
 def backdate_tombstone(repo: Repo, branch: str, *, days: int) -> None:
     """Rewrite a tombstone's reflog so the tombstone reads as ``days`` old."""
     backdate_tombstone_ref(repo, stack_record_git.tombstone_ref_path(branch), days=days)
+
+
+def fixed_refresh_clock() -> dt.datetime:
+    """Return the explicit UTC completion observation for record-writer tests."""
+    return dt.datetime(2026, 9, 1, 11, tzinfo=dt.UTC)

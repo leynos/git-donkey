@@ -12,6 +12,7 @@ about Git history.
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import typing as typ
 from unittest import mock
 
@@ -28,12 +29,14 @@ from tests.unit.wheresat_helpers import (
     CHILD_TIP,
     DEFAULT_WINDOW,
     OLD_BASE,
+    TARGET,
     assessment_of,
     parent_pull_request,
     permissive,
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
     from git import Repo
@@ -106,6 +109,7 @@ class _RecordWriter:
         expected_old: str,
         *,
         expected_record: stack_records.StackRecord,
+        completion_clock: cabc.Callable[[], dt.datetime],
     ) -> None:
         """Record one compare-and-swap refresh."""
         assert expected_record == _record(), "guard the complete observed record"
@@ -168,7 +172,7 @@ def _request() -> wheresat_records.BoundaryRequest:
     return wheresat_records.BoundaryRequest(
         branch=_BRANCH,
         child_tip=CHILD_TIP,
-        target=CHILD_TIP,
+        target=TARGET,
         parent=None,
         deep=False,
         heuristic_window=DEFAULT_WINDOW,
@@ -262,6 +266,7 @@ def _run_with(repo: Repo, setup: _Setup) -> _RunOutcome:
                 ref_reader=make_ref_reader,
                 ref_writer=make_ref_writer,
                 record_writer=make_record_writer,
+                clock=lambda: dt.datetime(2026, 9, 1, tzinfo=dt.UTC),
             ),
         )
     return _RunOutcome(
@@ -402,18 +407,15 @@ def test_a_record_refresh_uses_the_injected_record_writer(
     assert not outcome.ref_factory_calls, (
         "a durable boundary leaves the ref writer factory uncalled"
     )
-    assert record_writer.refreshed == [
-        (
-            stack_records.StackRecord(
-                branch=_BRANCH,
-                parent=_record().parent,
-                base=OLD_BASE,
-                recorded_from=CHILD_TIP,
-                evidence=stack_records.EVIDENCE_REFRESHED,
-            ),
-            OLD_BASE,
-        )
-    ], "the refresh is one compare-and-swap through the record writer port"
+    refreshed = dataclasses.replace(
+        _record(),
+        evidence=stack_records.EVIDENCE_REFRESHED,
+        recorded_target=TARGET,
+        recorded_at=dt.datetime(2026, 9, 1, tzinfo=dt.UTC),
+    )
+    assert record_writer.refreshed == [(refreshed, OLD_BASE)], (
+        "the refresh is one compare-and-swap through the record writer port"
+    )
 
 
 def test_an_unresolved_record_run_builds_no_writer(tmp_path: Path) -> None:

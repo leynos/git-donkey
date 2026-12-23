@@ -13,6 +13,13 @@ pays for no question about one, and a pair the gates never read is never asked
 about. Each question is put once per distinct operand pair, because the same
 pair recurs across candidates and across gates.
 
+The pure :mod:`git_donkey.wheresat_ancestry` question planner reuses the
+chronology decision shared with Gate 8 only to omit irrelevant ancestry
+reads. It takes completed values, returns questions without mutating answers
+and never decides a candidate's verdict. The separate answer executor
+performs the repository reads, and Gate 8 applies the same chronology rule
+to the assembled facts.
+
 A question the repository cannot answer becomes a fault and not a negative
 answer, and a failed listing of the child's own history is fatal to the whole
 set: every reported boundary is a partition of that history, and a partition
@@ -25,6 +32,7 @@ import dataclasses
 import functools
 import typing as typ
 
+from git_donkey import wheresat_ancestry
 from git_donkey.wheresat_collect import (
     CollectedEvidence,
     CollectionContext,
@@ -41,7 +49,6 @@ from git_donkey.wheresat_records import (
     EvidenceKind,
     EvidenceTier,
     GraphFacts,
-    is_record_kind,
     range_key,
 )
 
@@ -58,15 +65,6 @@ class CollectedFacts:
 
     facts: GraphFacts
     faults: tuple[Fault | str, ...] = ()
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class _AncestryQuestion:
-    """One ordered ancestry question and the candidate tier it concerns."""
-
-    left: str
-    right: str
-    tier: EvidenceTier | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -173,6 +171,9 @@ def assemble_facts(
             prefix_patches=patches.prefixes,
             landed_changes=patches.landed_changes,
             prefix_changes=patches.prefix_changes,
+            recorded_target=evidence.recorded_target,
+            recorded_at=evidence.recorded_at,
+            recorded_until=evidence.recorded_until,
             record_recorded_from=evidence.recorded_from,
             range_merges=merges.answers,
         ),
@@ -228,7 +229,7 @@ def _ancestry_answers(
     whether it is an ancestor of the parent head, gate 3 whether the parent's
     integration commit is on the target, and gate 8 whether the recorded-from
     commit is below the child and whether the candidate is below the
-    integration. Nothing else is asked.
+    integration. Only a missing boundary needs integration ordering.
 
     Returns
     -------
@@ -238,16 +239,41 @@ def _ancestry_answers(
         the mapping reads as unknown, never as a negative answer.
 
     """
+    initial = _answer_ancestry(
+        context,
+        wheresat_ancestry.initial_questions(
+            context.request, context.parent, evidence, _tiered_commits(evidence)
+        ),
+    )
+    ordering = _answer_ancestry(
+        context,
+        wheresat_ancestry.ordering_questions(context.parent, evidence, initial.answers),
+    )
+    return _AncestryAnswers(
+        answers={**initial.answers, **ordering.answers},
+        faults=initial.faults + ordering.faults,
+    )
+
+
+def _answer_ancestry(
+    context: CollectionContext,
+    questions: cabc.Iterable[wheresat_ancestry.AncestryQuestion],
+) -> _AncestryAnswers:
+    """Ask a fixed collection of questions and return a fresh answer mapping."""
     answers: dict[tuple[str, str], Ancestry] = {}
     faults: list[Fault] = []
-    for question in _ancestry_pairs(context, evidence):
+    for question in questions:
         left, right = question.left, question.right
         answer, fault = ask(
             f"cannot tell whether {left} is an ancestor of {right}",
             functools.partial(context.graph.is_ancestor, left, right),
         )
         if fault is not None:
-            faults.append(dataclasses.replace(fault, tier=question.tier))
+            faults.append(
+                dataclasses.replace(
+                    fault, tier=question.tier, boundaries=question.boundaries
+                )
+            )
         elif answer is not None:
             answers[left, right] = answer
     return _AncestryAnswers(answers=answers, faults=tuple(faults))
@@ -650,100 +676,9 @@ def _empty_facts(context: CollectionContext, evidence: CollectedEvidence) -> Gra
         child_history=CommitRange(()),
         cumulative_patch={},
         landed_patch=None,
+        recorded_target=evidence.recorded_target,
         record_recorded_from=evidence.recorded_from,
     )
-
-
-def _ancestry_pairs(
-    context: CollectionContext, evidence: CollectedEvidence
-) -> tuple[_AncestryQuestion, ...]:
-    """Return every ordered ancestry question the gates will read.
-
-    One pair per candidate is asked against the child tip, because every
-    candidate must lie on the child's history. The parent head and the
-    integration commit are asked about only when the run recovered them, and
-    the integration commit is only asked about a candidate a stack record named,
-    because gate 8's second clause is about a record's claim.
-
-    A question about a candidate carries that candidate's strongest evidence
-    tier, so a failed query for an inferred candidate cannot displace an
-    attested boundary. Questions about shared landing state and the recorded
-    commit carry no tier and stay conservative.
-
-    Returns
-    -------
-    tuple[_AncestryQuestion, ...]
-        Ordered questions, deduplicated with the first occurrence kept so the
-        report's reasons read in the order they arose.
-
-    """
-    child_tip = context.request.child_tip
-    tiered = _tiered_commits(evidence)
-    questions = [_AncestryQuestion(commit, child_tip, tier) for commit, tier in tiered]
-    questions.extend(_parent_head_questions(evidence, tiered))
-    questions.extend(_shared_ancestry_questions(context, evidence, tiered))
-    return _deduplicated_questions(questions)
-
-
-def _parent_head_questions(
-    evidence: CollectedEvidence,
-    tiered: cabc.Sequence[tuple[str, EvidenceTier]],
-) -> tuple[_AncestryQuestion, ...]:
-    """Return each candidate's question against the recovered parent head."""
-    if evidence.parent_head is None:
-        return ()
-    head = evidence.parent_head.commit
-    return tuple(_AncestryQuestion(commit, head, tier) for commit, tier in tiered)
-
-
-def _shared_ancestry_questions(
-    context: CollectionContext,
-    evidence: CollectedEvidence,
-    tiered: cabc.Sequence[tuple[str, EvidenceTier]],
-) -> tuple[_AncestryQuestion, ...]:
-    """Return landing and recorded-from questions, which carry no candidate tier."""
-    questions: list[_AncestryQuestion] = []
-    landed = _landed(context)
-    if landed is not None:
-        questions.append(_AncestryQuestion(landed, context.request.target))
-        tier_by_commit = dict(tiered)
-        questions.extend(
-            _AncestryQuestion(one.commit, landed, tier_by_commit[one.commit])
-            for one in evidence.candidates
-            if is_record_kind(one.kind)
-        )
-    child_tip = context.request.child_tip
-    if evidence.recorded_from is not None and evidence.recorded_from != child_tip:
-        questions.append(_AncestryQuestion(evidence.recorded_from, child_tip))
-    return tuple(questions)
-
-
-def _deduplicated_questions(
-    questions: cabc.Sequence[_AncestryQuestion],
-) -> tuple[_AncestryQuestion, ...]:
-    """Return questions in order, keeping the first position of each pair.
-
-    A pair can be both a candidate's question and a shared landing or
-    recorded-from question. When any use is shared, the pair carries no
-    candidate tier, so a shared failure remains conservative rather than
-    inheriting the tier of whichever candidate happened to be listed first.
-
-    Returns
-    -------
-    tuple[_AncestryQuestion, ...]
-        The deduplicated questions, with any pair shared by an untiered use
-        kept untiered at its first position.
-    """
-    unique: list[_AncestryQuestion] = []
-    positions: dict[tuple[str, str], int] = {}
-    for question in questions:
-        pair = (question.left, question.right)
-        if pair not in positions:
-            positions[pair] = len(unique)
-            unique.append(question)
-        elif question.tier is None:
-            unique[positions[pair]] = _AncestryQuestion(question.left, question.right)
-    return tuple(unique)
 
 
 def _tiered_commits(

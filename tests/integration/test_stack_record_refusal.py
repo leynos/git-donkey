@@ -342,3 +342,33 @@ def test_a_refused_record_write_still_applies_the_template_overlay(
     assert (worktree / scenario.branch / ".editorconfig").is_file(), (
         "the template overlay was applied to the worktree that was created"
     )
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_create_error_output_renders_explicit_restoration_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    complete: bool,
+) -> None:
+    """Create keeps rollback guidance after removing domain-side formatting."""
+    scenario = donkey_helpers.new_scenario(tmp_path, monkeypatch, "child")
+    _stack_a_parent(scenario.repo)
+    failure = stack_record_ports.StackRecordError("primary create failure")
+    original_cause = ValueError("original create cause")
+    failure.__cause__ = original_cause
+    failure.restoration_complete = complete
+    _refuse_writes(monkeypatch, failure)
+    with pytest.raises(SystemExit) as caught:
+        donkey.run_git_donkey(scenario.branch, "parent", no_pull=True)
+    stderr = capsys.readouterr().err
+    assert "primary create failure" in stderr, (
+        "the primary failure reaches the operator"
+    )
+    assert ("Rollback incomplete" in stderr) is (not complete), (
+        "create renders guidance only for incomplete repair"
+    )
+    assert caught.value.__cause__ is failure, "the command retains the original error"
+    assert failure.args == ("primary create failure",), "the original arguments survive"
+    assert failure.__cause__ is original_cause, "the original cause survives"

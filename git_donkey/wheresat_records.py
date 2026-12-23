@@ -25,6 +25,7 @@ import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import datetime as dt
 
     from git_donkey import stack_records
     from git_donkey.wheresat_errors import FailureClass
@@ -126,6 +127,10 @@ class GateName(enum.StrEnum):
 
 GATE_NAMES: typ.Final[tuple[GateName, ...]] = tuple(GateName)
 """Every gate, in the order the procedure lists them and reports them."""
+
+
+type OrderingUncertainty = typ.Literal["incomplete", "overlapping"]
+"""Pure reason a refresh interval cannot order the forge integration."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -379,12 +384,16 @@ class GateResult:
     nothing, and the flag is what tells the report to render it as not
     applicable rather than as a question that went unanswered. Applicability is
     decided from the run's inputs, so a fault cannot shrink the gate set.
+    ``ordering_uncertainty`` names a typed Gate 8 diagnostic for the outer
+    observation adapter. It contains no report text or provider values and does
+    not change eligibility, verdicts or the report wire shape.
     """
 
     name: GateName
     outcome: GateOutcome
     detail: str
     applicable: bool = True
+    ordering_uncertainty: OrderingUncertainty | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -408,6 +417,7 @@ class ParentPullRequest:
     base_repository: str
     landed: str | None
     stacked: bool
+    merge_instant: dt.datetime | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -520,6 +530,9 @@ class GraphFacts:
     cumulative_patch: cabc.Mapping[str, str | None]
     landed_patch: str | None
     record_recorded_from: str | None
+    recorded_target: str | None = None
+    recorded_at: dt.datetime | None = None
+    recorded_until: dt.datetime | None = None
     # Merge commits per replay range, keyed the way the ranges are. A range key
     # absent here was never read for merges, which is every case but a run that
     # established a boundary and is about to print a replay plan.

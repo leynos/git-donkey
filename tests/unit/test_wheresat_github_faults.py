@@ -37,6 +37,7 @@ Run this module directly with pytest::
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import sys
 import time
 import types
@@ -625,3 +626,32 @@ def test_an_injected_payload_cache_is_visible_and_replaceable() -> None:
     replacement = PayloadCache()
     replaced = dataclasses.replace(client, cache=replacement)
     assert replaced.cache is replacement, "the caller can replace the cache object"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, "invalid", "2026-09-01T09:30:00", "2026-09-01T09:30:00+01:00"],
+)
+def test_unknown_merge_clock_preserves_reporting_value(value: str | None) -> None:
+    """The HTTP adapter classifies unusable UTC instants before domain evaluation."""
+    client = _client(_StubSession(_StubResponse(200, {"merged_at": value})))
+    parent = client.pull_request(_IDENTITY)
+    assert parent.merge_instant is None, (
+        "invalid clock values supply no ordering evidence"
+    )
+    assert parent.merged_at == value, (
+        "the reporting contract preserves the provider value"
+    )
+
+
+@pytest.mark.parametrize("suffix", ["Z", "+00:00"])
+def test_merge_clock_is_translated_at_http_boundary(suffix: str) -> None:
+    """The provider string stays reportable while gates receive an aware instant."""
+    value = f"2026-09-01T09:30:00{suffix}"
+    client = _client(_StubSession(_StubResponse(200, {"merged_at": value})))
+    parent = client.pull_request(_IDENTITY)
+    expected = dt.datetime(2026, 9, 1, 9, 30, tzinfo=dt.UTC)
+    assert parent.merge_instant == expected, "the HTTP boundary translates UTC values"
+    assert parent.merged_at == value, (
+        "the provider spelling remains available for reports"
+    )

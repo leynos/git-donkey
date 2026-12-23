@@ -13,6 +13,7 @@ import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import datetime as dt
 
     from git import Repo
 
@@ -54,6 +55,10 @@ class WheresatDependencies:
         Factory for the record writer used when a recording run needs one.
         ``None`` uses the Git-backed writer.
 
+    clock : collections.abc.Callable[[], datetime.datetime] | None, optional
+        UTC refresh observation port. ``None`` selects the named production UTC
+        adapter at command composition without reading the clock yet.
+
     """
 
     repo: Repo | None = None
@@ -64,3 +69,4 @@ class WheresatDependencies:
     record_writer: (
         cabc.Callable[[Repo], stack_record_ports.StackRecordRefresher] | None
     ) = None
+    clock: cabc.Callable[[], dt.datetime] | None = None

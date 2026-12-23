@@ -59,6 +59,9 @@ class Fault:
     error_kind : FailureClass
         The bounded class of the failure, in the domain's own vocabulary. The
         orchestrator maps it to the recorder's label where it records one.
+    boundaries : tuple[str, ...], optional
+        Known boundaries affected by the query. Empty means unrestricted.
+        Independent same-boundary proof survives a scoped read failure.
     tier : EvidenceTier | None, optional
         The strongest evidence the failed source could have produced, or
         ``None`` when the source is not one whose reach this version ranks.
@@ -68,6 +71,7 @@ class Fault:
     reason: str
     error_kind: FailureClass
     tier: EvidenceTier | None = None
+    boundaries: tuple[str, ...] = ()
 
 
 def unranked(reasons: cabc.Iterable[str]) -> tuple[Fault, ...]:
@@ -256,7 +260,11 @@ def _outranked(assessment: Established, faults: cabc.Sequence[Fault | str]) -> b
 
     """
     weakest = weakest_tier(one.kind for one in assessment.support)
-    return any(_reported_fault(fault, weakest=weakest) for fault in faults)
+    return any(
+        _reported_fault(fault, weakest=weakest)
+        for fault in faults
+        if not (isinstance(fault, Fault) and fault.boundaries == (assessment.old_base,))
+    )
 
 
 def _reported_fault(fault: Fault | str, *, weakest: EvidenceTier) -> bool:

@@ -34,8 +34,10 @@ from git_donkey.wheresat_records import (
     Assessment,
     BoundaryRequest,
     Candidate,
+    DerivedCandidate,
     Established,
     EvidenceKind,
+    EvidenceTier,
     Indeterminate,
     Unresolved,
 )
@@ -139,10 +141,17 @@ def _listed(commits: cabc.Sequence[str]) -> tuple[str, ...]:
     return tuple(commits[:RENDER_COMMIT_LIMIT])
 
 
+def _effective_tier(candidate: Candidate) -> EvidenceTier:
+    """Report the weight after demotion while preserving the original kind."""
+    if isinstance(candidate, DerivedCandidate):
+        return EvidenceTier.DERIVED
+    return TIERS[candidate.kind]
+
+
 def _candidate_line(candidate: Candidate) -> str:
     """Return one candidate as a rendered line."""
     return (
-        f"  {TIERS[candidate.kind].value:<9} {candidate.kind.value:<24}"
+        f"  {_effective_tier(candidate).value:<9} {candidate.kind.value:<24}"
         f" {_abbreviate(candidate.commit)}  {candidate.source}"
     )
 
@@ -436,7 +445,7 @@ def _json_candidates(assessment: Assessment) -> list[_Payload]:
         {
             "commit": candidate.commit,
             "kind": candidate.kind.value,
-            "tier": TIERS[candidate.kind].value,
+            "tier": _effective_tier(candidate).value,
             "source": candidate.source,
         }
         for candidate in assessment.candidates
@@ -540,7 +549,7 @@ def _json_payload(assessment: Assessment, request: BoundaryRequest) -> _Payload:
             {
                 "commit": candidate.commit,
                 "kind": candidate.kind.value,
-                "tier": TIERS[candidate.kind].value,
+                "tier": _effective_tier(candidate).value,
             }
             for candidate in established.support
         ]

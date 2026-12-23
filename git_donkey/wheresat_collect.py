@@ -17,10 +17,8 @@ branch being deleted. It proposes no boundary of its own: it feeds the rungs
 that need a parent head, which is exactly the role the recovery procedure gives
 it.
 
-Two rungs are the deep comparison, and they are the only ones a run can leave
-out: a deep comparison asks whether the work a child commit carries already landed on
-the target, and that is a cost the user chooses to pay, so a run without the
-flag does not put the question at all rather than answering it emptily (see
+Two optional rungs compare the child against landed content. A run without
+deep comparison puts neither question (see
 :mod:`git_donkey.wheresat_deep`). What the comparison finds is inferred
 evidence, so a comparison that could not be taken is carried in the run's
 warnings rather than among the faults: a fault forces the verdict
@@ -73,6 +71,7 @@ from git_donkey.wheresat_records import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import datetime as dt
 
     from git_donkey.stack_record_ports import RefName
     from git_donkey.wheresat_heads import ParentHead
@@ -160,6 +159,7 @@ class CollectionContext:
     shared_record: wheresat_shared_record.SharedRecordResult = dataclasses.field(
         default_factory=wheresat_shared_record.SharedRecordAbsent
     )
+    refresh_time: dt.datetime | None = None
     observed_record: stack_records.RecordResult | None = None
     parent_head: ParentHead | None = None
     scan: wheresat_deep.Scan = dataclasses.field(default_factory=wheresat_deep.Scan)
@@ -227,6 +227,9 @@ class CollectedEvidence:
     warnings: tuple[str, ...] = ()
     capped: bool = False
     rung_outcomes: tuple[RungOutcome, ...] = ()
+    recorded_target: str | None = None
+    recorded_at: dt.datetime | None = None
+    recorded_until: dt.datetime | None = None
 
 
 def _record_evidence(context: CollectionContext) -> CollectionResult:
@@ -513,10 +516,18 @@ def collect_evidence(
     asked = _asked_for(context.request, sources)
     candidates, rung_faults, rung_outcomes = _rung_results(prepared, asked)
     kept, cap_faults, capped = _capped(candidates)
+    record = (
+        prepared.record
+        if isinstance(prepared.record, stack_records.StackRecord)
+        else None
+    )
     return CollectedEvidence(
+        recorded_target=record.recorded_target if record else None,
+        recorded_at=record.recorded_at if record else None,
+        recorded_until=record.recorded_until if record else None,
         candidates=kept,
         parent_head=prepared.parent_head,
-        recorded_from=_recorded_from(prepared.record),
+        recorded_from=record.recorded_from if record else None,
         faults=(
             *unranked(faults),
             *rung_faults,
@@ -674,15 +685,6 @@ def _fork_point_refs(context: CollectionContext) -> tuple[RefName, ...]:
     if context.parent_head is not None and context.parent_head.ref:
         refs.append(context.parent_head.ref)
     return tuple(refs)
-
-
-def _recorded_from(record: stack_records.RecordResult) -> str | None:
-    """Return the child tip a stack record was written against, if there is one."""
-    match record:
-        case stack_records.StackRecord(recorded_from=tip):
-            return tip
-        case _:
-            return None
 
 
 def _record_candidate(

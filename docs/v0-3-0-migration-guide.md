@@ -71,7 +71,29 @@ after the comparison. Scripts must handle this refusal.
 
 Python callers of `StackRecordRefresher.refresh` and
 `GitStackRecordWriter.refresh` must pass the complete record observed before
-assessment as the keyword-only argument `expected_record`.
+assessment as the keyword-only argument `expected_record`. They must also pass
+`completion_clock`, a callable returning an aware UTC `datetime.datetime`.
+Choose that clock once in application composition and supply it explicitly:
+
+```python
+from git_donkey.utc_clock import utc_now
+
+writer.refresh(
+    replacement,
+    previous.base,
+    expected_record=previous,
+    completion_clock=utc_now,
+)
+```
+
+The writer no longer accepts `refresh_clock` on its constructor, and refresh
+never selects a host clock implicitly. Direct `WheresatWrites` construction
+also requires a clock. Non-refresh writer construction remains unchanged.
+Ordinary success still returns `None`; degraded successful refreshes now return
+`RefreshWarning` rather than presentation text. Render it through
+`stack_record_refresh_messages.warning_text()` at the caller boundary. The CLI
+continues to choose its production clock at command composition and prints the
+existing warnings with unchanged success statuses.
 
 ### Inspect a stack record
 
@@ -98,3 +120,63 @@ order shown above. A missing key has no value below its label.
 All commands available in 0.2.0 remain available with their existing names and
 defaults. `--reviewed-pid` adds an explicit process-inspection review option to
 `git scratch migrate`, `update` and `clean`.
+
+## Stack-record refresh targets
+
+`git wheresat --record` now captures the resolved refresh target and UTC time in
+`branch.<branch>.stackBaseEvidence`. Older readers treat this extended value
+as unclassified evidence, which may change precedence. Birth and legacy records
+remain readable.
+
+A squash already included in the refresh target does not demote the record. An
+absent, ancestral, divergent or unreadable target alone cannot establish
+refresh ordering. A pending rival with equal or stronger evidence blocks
+establishment of a different boundary. An old `--onto` alone cannot prove
+whether the squash happened before or after refresh.
+
+See the [users' guide](users-guide.md#git-wheresat) for refresh usage and the
+[stack-record design](stack-records.md) for the storage format.
+
+### Refresh observation time
+
+New refresh records extend the evidence value to
+`stack-record-refreshed@v1:<JSON>`. Readers predating the extension may
+classify it as unknown or malformed. Older records remain readable without
+migration. The start is captured before lock admission. Publishing start-only
+evidence successfully commits the primary record. Completion is sampled after
+publication and annotated as optional metadata. Under synchronized host and
+forge clocks, integration after completion demotes the record and integration
+before the start preserves it. Overlapping or same-second observations remain
+indeterminate. Released older records have no interval and cannot prove a later
+integration. See the
+[recovery design](squash-restack-boundary-recovery.md#refresh-observation-time)
+for the full contract and limitations.
+
+The new tuple binds observations to the stored parent, boundary and recorded
+child tip. Stop old record-writing processes before upgrading. Concurrent old
+and new writers are unsupported. Released bare evidence kinds need no
+migration. Unreleased delimiter-only extended forms are rejected. A pending
+marker from an interrupted pre-commit write is malformed and requires
+inspection and repair. Clock or annotation failure after commit preserves
+primary success and warns that completion metadata could not be confirmed. The
+annotation may already have applied before Git reported failure, so the warning
+does not assert that the bound is absent. Cancellation after commit propagates
+without rollback. See
+[publication](stack-records.md#concurrent-refresh-publication).
+
+A reported final-write error is checked against the stored primary. Confirmed
+publication returns success with a warning. Unknown publication is reported
+explicitly and requires inspection before retrying. Neither case rolls back a
+possibly committed record. Cancellation keeps its original exception and a safe
+note about the observed publication state.
+
+Failed writes now report incomplete rollback explicitly while retaining the
+primary error. If the diagnostic says `Rollback incomplete`, inspect the stack
+record before retrying. This adds operator guidance and bounded telemetry,
+without changing the command's failure status or successful publication rules.
+
+Python callers should inspect `StackRecordError.restoration_complete` and use
+`stack_record_refresh_messages.error_text(error)` when presenting rollback
+failures. The domain error's `str()` retains its original diagnostic. Create
+and refresh command output already use this renderer and retain rollback
+guidance.

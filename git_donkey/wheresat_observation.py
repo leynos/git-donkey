@@ -73,6 +73,7 @@ def observe_assessment(assessment: wheresat_records.Assessment) -> None:
             operation=_ASSESSMENT,
             outcome=_VERDICT_OUTCOMES[type(assessment)],
             verdict=VERDICT_WORDS[type(assessment)],
+            error_kind=_ordering_error_kind(assessment.gates),
         )
     )
 
@@ -144,3 +145,15 @@ def observe_failure() -> None:
             error_kind="usage_refusal",
         )
     )
+
+
+def _ordering_error_kind(
+    gates: cabc.Sequence[wheresat_records.GateResult],
+) -> observability.ErrorKind | None:
+    """Map typed uncertainty without reading report text or private values."""
+    reasons = {gate.ordering_uncertainty for gate in gates}
+    if "incomplete" in reasons:
+        return "refresh_order_incomplete"
+    if "overlapping" in reasons:
+        return "refresh_order_overlapping"
+    return None

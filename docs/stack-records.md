@@ -75,14 +75,45 @@ authoritative for the thing it is actually good at.
 Configuration holds the **values**, under four keys in the branch's own
 configuration section:
 
-| Key                                     | Holds                                 |
-| --------------------------------------- | ------------------------------------- |
-| `branch.<branch>.stackParent`           | the parent's identity, versioned      |
-| `branch.<branch>.stackBase`             | the boundary commit, a full object ID |
-| `branch.<branch>.stackBaseRecordedFrom` | the child tip observed when written   |
-| `branch.<branch>.stackBaseEvidence`     | the evidence kind that established it |
+| Key                                     | Holds                                              |
+| --------------------------------------- | -------------------------------------------------- |
+| `branch.<branch>.stackParent`           | the parent's identity, versioned                   |
+| `branch.<branch>.stackBase`             | the boundary commit, a full object ID              |
+| `branch.<branch>.stackBaseRecordedFrom` | the child tip observed when written                |
+| `branch.<branch>.stackBaseEvidence`     | evidence kind and optional refresh target and time |
 
 _Table 1: the four configuration keys that carry a record's values._
+
+A refresh writes `stack-record-refreshed@v1:<JSON>` into the evidence field.
+The compact JSON array stores the boundary, recorded child tip, stored parent
+spelling, target, UTC start and UTC completion in that order. The first three
+bind the observations to independently stored identity fields. Readers reject a
+mismatch before exposing a target or interval to the domain. The tuple is
+reversible and independent of delimiter characters inside parent names.
+
+The start is captured before lock admission. After writing the identity fields,
+the writer publishes one evidence value with a null completion bound.
+Successful publication of that value is the primary commit point. The record is
+complete, readable and authoritative from then on, and is never rolled back
+afterwards. Caller-supplied completion bounds are discarded before primary
+publication.
+
+The writer samples completion only after this commit point, then attempts to
+annotate the bound while retaining the lock. The annotation is optional
+ordering metadata. A normal clock or annotation failure preserves primary
+success and warns that completion metadata could not be confirmed through the
+command's existing warnings path. The annotation may already have applied
+before Git reported failure, so this warning does not assert its absence.
+Missing completion cannot prove that integration followed the refresh. Keyboard
+interruption after commit propagates without rollback. Malformed metadata,
+invalid UTC timestamps and mismatched identities make a record malformed.
+
+Released bare birth, refreshed and unclassified kinds remain readable without
+migration and supply no target or interval. Delimiter-only extended spellings
+from development versions were never released and are rejected. Stop older
+record writers before using the new writer. Concurrent use of older and new
+writers is unsupported. The binding detects an older writer changing identity
+under new evidence, but it does not coordinate writers that omit this protocol.
 
 The anchor ref `refs/stack-bases/<encoded-branch>` holds the same boundary
 commit as `stackBase`. It exists to keep that commit reachable, so `git gc`
@@ -152,6 +183,15 @@ Readers classify a stored value by its spelling: a `refs/remotes/` value names
 a remote-tracking ref and is read directly, while any other value names a local
 branch, with a leading `refs/heads/` removed for the branch name. The birth
 writer does not itself write a remote-tracking parent.
+
+### Refresh observation time
+
+The versioned evidence tuple carries the resolved target and aware UTC start
+and completion observations. The adapter rejects malformed timestamps and
+non-zero offsets. Released legacy kinds remain readable without observations.
+The
+[recovery design](squash-restack-boundary-recovery.md#refresh-observation-time)
+defines how the interval affects evidence strength.
 
 ## Who writes what
 
@@ -365,3 +405,149 @@ directions, `tests/integration/features/git_plonk_stack.feature` covers
 tombstoning, sweeping, pruning, and the dry run, and
 `tests/integration/features/git_wheresat.feature` covers a child still finding
 its parent after `git plonk --hard` has deleted that parent's branch.
+
+### Typed UTC observations
+
+The shared timestamp codec in `git_donkey.utc_observations` belongs to the
+record and GitHub translation boundaries. `StackRecord.recorded_at` and
+`GraphFacts.recorded_at` carry aware UTC `datetime.datetime` values.
+`ParentPullRequest.merge_instant` carries the validated forge instant.
+`merged_at` keeps the original provider spelling for existing reports. The real
+and fake adapters populate both representations consistently. Malformed, naive
+and non-UTC provider timestamps produce an unknown merge instant. Malformed
+stored timestamps make the record malformed.
+
+Gate 8 compares typed instants and rounds down to whole seconds. It parses no
+stored timestamp spelling. Chronological outcomes state their synchronized
+clock assumption explicitly and remain an inference under that assumption.
+
+When a squash excludes the recorded boundary, a birth record alone cannot
+establish the order of integration. The report omits that record from its
+supporting evidence. A pull request head that independently establishes the
+same boundary still supports replay. This also applies to forked parents.
+
+The Git storage adapter decodes the evidence wire field through
+`git_donkey.stack_record_evidence` before constructing `RecordFields`. The
+domain receives the evidence kind, target, typed observations and explicit
+`evidence_error` separately. The domain model imports neither that codec nor
+the timestamp parser. Known incomplete publication attempts rollback before
+releasing the mutation lock. Post-commit clock and annotation failures preserve
+the successful primary and return a safe warning. An unrepaired partial
+publication remains malformed.
+
+### Concurrent refresh publication
+
+After the anchor compare-and-swap succeeds, the writer publishes the reserved
+malformed evidence marker `stack-record-refreshed@` before changing any
+configuration fields. The primary evidence value is written after the parent,
+boundary and recorded child tip. This successful write is the point of no
+return. Readers see the previous record, a malformed in-flight record, or the
+successful start-only record. A subsequent optional annotation may add the
+completion bound. Both readable versions bind observations to the same
+identity, so a reader cannot apply an old interval to changed fields. Reader
+queries create no files and acquire no record mutation lock.
+
+If primary evidence cannot be written while configuration is locked, the marker
+stays malformed even when the boundary is unchanged. Before commit, rollback
+restores the anchor by compare-and-swap, then publishes the marker before
+restoring configuration. Previous evidence is restored last only after every
+earlier restoration step succeeds. If the marker cannot be published,
+configuration edits stop while preserving the attempted anchor restoration. An
+unrepaired pre-commit publication remains malformed.
+
+After commit, there is no rollback. Ordinary completion-clock or annotation
+failures preserve the successful primary and return an unconfirmed-metadata
+warning without changing the success status. A failed clock leaves start-only
+evidence; an annotation may have applied before its acknowledgement failed.
+Keyboard interruption propagates while preserving that record. Operators should
+inspect the stored record before retrying an interrupted refresh. Creation
+retains its existing publication order and recovery behaviour.
+
+### Uncertain publication acknowledgement
+
+A final evidence call can apply its Git write and then report an error or
+interruption. The writer probes the current record under its existing lock. An
+exact primary-record match confirms commit. A successfully read pending marker
+proves publication incomplete and allows rollback. An unreadable probe or
+another observed state leaves publication unknown, so no rollback occurs.
+
+A confirmed commit after a reported Git error returns success with a static
+warning and retains the start-only record. An unknown error outcome raises
+`StackRecordPublicationUncertainError` and requires inspection before retrying.
+A `KeyboardInterrupt` raised by the original write propagates with a static
+note naming confirmed or unknown publication when the probe completes.
+Cancellation during the probe propagates directly and leaves its unknown
+outcome untouched. Probe and annotation diagnostics are never interpolated into
+warnings or those notes.
+
+The recovery probe uses the writer's bound `read` method, which discards cached
+configuration listings on entry and exit. Substituted readers retain this
+freshness obligation. A `KeyboardInterrupt` during the probe propagates and
+leaves possible publication untouched. Recovery outcomes use the bounded
+`stack_record_recovery` operation, with `success` for a confirmed primary,
+`rejected` for a pending marker and `unverified` for an unreadable or cancelled
+probe. Its span times the lock-held read without exposing branch names, object
+identities, paths or diagnostics.
+
+### Restoration outcomes
+
+`restore_configuration()` and the Git writer's `_undo_write()` return a boolean
+restoration outcome. It is true only when the anchor and every required
+configuration step complete. An anchor refusal, an unwritable invalid marker,
+or any failed unset or add makes the result false. Evidence stays unpublished
+when an earlier restoration step failed. An unavailable marker stops further
+configuration edits after the anchor repair was attempted.
+
+Tombstone repair counts an unchanged prior tip as restored. It recreates a
+missing tombstone using an absence-only compare-and-swap, while a different tip
+is preserved and reported as incomplete restoration.
+
+Create and refresh consume that result without replacing the original write
+failure. `StackRecordError.restoration_complete` is `None` when no rollback ran,
+`True` after complete restoration and `False` after incomplete restoration.
+The original exception object, arguments and cause remain intact. Incomplete
+restoration remains typed state in the domain error. Its original `str()`,
+arguments and cause are preserved. The adapter's `error_text()` renderer adds
+static inspection guidance to create and refresh command output; the result
+boundary uses `restoration_note()` for exception notes. `KeyboardInterrupt`
+retains its identity and gets the same static note. A new interruption during
+repair still propagates. These outcomes describe completion of the repair
+steps, not an independent verification against writers that ignore the lock.
+
+The `stack_record_restore` observation reports `success` or `failure`, with
+`stack_record_rollback_incomplete` for incomplete repair. No repair diagnostic,
+branch, path or object identity enters the observation. The primary operation
+still fails; rollback never converts a failed write to success or changes a
+successfully committed write. Operators must inspect an incomplete repair
+before retrying, including when its unchanged fields happen to remain readable.
+
+### Explicit refresh inputs and typed outcomes
+
+The refresh port requires `completion_clock` alongside `expected_record`.
+Command composition chooses the production UTC callable once and passes it
+through `RefreshWriter`; lower write helpers have no default clock. Direct
+Python callers supply their own UTC callable on each refresh. Birth, cleanup
+and read-only writer operations need no refresh clock.
+
+Primary publication and recovery return four typed outcomes:
+`CommittedPublication`, `IncompletePublication`, `UnknownPublication` and
+`InterruptedPublication`. Each retains the relevant original failure and any
+explicit restoration state without mutating an exception.
+`stack_record_refresh_result` chooses the caller's error or warning and owns
+the single re-raise boundary that attaches restoration status and static notes.
+`stack_record_refresh_messages` only renders text. The write port returns
+`RefreshWarning` for committed-but-unconfirmed states; the command renders it
+only after observing the write. Querying the observed record, observing write
+outcomes and formatting operator guidance are separate adapters. The first
+readable primary publication remains the commit point, and no presentation
+change allows rollback after successful publication.
+
+Primary publication receives only bound anchor, marker and value-write
+operations. Recovery receives only capture, fresh-read and restore operations.
+The completion unit is invoked separately after an ordinary commit and receives
+only a required clock and an evidence writer, so optional completion failure
+cannot invoke primary rollback. A recovered commit returns its existing warning
+without attempting completion. An interrupted probe or repair yields an
+`InterruptedPublication` with no invented completed probe state; the caller
+raises that interruption unchanged. `report_restoration` returns typed state
+and emits bounded observations without attaching status or notes itself.

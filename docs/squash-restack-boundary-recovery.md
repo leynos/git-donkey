@@ -237,17 +237,21 @@ boundary under evaluation.
    the commit is the boundary. Those are why it is one gate among eight rather
    than the whole answer.
 8. **`record-not-superseded`** — applies only to a stack-record candidate. The
-   recorded child tip still exists and is an ancestor of the current
-   `child_tip`, and the recorded boundary is still an ancestor of the parent's
-   landed integration. The record stores no integration timing, so the gate
-   infers supersession from ancestry alone: when the parent's landed history no
-   longer holds the recorded boundary, the record is treated as superseded.
-   That inference does not establish that the integration happened after the
-   record was refreshed; it only shows that the landed history no longer holds
-   the boundary the record attests. `FAILED` demotes the record from attested
-   to derived and records the reason; it does not by itself refuse, and the
-   demoted record may still establish the boundary once another independent
-   source agrees with it.
+   recorded child tip must remain in the child's history. If the parent's
+   integration excludes the boundary, the gate checks the replay target
+   observed at refresh. A target containing the integration preserves the claim
+   after a squash. An integration descending from that target does not prove
+   whether refresh preceded integration. A valid UTC observation and forge
+   merge time may establish ordering under the synchronized-clock assumption
+   described below. Otherwise the clause stays indeterminate. A discarded child
+   tip or proven supersession demotes the record to derived evidence, which
+   needs independent corroboration. Missing or divergent ordering evidence
+   makes the clause indeterminate. An unanswered record cannot establish a
+   boundary or serve as demoted corroboration. A sole pending claim yields an
+   indeterminate verdict. An independent pull request head can still establish
+   the boundary without citing that pending record when it names the same
+   boundary. A pending rival that could establish a different boundary at the
+   same or stronger rank prevents establishment until its gates answer.
 
 An `Established` result requires every **applicable** gate to return `PASSED`.
 A gate whose subject the run never set out to use is not applicable and takes
@@ -392,12 +396,12 @@ When collection succeeds but the evidence does not corroborate a boundary, the
 result is `unresolved` with exit status 1. Independent edits that restore the
 exact reflog contents between observations remain outside this guarantee.
 
-Gate 8 infers supersession from ancestry rather than integration timing. A
-stack record stores no integration time, so the gate treats a parent's landed
-history that no longer holds the recorded boundary as superseding the record,
-even though ancestry does not show whether the integration happened after the
-record was refreshed. Representing that ordering is tracked in
-[#215](https://github.com/leynos/git-donkey/issues/215).
+Gate 8 checks whether the selected target already contains the integration. A
+deliberately old `--onto` or stale target can precede integration in the graph
+even when refresh ran afterwards. Such ancestry cannot establish refresh-time
+ordering without a synchronized UTC observation. Commit dates cannot resolve
+it. The target has no retention ref of its own, so an unreachable target may
+eventually become unreadable.
 
 Content comparison is not an oracle. Tree identity and cumulative patch
 identity can both match a commit that is not the boundary: an added change
@@ -448,3 +452,53 @@ remaining unresolved, a fork-based parent, a shallow clone, and a run that
 leaves the repository unchanged. The interoperability journey — a child still
 finding its parent after `git plonk --hard` deleted that parent's branch — is in
 `tests/integration/features/git_plonk_stack.feature`.
+
+### Refresh observation time
+
+New refresh records store typed UTC observations in the reserved value
+`stack-record-refreshed@v1:<JSON>`. The tuple binds boundary, recorded child
+tip and parent to the target and both observations. The start is captured
+before lock admission, including waiting. After the other identity fields are
+written, a start-only evidence write commits the successful primary record.
+Completion is sampled after that publication and annotated as optional metadata
+under the same lock. Released older records have no observations and need no
+migration. A bound tuple without completion cannot prove a later integration.
+
+When target ancestry cannot establish inclusion, Gate 8 compares the interval
+with the validated forge `merge_instant` derived from `merged_at`. This assumes
+the host and forge clocks are synchronized and rounds observations down to
+whole seconds. A strictly later integration demotes the record. An integration
+strictly before the start preserves the claim and makes the additional target
+query unnecessary. An integration during the write, a same-second comparison,
+or a missing or malformed observation leaves ordering indeterminate. Commit
+author and committer dates supply no ordering evidence. Clock skew can
+invalidate the chronological inference, so hosts recording boundaries must keep
+their clocks synchronized. Target inclusion remains independent evidence of
+prior landing. Read failures concerning only the known recorded boundary stay
+scoped to that boundary. Independent evidence may still establish it, while a
+pending rival at an equal or stronger rank blocks a different answer.
+
+The precedence rules preserve the attested claim when the target includes the
+integration. Integration strictly after completion demotes the claim. An
+overlapping or unorderable integration leaves its tier unchanged and Gate 8
+indeterminate, so timing ambiguity supplies no ordering observation.
+
+### Typed UTC observations
+
+See [typed UTC observations](stack-records.md#typed-utc-observations) for the
+timestamp, comparison and decoding contracts, and
+[refresh interval bounds](#refresh-observation-time) for the storage and
+rollback contract.
+
+The invalid marker remains published until the primary evidence write succeeds.
+That write is the successful commit point. Completion is sampled afterwards. An
+optional annotation or clock failure preserves primary success and warns that
+completion metadata could not be confirmed, without changing the success status
+or rolling back. The annotation may already have applied before Git reported
+failure. A missing bound leaves start-only evidence. Such a record cannot prove
+that integration followed refresh. Target inclusion remains independent
+evidence that integration already existed. Known incomplete primary publication
+attempts rollback. Cancellation after commit preserves the successful record;
+cancellation of the recovery probe leaves possible publication untouched. See
+the [publication contract](stack-records.md#concurrent-refresh-publication) for
+writer restrictions and reader identity validation.
