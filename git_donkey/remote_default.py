@@ -129,7 +129,7 @@ def discover_default_branch(
     """
     with observability.get_recorder().span("remote_default_discovery"):
         try:
-            advertisement = repo.git.ls_remote("--symref", remote, "HEAD")
+            advertisement = str(repo.git.ls_remote("--symref", remote, "HEAD"))
         except GitCommandError as exc:
             _record(
                 Observation(

@@ -577,9 +577,17 @@ def _record(
 
 def test_the_lifecycle_never_leaves_a_branch_in_two_states(tmp_path: Path) -> None:
     """INV-10 over generated operation sequences, checked after every step."""
+
+    class _RootedLifecycle(_Lifecycle):
+        """The lifecycle machine, creating its repositories in ``tmp_path``."""
+
+        def __init__(self) -> None:
+            """Bind the root, because Hypothesis constructs without arguments."""
+            super().__init__(tmp_path)
+
     _Lifecycle.reached.clear()
     run_state_machine_as_test(
-        lambda: _Lifecycle(tmp_path),
+        _RootedLifecycle,
         settings=settings(max_examples=20, stateful_step_count=12),
     )
 

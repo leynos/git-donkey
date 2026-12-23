@@ -58,7 +58,7 @@ dev = [
     "pytest-timeout",
     "pytest-xdist",
     "interrogate>=1.7.0",
-    "pytest-bdd>=8.1.0,<9",
+    "pytest-bdd>=9.0.1,<10",
     "syrupy>=6.1.1,<7",
     "pylint>=4.2.0,<5",
     "packaging>=26.4,<27",
