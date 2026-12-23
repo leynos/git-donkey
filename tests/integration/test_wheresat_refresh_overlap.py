@@ -139,12 +139,14 @@ def test_squash_during_lock_wait_does_not_demote_the_record(
     finally:
         waiting.finish()
     stored = stored_record(journey.scenario)
-    assert stored.recorded_at == _START, "lock waiting is included in the lower bound"
+    assert stored.recorded_at == _START, "the writer stores the supplied start"
     assert stored.recorded_until == _END, "the primary write has a completion bound"
     assert waiting.record is not None, "the fixture prepared a refresh"
     assert stored == dataclasses.replace(waiting.record, recorded_until=_END), stored
     judged = _record_gate_outcomes(journey, capsys)
     assert judged, "the production command assessed the refreshed record"
     assert all(
-        one.outcome is wheresat_records.GateOutcome.INDETERMINATE for one in judged
+        one.outcome is wheresat_records.GateOutcome.INDETERMINATE
+        and one.ordering_uncertainty == "overlapping"
+        for one in judged
     ), "the overlapping squash leaves the record pending instead of demoting it"

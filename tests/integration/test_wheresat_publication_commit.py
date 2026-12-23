@@ -117,7 +117,9 @@ def test_squash_before_delayed_primary_publication_is_not_later_integration(
     outcomes = _record_gate_outcomes(journey, capsys)
     assert outcomes, "the command assessed the published record"
     assert all(
-        one.outcome is wheresat_records.GateOutcome.INDETERMINATE for one in outcomes
+        one.outcome is wheresat_records.GateOutcome.INDETERMINATE
+        and one.ordering_uncertainty == "overlapping"
+        for one in outcomes
     ), "squash during delayed primary publication overlaps the refresh"
     assert stored_record(journey.scenario).recorded_until == _END, (
         "completion is sampled after the evidence becomes readable"

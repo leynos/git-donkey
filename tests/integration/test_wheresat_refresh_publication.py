@@ -19,6 +19,7 @@ import pytest
 
 from git_donkey import (
     stack_record_git,
+    stack_record_lock,
     stack_record_ports,
     stack_records,
     stack_store,
@@ -33,6 +34,8 @@ from tests.unit.test_stack_refresh_acknowledgement import _AppliedFailure
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from git import Repo
 
     from tests.integration.wheresat_scenarios import Journey
     from tests.observability_helpers import RecordingRecorder
@@ -375,6 +378,40 @@ def test_default_clock_is_bound_at_command_composition(
         "the composition root supplied the start port"
     )
     assert stored.recorded_until == observed, "the same named port supplies completion"
+
+
+def test_command_samples_the_start_before_lock_admission(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Time spent waiting for the record lock falls inside the interval.
+
+    A start sampled after admission would place a squash that landed during
+    the wait before the refresh, and Gate 8 would wrongly keep the record.
+    """
+    journey, prior = _prepare_journey(tmp_path)
+    before = dt.datetime(2026, 9, 1, 10, tzinfo=dt.UTC)
+    after = dt.datetime(2026, 9, 1, 10, 5, tzinfo=dt.UTC)
+    admissions: list[Repo] = []
+    original_lock = stack_record_lock.record_lock
+
+    @contextlib.contextmanager
+    def observed_lock(repo: Repo) -> cabc.Generator[None]:
+        """Advance the clock once the real lock has admitted the writer."""
+        with original_lock(repo):
+            admissions.append(repo)
+            yield
+
+    monkeypatch.setattr(stack_record_lock, "record_lock", observed_lock)
+    result = _record_with_clock(
+        journey, prior, capsys, lambda: after if admissions else before
+    )
+    assert result.exit_code == Status.ESTABLISHED, result.envelope
+    assert admissions, "the refresh took the record lock"
+    stored = stored_record(journey.scenario)
+    assert stored.recorded_at == before, "the start precedes lock admission"
+    assert stored.recorded_until == after, "completion follows lock admission"
 
 
 @pytest.mark.parametrize("verified", [False, True])
