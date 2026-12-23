@@ -473,25 +473,10 @@ indeterminate, so timing ambiguity supplies no ordering observation.
 
 ### Typed UTC observations
 
-The shared timestamp codec in `git_donkey.utc_observations` belongs to the
-record and GitHub translation boundaries. `StackRecord.recorded_at` and
-`GraphFacts.recorded_at` carry aware UTC `datetime.datetime` values.
-`ParentPullRequest.merge_instant` carries the validated forge instant.
-`merged_at` keeps the original provider spelling for existing reports. The real
-and fake adapters populate both representations consistently. Malformed, naive
-and non-UTC provider timestamps produce an unknown merge instant. Malformed
-stored timestamps make the record malformed.
-
-Gate 8 compares typed instants and rounds down to whole seconds. It parses no
-stored timestamp spelling. Chronological outcomes state their synchronized
-clock assumption explicitly and remain an inference under that assumption.
-
-The Git storage adapter decodes the evidence wire field through
-`git_donkey.stack_record_evidence` before constructing `RecordFields`. The
-domain receives the evidence kind, target, typed observations and explicit
-`evidence_error` separately. The domain model imports neither that codec nor
-the timestamp parser. See [refresh interval bounds](#refresh-observation-time)
-for the storage and rollback contract.
+See [typed UTC observations](stack-records.md#typed-utc-observations) for the
+timestamp, comparison and decoding contracts, and
+[refresh interval bounds](#refresh-observation-time) for the storage and
+rollback contract.
 
 The invalid marker remains published until the primary evidence write succeeds.
 That write is the successful commit point. Completion is sampled afterwards. An
