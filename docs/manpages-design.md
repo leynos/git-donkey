@@ -43,8 +43,9 @@ The installer owns placement under the Python environment's data prefix. For
 `uv tool install`, pages belong under
 `<uv-tool-dir>/git-donkey/share/man/man1/`. The package does not create XDG
 symlinks, change `MANPATH`, or use post-install hooks. The separate
-`uv-tools-manpage-discover` tool will own user-manpath discovery, conflicts,
-symlink creation, and stale-link cleanup; it is outside this change.
+[uv-tools-manpage-discover](https://github.com/leynos/uv-tools-manpage-discover)
+tool owns user-manpath discovery, conflicts, symlink creation, and stale-link
+cleanup; this package does not depend on it.
 
 ## Contributor workflow
 
