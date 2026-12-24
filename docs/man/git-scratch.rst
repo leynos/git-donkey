@@ -73,14 +73,27 @@ COMMANDS
     work remains, and no active process or review depends on the data. Recovery
     material also requires ``--authorize-recovery``. Git repositories are
     retained for manual review. Symlinks, mounts and special files anywhere
-    inside the task block removal; after review, remove the regenerable
-    directory that holds them (``uv cache clean --cache-dir`` for a uv cache,
-    ``rm -r`` for a virtual environment) and preview again. A report lists at
-    most five paths of each kind and counts the rest, with full numbers in
-    ``blockers_total`` and ``git_state_total``. Process inspection is
-    best-effort. The command
-    never stops processes. Repeatable ``--reviewed-pid PID`` options are
-    accepted on both preview and confirmation.
+    inside the task block removal. A report lists at most five paths of each
+    kind and counts the rest, with full numbers in ``blockers_total`` and
+    ``git_state_total``. Process inspection is best-effort. The command never
+    stops processes. Repeatable ``--reviewed-pid PID`` options are accepted on
+    both preview and confirmation.
+
+    Before removing anything by hand from a refused task, find every mount at
+    or below it. The blocker list is not a complete list of mounts, and a bind
+    mount from the same filesystem has the same device. In Bash, with ``task``
+    set to the task directory::
+
+        task=$(realpath -- "$task")
+        findmnt -rno TARGET | while IFS= read -r target; do
+          printf -v target '%b' "$target"
+          case "$target/" in "$task"/*) printf '%s\n' "$target" ;; esac
+        done | LC_ALL=C sort -r
+
+    Unmount each path printed, in order (deepest first), and run the commands again until
+    they print nothing. Only then, after review, remove the regenerable
+    directory that holds the links (``uv cache clean --cache-dir`` for a uv
+    cache, ``rm -r`` for a virtual environment) and preview again.
 
 OPTIONS
 ========
@@ -90,10 +103,10 @@ OPTIONS
     ``inventory``.
 
 ``--reviewed-pid PID``
-    On ``migrate``, ``update`` to another category and ``clean``, record that an inaccessible
-    same-user process was manually checked and found unrelated. Repeat the
-    option for each process, on each invocation including cleanup preview and
-    confirmation. Recheck the process before every invocation. Known activity
+    On ``migrate``, ``update`` to another category and ``clean``, record that
+    an inaccessible same-user process was manually checked and found
+    unrelated. Repeat the option for each process, on each invocation
+    including cleanup preview and confirmation. Recheck the process before every invocation. Known activity
     remains a blocker and cannot be waived.
 
 ``-h``, ``--help``

@@ -48,9 +48,14 @@ _PATH_KINDS = {
 _PATHS_LISTED = 5
 
 
+_PID_KINDS = frozenset({BlockerKind.PROCESS, BlockerKind.INCOMPLETE})
+
+
 def _reference_order(item: Blocker) -> tuple[int, str]:
-    """Order process identifiers as numbers and paths as text."""
-    return (int(item.reference) if item.reference.isdecimal() else 0, item.reference)
+    """Order process identifiers as numbers and everything else as text."""
+    if item.kind in _PID_KINDS:
+        return (int(item.reference), "")
+    return (0, item.reference)
 
 
 def _explain_kind(root: Path, kind: BlockerKind, group: list[Blocker]) -> list[str]:

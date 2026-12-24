@@ -133,11 +133,11 @@ def test_update_lock(task: Task) -> None:
     original = task.io
     stages = []
 
-    def read(path: Path, category: Category) -> Manifest:
+    def read(path: Path, category: Category, directory: int | None = None) -> Manifest:
         """Check exclusion when taking the snapshot."""
         _check_exclusion(task.root)
         stages.append("read")
-        return original.read(path, category)
+        return original.read(path, category, directory)
 
     def replace(path: Path, data: Manifest) -> None:
         """Check exclusion after the rename."""

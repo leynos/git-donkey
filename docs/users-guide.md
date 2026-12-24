@@ -114,13 +114,30 @@ rest:
 
 1. Run `git scratch clean CATEGORY TASK` and read the blockers. Confirm that
    ownership has ended and that no process uses the task.
-2. Review each directory that holds a blocker. Remove a uv cache with
-   `uv cache clean --cache-dir DIRECTORY`. Remove a virtual environment or
-   similar build output by deleting its directory by hand, for example
-   `rm -r TASK_DIRECTORY/venv`.
-3. Check that no link remains with `find TASK_DIRECTORY -type l`. Unmount any
-   mount point rather than deleting through it.
-4. Preview again, then repeat with `--confirm TOKEN`.
+2. Before removing anything, find every mount at or below the task. The blocker
+   list shows at most five paths of each kind, so it is not a complete list of
+   mounts, and `find -type l` and `rm --one-file-system` do not catch them all:
+   a bind mount from the same filesystem has the same device. In Bash, with
+   `task` set to the task directory:
+
+   ```shell
+   task=$(realpath -- "$task")
+   findmnt -rno TARGET | while IFS= read -r target; do
+     printf -v target '%b' "$target"
+     case "$target/" in "$task"/*) printf '%s\n' "$target" ;; esac
+   done | LC_ALL=C sort -r
+   ```
+
+3. Unmount each path it prints, in the order printed (deepest first), and run
+   it again until it prints nothing. Leave the task in place if a mount cannot
+   be removed.
+4. Only then review each directory that holds a blocker and remove it. Remove a
+   uv cache with `uv cache clean --cache-dir DIRECTORY`. Remove a virtual
+   environment or similar build output by deleting its directory by hand, for
+   example `rm -r TASK_DIRECTORY/venv`. Both delete whatever is mounted below
+   the directory.
+5. Check that no link remains with `find TASK_DIRECTORY -type l`.
+6. Preview again, then repeat with `--confirm TOKEN`.
 
 Removing files by hand is as final as `git scratch clean`, so it needs the same
 authority. Keep anything that cannot be regenerated, and leave a task in place

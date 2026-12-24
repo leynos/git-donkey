@@ -335,7 +335,9 @@ def test_inventory_read_error(tmp_path: Path) -> None:
     """Distinguish unavailable storage from malformed manifests."""
     task = _task(tmp_path)
 
-    def fail(_path: Path, _category: Category) -> typ.Never:
+    def fail(
+        _path: Path, _category: Category, _directory: int | None = None
+    ) -> typ.Never:
         """Simulate a filesystem read failure."""
         raise PermissionError
 

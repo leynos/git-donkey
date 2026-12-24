@@ -157,7 +157,10 @@ def update(
     ):
         _verify_item(task.verify_path(), item)
         data, moving = _plan_update(
-            task.read(), metadata, (task.category, target.category), task.runtime.now
+            task.read(item),
+            metadata,
+            (task.category, target.category),
+            task.runtime.now,
         )
         if moving:
             probe = task.runtime.inspect

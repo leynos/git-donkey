@@ -82,3 +82,23 @@ def test_preview_reports_the_totals() -> None:
     assert len(typ.cast("list[str]", report["blockers"])) == _LINES, (
         "Five paths and the count"
     )
+
+
+@pytest.mark.parametrize(
+    ("names", "listed"),
+    [
+        (["10", "9", "2", "1", "100", "3"], ["1", "10", "100", "2", "3"]),
+        (["b", "10", "a", "9", "B", "2", "a1"], ["10", "2", "9", "B", "a"]),
+    ],
+    ids=["numeric", "mixed"],
+)
+def test_path_names_are_ordered_as_text(names: list[str], listed: list[str]) -> None:
+    """A path called ``10`` is a name, not a number."""
+    reasons = [Blocker(BlockerKind.UNSAFE, name) for name in names]
+
+    lines = explain(_ROOT, reasons)
+
+    assert lines[:-1] == [
+        f"Unsafe entry or mount at /task/{name}" for name in listed
+    ], lines
+    assert lines[-1].startswith(f"and {len(names) - len(listed)} more"), lines
