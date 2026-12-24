@@ -35,12 +35,15 @@ timestamp. Cleanup is an explicit preview-and-confirm operation. Expiry only
 makes an item eligible for review, recovery data needs additional
 authorization, and repository contents are retained for manual inspection.
 Process inspection is best-effort and must never stop another task's process.
-Permission errors while inspecting a same-user PID block migration, update and
-cleanup unless that PID is manually reviewed for each invocation through
-`--reviewed-pid`. This does not waive known activity. Stop writers throughout
-migration and cleanup. See [scratch retention](scratch-retention-policy.md) for
-authorization, locking, process inspection and quarantine decisions. Linux
-procfs, including readable `mountinfo`, is required for process checks.
+Only operations that move or remove contents inspect them: `update` calls
+`check_move` when the category changes, and otherwise reads and replaces the
+manifest alone. Permission errors while inspecting a same-user PID block
+migration, promotion and cleanup unless that PID is manually reviewed for each
+invocation through `--reviewed-pid`. This does not waive known activity. Stop
+writers throughout migration and cleanup. See
+[scratch retention](scratch-retention-policy.md) for authorization, locking,
+process inspection and quarantine decisions. Linux procfs, including readable
+`mountinfo`, is required for process checks.
 
 Cyclopts reports parsing failures with its own diagnostic and exit status 2.
 The CLI emits JSON on standard error for operational failures. Each includes an

@@ -55,8 +55,13 @@ COMMANDS
 ``update CATEGORY TASK [--purpose TEXT]``
     Update task metadata. Omitted metadata is preserved. ``--to CATEGORY``
     promotes or reclassifies a task, and ``--hours`` resets its expiry from
-    the current time. Recovery material cannot be downgraded. Accepts
-    repeatable ``--reviewed-pid PID`` options.
+    the current time. Recovery material cannot be downgraded.
+
+    Without a category change, including ``--to`` naming the current category,
+    only ``scratch.toml`` is read and replaced. The task's contents and running
+    processes are not inspected, and ``--reviewed-pid`` is accepted but has no
+    effect. A change of category inspects the whole tree and refuses symlinks,
+    mounts and special files anywhere inside it.
 
 ``audit``
     Report manifested and unclassified items in the sidecar, including
@@ -67,7 +72,13 @@ COMMANDS
     ``--confirm TOKEN`` only after verifying ownership has ended, no unique
     work remains, and no active process or review depends on the data. Recovery
     material also requires ``--authorize-recovery``. Git repositories are
-    retained for manual review. Process inspection is best-effort. The command
+    retained for manual review. Symlinks, mounts and special files anywhere
+    inside the task block removal; after review, remove the regenerable
+    directory that holds them (``uv cache clean --cache-dir`` for a uv cache,
+    ``rm -r`` for a virtual environment) and preview again. A report lists at
+    most five paths of each kind and counts the rest, with full numbers in
+    ``blockers_total`` and ``git_state_total``. Process inspection is
+    best-effort. The command
     never stops processes. Repeatable ``--reviewed-pid PID`` options are
     accepted on both preview and confirmation.
 
@@ -79,7 +90,7 @@ OPTIONS
     ``inventory``.
 
 ``--reviewed-pid PID``
-    On ``migrate``, ``update`` and ``clean``, record that an inaccessible
+    On ``migrate``, ``update`` to another category and ``clean``, record that an inaccessible
     same-user process was manually checked and found unrelated. Repeat the
     option for each process, on each invocation including cleanup preview and
     confirmation. Recheck the process before every invocation. Known activity

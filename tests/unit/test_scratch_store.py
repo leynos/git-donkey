@@ -218,23 +218,22 @@ def test_confirmation_identity(task: Task) -> None:
 
 
 def test_metadata_only_gap(task: Task) -> None:
-    """An incomplete activity check blocks edits as well as relocation."""
+    """An incomplete activity check blocks relocation but not an edit."""
     store.create(task, _DETAILS, task.root.parent)
-    original = task.read()
     runtime = dataclasses.replace(
         _RUNTIME,
         inspect=lambda _: Inspection(hazards=[Blocker(BlockerKind.INCOMPLETE, "123")]),
     )
+    candidate = dataclasses.replace(task, runtime=runtime)
+
+    store.update(candidate, Metadata(purpose="changed"), None)
     with pytest.raises(MoveRefusedError) as failure:
-        store.update(
-            dataclasses.replace(task, runtime=runtime),
-            Metadata(purpose="changed"),
-            None,
-        )
+        store.update(candidate, Metadata(), Category.EVIDENCE)
+
+    assert task.read()["purpose"] == "changed", "Edit without a process check"
     assert failure.value.reasons == [Blocker(BlockerKind.INCOMPLETE, "123")], (
         "Preserve the PID"
     )
-    assert task.read() == original, "Refusal must preserve the manifest"
 
 
 def test_write_ports(task: Task) -> None:

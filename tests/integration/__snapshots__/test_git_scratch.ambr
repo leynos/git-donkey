@@ -6,16 +6,25 @@
   '{"sidecar": "fixture/checkout.scratch", "category": "recovery", "path": "fixture/checkout.scratch/recovery/demo", "manifest": "fixture/checkout.scratch/recovery/demo/scratch.toml", "retention": "recovery", "expires_at": "<utc>"}'
 # ---
 # name: test_creation_and_promotion.2
-  '{"category": "recovery", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": true, "reason": "expired", "size": <bytes>, "git_state": [], "blockers": [], "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/recovery/demo"}'
+  '{"category": "recovery", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": true, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": [], "blockers_total": 0, "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/recovery/demo"}'
 # ---
 # name: test_creation_and_promotion.3
-  '{"removed": "fixture/checkout.scratch/recovery/demo", "bytes_removed": <bytes>, "review": {"category": "recovery", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": true, "reason": "expired", "size": <bytes>, "git_state": [], "blockers": [], "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/recovery/demo"}, "retained": {"tasks": [], "unclassified": []}}'
+  '{"removed": "fixture/checkout.scratch/recovery/demo", "bytes_removed": <bytes>, "review": {"category": "recovery", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": true, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": [], "blockers_total": 0, "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/recovery/demo"}, "retained": {"tasks": [], "unclassified": []}}'
 # ---
 # name: test_edit_preserves_expiry
   '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/demo", "manifest": "fixture/checkout.scratch/experiments/demo/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
 # ---
 # name: test_edit_preserves_expiry.1
   '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/demo", "manifest": "fixture/checkout.scratch/experiments/demo/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
+# ---
+# name: test_expiry_extends_beside_links
+  '{"sidecar": "fixture/checkout.scratch", "category": "cache", "path": "fixture/checkout.scratch/cache/venv", "manifest": "fixture/checkout.scratch/cache/venv/scratch.toml", "retention": "cache", "expires_at": "<utc>"}'
+# ---
+# name: test_expiry_extends_beside_links.1
+  '{"sidecar": "fixture/checkout.scratch", "category": "cache", "path": "fixture/checkout.scratch/cache/venv", "manifest": "fixture/checkout.scratch/cache/venv/scratch.toml", "retention": "cache", "expires_at": "<utc>"}'
+# ---
+# name: test_expiry_extends_beside_links.2
+  '{"category": "cache", "owner": "tester", "expires_at": "<utc>", "reproducible": true, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": ["Unsafe entry or mount at fixture/checkout.scratch/cache/venv/python"], "blockers_total": 1, "unclassified": [], "token": null, "path": "fixture/checkout.scratch/cache/venv"}'
 # ---
 # name: test_identity_projection
   '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/one", "manifest": "fixture/checkout.scratch/experiments/one/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
@@ -24,25 +33,25 @@
   '{"sidecar": "fixture/other", "category": "experiments", "path": "fixture/other/experiments/one", "manifest": "fixture/other/experiments/one/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
 # ---
 # name: test_identity_projection.2
-  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "blockers": [], "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/experiments/one"}'
+  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": [], "blockers_total": 0, "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/experiments/one"}'
 # ---
 # name: test_identity_projection.3
   '{"tasks": [{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "path": "fixture/checkout.scratch/experiments/one"}], "unclassified": []}'
 # ---
 # name: test_identity_projection.4
-  '{"removed": "fixture/checkout.scratch/experiments/one", "bytes_removed": <bytes>, "review": {"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "blockers": [], "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/experiments/one"}, "retained": {"tasks": [], "unclassified": []}}'
+  '{"removed": "fixture/checkout.scratch/experiments/one", "bytes_removed": <bytes>, "review": {"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": [], "blockers_total": 0, "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/experiments/one"}, "retained": {"tasks": [], "unclassified": []}}'
 # ---
 # name: test_incomplete_process_review
   '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/demo", "manifest": "fixture/checkout.scratch/experiments/demo/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
 # ---
 # name: test_incomplete_process_review.1
-  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "blockers": ["Process inspection incomplete for PID 124"], "unclassified": [], "token": null, "path": "fixture/checkout.scratch/experiments/demo"}'
+  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": ["Process inspection incomplete for PID 124"], "blockers_total": 1, "unclassified": [], "token": null, "path": "fixture/checkout.scratch/experiments/demo"}'
 # ---
 # name: test_incomplete_process_review.2
-  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "blockers": [], "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/experiments/demo"}'
+  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": [], "blockers_total": 0, "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/experiments/demo"}'
 # ---
 # name: test_incomplete_process_review.3
-  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "blockers": ["Process 124 uses fixture/checkout.scratch/experiments/demo"], "unclassified": [], "token": null, "path": "fixture/checkout.scratch/experiments/demo"}'
+  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": ["Process 124 uses fixture/checkout.scratch/experiments/demo"], "blockers_total": 1, "unclassified": [], "token": null, "path": "fixture/checkout.scratch/experiments/demo"}'
 # ---
 # name: test_migration
   '{"fixture/checkout": "repository", "fixture/proc": "directory", "fixture/report": "file"}'
@@ -54,19 +63,19 @@
   '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/test", "manifest": "fixture/checkout.scratch/experiments/test/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
 # ---
 # name: test_missing_procfs.1
-  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "blockers": ["Process inspection requires procfs"], "unclassified": [], "token": null, "path": "fixture/checkout.scratch/experiments/test"}'
+  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": ["Process inspection requires procfs"], "blockers_total": 1, "unclassified": [], "token": null, "path": "fixture/checkout.scratch/experiments/test"}'
 # ---
 # name: test_preview_is_bound_to_contents
   '{"sidecar": "fixture/checkout.scratch", "category": "cache", "path": "fixture/checkout.scratch/cache/demo", "manifest": "fixture/checkout.scratch/cache/demo/scratch.toml", "retention": "cache", "expires_at": "<utc>"}'
 # ---
 # name: test_preview_is_bound_to_contents.1
-  '{"category": "cache", "owner": "tester", "expires_at": "<utc>", "reproducible": true, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "blockers": [], "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/cache/demo"}'
+  '{"category": "cache", "owner": "tester", "expires_at": "<utc>", "reproducible": true, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": [], "blockers_total": 0, "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/cache/demo"}'
 # ---
 # name: test_preview_is_bound_to_contents.2
   '{"tasks": [{"category": "cache", "owner": "tester", "expires_at": "<utc>", "reproducible": true, "recoverable": false, "reason": "expired", "path": "fixture/checkout.scratch/cache/demo"}], "unclassified": ["fixture/checkout.scratch/loose"]}'
 # ---
 # name: test_preview_is_bound_to_contents.3
-  '{"category": "cache", "owner": "tester", "expires_at": "<utc>", "reproducible": true, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "blockers": ["Unclassified paths in sidecar"], "unclassified": ["fixture/checkout.scratch/loose"], "token": null, "path": "fixture/checkout.scratch/cache/demo"}'
+  '{"category": "cache", "owner": "tester", "expires_at": "<utc>", "reproducible": true, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": ["Unclassified paths in sidecar"], "blockers_total": 1, "unclassified": ["fixture/checkout.scratch/loose"], "token": null, "path": "fixture/checkout.scratch/cache/demo"}'
 # ---
 # name: test_recovery_downgrade
   '{"sidecar": "fixture/checkout.scratch", "category": "recovery", "path": "fixture/checkout.scratch/recovery/bundle", "manifest": "fixture/checkout.scratch/recovery/bundle/scratch.toml", "retention": "recovery", "expires_at": "<utc>"}'
@@ -75,7 +84,7 @@
   '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/live", "manifest": "fixture/checkout.scratch/experiments/live/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
 # ---
 # name: test_unexpired_experiment.1
-  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "unexpired", "size": <bytes>, "git_state": [], "blockers": ["unexpired"], "unclassified": [], "token": null, "path": "fixture/checkout.scratch/experiments/live"}'
+  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "unexpired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": ["unexpired"], "blockers_total": 1, "unclassified": [], "token": null, "path": "fixture/checkout.scratch/experiments/live"}'
 # ---
 # name: test_unique_cache_data
   '{"sidecar": "fixture/checkout.scratch", "category": "cache", "path": "fixture/checkout.scratch/cache/unique", "manifest": "fixture/checkout.scratch/cache/unique/scratch.toml", "retention": "cache", "expires_at": "<utc>"}'
