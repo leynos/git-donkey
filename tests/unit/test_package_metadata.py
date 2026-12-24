@@ -69,3 +69,23 @@ def test_readme_uses_absolute_repository_links_and_pypi_badge() -> None:
     assert "](docs/" not in readme, "Documentation links should work on PyPI"
     assert "](LICENSE)" not in readme, "Licence link should work on PyPI"
     assert "](AGENTS.md)" not in readme, "Contribution link should work on PyPI"
+
+
+def test_users_guide_names_the_manpage_discovery_helper() -> None:
+    """The guide should link the helper and give its supported commands."""
+    guide = (REPOSITORY_ROOT / "docs/users-guide.md").read_text(encoding="utf-8")
+    helper = "https://github.com/leynos/uv-tools-manpage-discover"
+
+    for required in (
+        f"]({helper})",
+        f"]({helper}/blob/main/docs/users-guide.md)",
+        f"uv tool install git+{helper}.git\n",
+        "\nuv-tools-manpage-discover --dry-run\n",
+        "\nuv-tools-manpage-discover\n",
+        'man -l "$(uv tool dir)/git-donkey/share/man/man1/git-donkey.1"',
+        'man -M "$(uv tool dir)/git-donkey/share/man" git-plonk',
+    ):
+        assert required in guide, f"users' guide should contain: {required!r}"
+    assert "Until that tool is available" not in guide, (
+        "users' guide should not say that the helper is unavailable"
+    )
