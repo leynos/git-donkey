@@ -56,9 +56,10 @@ best-effort. The tool does not stop processes. Stop all writers before running
 `migrate` or `clean`, and keep them stopped until each command finishes.
 
 An `update` that keeps the category, for example to extend the expiry, reads
-and replaces `scratch.toml` only. Changing the category, `migrate` and `clean`
-inspect the whole task and refuse symlinks, mounts and special files anywhere
-in it. See
+and replaces `scratch.toml` only. Changing the category and `clean` inspect the
+whole task, and `migrate` inspects the item before moving it into a new task.
+All three refuse symlinks, mounts and special files anywhere in what they
+inspect. See
 [retiring a task that holds links](users-guide.md#retiring-a-task-that-holds-links)
 for a task that holds a virtual environment or a uv cache.
 
