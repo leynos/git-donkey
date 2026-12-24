@@ -77,8 +77,8 @@ def test_users_guide_names_the_manpage_discovery_helper() -> None:
     helper = "https://github.com/leynos/uv-tools-manpage-discover"
 
     for required in (
-        f"]({helper})",
-        f"]({helper}/blob/main/docs/users-guide.md)",
+        f"\n[uv-tools-manpage-discover]: {helper}\n",
+        f"\n[manpage-helper-guide]: {helper}/blob/main/docs/users-guide.md\n",
         f"uv tool install git+{helper}.git\n",
         "\nuv-tools-manpage-discover --dry-run\n",
         "\nuv-tools-manpage-discover\n",

@@ -219,13 +219,13 @@ The package installs pages inside its environment; it does not publish them to
 `$XDG_DATA_HOME/man`, modify `MANPATH`, or run a post-install hook. Therefore,
 `man git-donkey` alone may not find the installed page.
 
-The separate
-[uv-tools-manpage-discover](https://github.com/leynos/uv-tools-manpage-discover)
-tool links the manual pages of installed uv tools into the user manpath. This
-package neither implements nor depends on it; its
-[user guide](https://github.com/leynos/uv-tools-manpage-discover/blob/main/docs/users-guide.md)
-describes it in full. It is not published on PyPI, so install it from its
-repository:
+The separate [uv-tools-manpage-discover] tool links the manual pages of
+installed uv tools into the user manpath. This package neither implements nor
+depends on it; its [user guide][manpage-helper-guide] describes it in full. It
+is not published on PyPI, so install it from its repository:
+
+[uv-tools-manpage-discover]: https://github.com/leynos/uv-tools-manpage-discover
+[manpage-helper-guide]: https://github.com/leynos/uv-tools-manpage-discover/blob/main/docs/users-guide.md
 
 ```shell
 uv tool install git+https://github.com/leynos/uv-tools-manpage-discover.git
@@ -241,10 +241,11 @@ uv-tools-manpage-discover
 The links go below `${XDG_DATA_HOME:-$HOME/.local/share}/man`, in `man1` for
 these commands. `man` usually finds `~/.local/share/man` when `~/.local/bin` is
 on `PATH`. If `XDG_DATA_HOME` or `--man-dir` selects another directory, add it
-to `MANPATH`; the trailing colon keeps the default search path:
+to the front of `MANPATH`. This keeps any existing value; when there is none,
+the trailing colon keeps the default search path:
 
 ```shell
-export MANPATH="/path/to/man:"
+export MANPATH="/path/to/man:${MANPATH:-}"
 man -w git-track
 ```
 
@@ -255,7 +256,9 @@ page alone, links the others, and exits with status 1.
 Run `uv-tools-manpage-discover` again after installing, upgrading or
 uninstalling a tool. A new page needs a link, and an uninstalled tool leaves
 dangling links until the next run removes them. The helper removes only links
-that it recorded and that still point where it left them.
+that it recorded and that still point where it left them, and only in the
+directory that it is run for: repeat the same `--man-dir` or `XDG_DATA_HOME` on
+every run.
 
 `uv tool uninstall git-donkey` removes the tool environment and its manual
 pages. It does not remove user-manpath links; rerun the helper for that.
