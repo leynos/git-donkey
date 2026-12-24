@@ -55,12 +55,20 @@ Git repositories are retained for manual review, and process inspection is
 best-effort. The tool does not stop processes. Stop all writers before running
 `migrate` or `clean`, and keep them stopped until each command finishes.
 
+An `update` that keeps the category, for example to extend the expiry, reads
+and replaces `scratch.toml` only. Changing the category, `migrate` and `clean`
+inspect the whole task and refuse symlinks, mounts and special files anywhere
+in it. See
+[retiring a task that holds links](users-guide.md#retiring-a-task-that-holds-links)
+for a task that holds a virtual environment or a uv cache.
+
 A permission error while inspecting a same-user process blocks `migrate`,
-`update` and `clean`. After manually checking that an inaccessible process is
-unrelated, pass `--reviewed-pid PID` to each affected command invocation. Use
-it on both cleanup preview and confirmation, and recheck each PID every time.
-Known process activity cannot be waived. The check is best-effort and requires
-Linux procfs, including readable `mountinfo`.
+`clean` and an `update` that changes the category. After manually checking that
+an inaccessible process is unrelated, pass `--reviewed-pid PID` to each
+affected command invocation. It has no effect on an `update` that keeps the
+category. Use it on both cleanup preview and confirmation, and recheck each PID
+every time. Known process activity cannot be waived. The check is best-effort
+and requires Linux procfs, including readable `mountinfo`.
 
 ## `git wheresat --record` refreshes
 
@@ -119,7 +127,8 @@ order shown above. A missing key has no value below its label.
 
 All commands available in 0.2.0 remain available with their existing names and
 defaults. `--reviewed-pid` adds an explicit process-inspection review option to
-`git scratch migrate`, `update` and `clean`.
+`git scratch migrate`, `git scratch clean` and a `git scratch update` that
+changes the category.
 
 ## Stack-record refresh targets
 
