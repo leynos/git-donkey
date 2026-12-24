@@ -242,6 +242,10 @@ the canonical source for responsibilities and contract ownership:
   reads and atomic replacement of TOML manifests.
 - `git_donkey.scratch_runtime` binds the clock, root lock, verifier and
   filesystem operations shared by writers and cleanup.
+- Every manifest read goes through one reader in
+  `git_donkey.scratch_persistence`. It opens `scratch.toml` beneath the task
+  directory, held by the caller or opened by the reader without following
+  links, and judges the descriptor rather than the path.
 - `git_donkey.scratch_store` exposes a read-only task handle for manifest
   and retention queries.
 - `git_donkey.scratch_move` checks observed dependencies before a move.

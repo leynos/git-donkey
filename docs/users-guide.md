@@ -121,15 +121,22 @@ rest:
    `task` set to the task directory:
 
    ```shell
-   task=$(realpath -- "$task")
-   findmnt -rno TARGET | while IFS= read -r target; do
-     printf -v target '%b' "$target"
-     case "$target/" in "$task"/*) printf '%s\n' "$target" ;; esac
-   done | LC_ALL=C sort -r
+   if dir=$(realpath -e -- "$task") &&
+     targets=$(findmnt -rno TARGET) && [ -n "$targets" ] &&
+     found=$(printf '%s\n' "$targets" | while IFS= read -r target; do
+       printf -v target '%b' "$target"
+       case "$target/" in "$dir"/*) printf '%s\n' "$target" ;; esac
+     done | LC_ALL=C sort -r)
+   then
+     if [ -n "$found" ]; then printf '%s\n' "$found"; else echo "no mounts remain"; fi
+   else
+     echo "mounts not checked: do not remove anything" >&2
+   fi
    ```
 
-3. Unmount each path it prints, in the order printed (deepest first), and run
-   it again until it prints nothing. Leave the task in place if a mount cannot
+3. Unmount each path it prints, in the order printed (deepest first), and run it
+   again. Go on only when it prints `no mounts remain`. Silence, an error or
+   anything else means do not remove. Leave the task in place if a mount cannot
    be removed.
 4. Only then review each directory that holds a blocker and remove it. Remove a
    uv cache with `uv cache clean --cache-dir DIRECTORY`. Remove a virtual

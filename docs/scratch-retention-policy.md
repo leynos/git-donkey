@@ -97,8 +97,11 @@ ordinary task payload.
 
 An update that keeps the category moves and deletes nothing, so it reads and
 replaces the manifest under the sidecar lock without inspecting the task's
-contents or processes. Every operation that moves or removes contents inspects
-them and refuses symlinks, mounts and special files.
+contents or processes. The manifest is always read from a file opened beneath
+the task directory without following links or waiting on a FIFO, so an entry
+swapped in by a writer outside the lock is refused. Every operation that moves
+or removes contents inspects them and refuses symlinks, mounts and special
+files.
 
 Changing a task's category or metadata preserves omitted values. Recovery
 material cannot be downgraded. Update its manifest when ownership, retention,

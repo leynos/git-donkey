@@ -84,16 +84,23 @@ COMMANDS
     mount from the same filesystem has the same device. In Bash, with ``task``
     set to the task directory::
 
-        task=$(realpath -- "$task")
-        findmnt -rno TARGET | while IFS= read -r target; do
-          printf -v target '%b' "$target"
-          case "$target/" in "$task"/*) printf '%s\n' "$target" ;; esac
-        done | LC_ALL=C sort -r
+        if dir=$(realpath -e -- "$task") &&
+          targets=$(findmnt -rno TARGET) && [ -n "$targets" ] &&
+          found=$(printf '%s\n' "$targets" | while IFS= read -r target; do
+            printf -v target '%b' "$target"
+            case "$target/" in "$dir"/*) printf '%s\n' "$target" ;; esac
+          done | LC_ALL=C sort -r)
+        then
+          if [ -n "$found" ]; then printf '%s\n' "$found"; else echo "no mounts remain"; fi
+        else
+          echo "mounts not checked: do not remove anything" >&2
+        fi
 
-    Unmount each path printed, in order (deepest first), and run the commands again until
-    they print nothing. Only then, after review, remove the regenerable
-    directory that holds the links (``uv cache clean --cache-dir`` for a uv
-    cache, ``rm -r`` for a virtual environment) and preview again.
+    Unmount each path printed, in order (deepest first), and run the commands
+    again. Go on only when they print ``no mounts remain``; silence, an error
+    or anything else means do not remove. Only then, after review, remove the
+    regenerable directory that holds the links (``uv cache clean --cache-dir``
+    for a uv cache, ``rm -r`` for a virtual environment) and preview again.
 
 OPTIONS
 ========
