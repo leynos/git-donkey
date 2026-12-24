@@ -282,6 +282,22 @@ def test_recovery_downgrade(checkout: Path, refuse: _Refuse, run_scratch: _Run) 
     assert not (checkout / "experiments/bundle").exists(), "Do not relocate the task"
 
 
+def test_expiry_extends_beside_links(checkout: Path, run_scratch: _Run) -> None:
+    """A task holding links can be renewed, and cleanup still refuses it."""
+    run_scratch("create", "cache", "venv", "--purpose", "test", "--reproducible")
+    path = checkout / "cache/venv"
+    (path / "python").symlink_to("/usr/bin/python3")
+
+    report = run_scratch("update", "cache", "venv", "--hours", "0")
+    preview = run_scratch("clean", "cache", "venv")
+
+    assert report["expires_at"] == "2026-01-01T00:00:00+00:00", "Apply the expiry"
+    assert preview["blockers"] == [f"Unsafe entry or mount at {path / 'python'}"], (
+        "Cleanup keeps its checks"
+    )
+    assert preview["token"] is None, "A refused tree cannot be confirmed"
+
+
 def test_migration_with_symlink(checkout: Path, refuse: _Refuse) -> None:
     """Never import an external reference nested inside a source directory."""
     source = checkout.parent / "payload"

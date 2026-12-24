@@ -36,6 +36,44 @@ _MESSAGES = {
 }
 
 
+#: Kinds that name paths, with what the unlisted ones are called.
+_PATH_KINDS = {
+    BlockerKind.WORKTREE: ("Git worktree registration", "Git worktree registrations"),
+    BlockerKind.PUBLICATION: (
+        "Git entry needing publication and working-state review",
+        "Git entries needing publication and working-state review",
+    ),
+    BlockerKind.UNSAFE: ("unsafe entry or mount", "unsafe entries or mounts"),
+}
+_PATHS_LISTED = 5
+
+
+_PID_KINDS = frozenset({BlockerKind.PROCESS, BlockerKind.INCOMPLETE})
+
+
+def _reference_order(item: Blocker) -> tuple[int, str]:
+    """Order process identifiers as numbers and everything else as text."""
+    if item.kind in _PID_KINDS:
+        return (int(item.reference), "")
+    return (0, item.reference)
+
+
+def _explain_kind(root: Path, kind: BlockerKind, group: list[Blocker]) -> list[str]:
+    """Render one kind in a fixed order, counting paths past the first five."""
+    ordered = sorted(group, key=_reference_order)
+    shown = ordered[:_PATHS_LISTED] if kind in _PATH_KINDS else ordered
+    lines = [
+        _MESSAGES[kind].format(
+            root=root, ref=item.reference, path=root / item.reference
+        )
+        for item in shown
+    ]
+    if hidden := len(ordered) - len(shown):
+        one, many = _PATH_KINDS[kind]
+        lines.append(f"and {hidden} more {one if hidden == 1 else many}")
+    return lines
+
+
 def explain(root: Path, reasons: list[Blocker]) -> list[str]:
     """Render review evidence relative to the inspected location.
 
@@ -49,13 +87,18 @@ def explain(root: Path, reasons: list[Blocker]) -> list[str]:
     Returns
     -------
     list of str
-        CLI diagnostics in observation order.
+        CLI diagnostics grouped by kind, in the order each kind was first
+        observed and sorted within it. A kind that names paths lists at most
+        five and then counts the rest. Process identifiers are all listed,
+        because each is needed for ``--reviewed-pid``.
     """
+    groups: dict[BlockerKind, list[Blocker]] = {}
+    for item in reasons:
+        groups.setdefault(item.kind, []).append(item)
     return [
-        _MESSAGES[item.kind].format(
-            root=root, ref=item.reference, path=root / item.reference
-        )
-        for item in reasons
+        line
+        for kind, group in groups.items()
+        for line in _explain_kind(root, kind, group)
     ]
 
 
@@ -105,7 +148,9 @@ def _preview_report(root: Path, item: Preview) -> dict[str, object]:
         **_summary_fields(item),
         "size": item.size,
         "git_state": explain(location, item.git_state),
+        "git_state_total": len(item.git_state),
         "blockers": explain(location, item.blockers),
+        "blockers_total": len(item.blockers),
         "unclassified": [str(root / name) for name in item.unclassified],
         "token": item.token,
         "path": str(location),

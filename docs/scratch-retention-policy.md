@@ -42,12 +42,12 @@ Migration captures only a best-effort snapshot. Ongoing writes can make its
 copy inconsistent.
 
 A permission error while inspecting a same-user process blocks `migrate`,
-`update` and `clean`. After manually checking that an inaccessible process is
-unrelated, pass `--reviewed-pid PID` to record that review. Repeat the option
-for each PID and for every invocation. Cleanup requires it on both preview and
-confirmation. Recheck each PID before every use. The option only accounts for
-an inaccessible process. Known activity cannot be waived, and inspection
-remains best-effort.
+`update --to` another category and `clean`. After manually checking that an
+inaccessible process is unrelated, pass `--reviewed-pid PID` to record that
+review. Repeat the option for each PID and for every invocation. Cleanup
+requires it on both preview and confirmation. Recheck each PID before every
+use. The option only accounts for an inaccessible process. Known activity
+cannot be waived, and inspection remains best-effort.
 
 ## Serialization and removal
 
@@ -94,6 +94,14 @@ experiment. Preserve its refs, commits, working-tree state, untracked files,
 and verification method in its manifest. Migrations move one reviewed source
 item at a time and must not absorb a checkout, sidecar root, or manifest as an
 ordinary task payload.
+
+An update that keeps the category moves and deletes nothing, so it reads and
+replaces the manifest under the sidecar lock without inspecting the task's
+contents or processes. The manifest is always read from a file opened beneath
+the task directory without following links or waiting on a FIFO, so an entry
+swapped in by a writer outside the lock is refused. Every operation that moves
+or removes contents inspects them and refuses symlinks, mounts and special
+files.
 
 Changing a task's category or metadata preserves omitted values. Recovery
 material cannot be downgraded. Update its manifest when ownership, retention,

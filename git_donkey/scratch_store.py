@@ -80,8 +80,13 @@ class Task:
         """
         return self.runtime.verify(self.root / self.identifier)
 
-    def read(self) -> Manifest:
+    def read(self, directory: int | None = None) -> Manifest:
         """Load a classified item.
+
+        Parameters
+        ----------
+        directory : int, optional
+            Descriptor of the task directory, when the caller already holds it.
 
         Returns
         -------
@@ -95,7 +100,7 @@ class Task:
         OSError
             If the manifest cannot be read.
         """
-        return self.io.read(self.verify_path(), self.category)
+        return self.io.read(self.verify_path(), self.category, directory)
 
     def retention(self) -> Retention:
         """Read the typed review facts for this item.

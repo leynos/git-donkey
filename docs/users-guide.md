@@ -55,9 +55,17 @@ or removing data. Migrate a standalone checkout as a whole. Moving its `.git`
 file or directory separately would break the checkout and is refused. Scratch
 writes require Linux directory descriptors exposed by `/proc/self/fd`.
 
-An update ignores only its own handle to the task directory. Other open files
-and working directories inside the task still block edits and promotion. Stop
-other writers before updating a task.
+An update that keeps the category changes only `scratch.toml`. It does not look
+at the task's contents, so symlinks, mounts, special files and running
+processes do not refuse it, and `--reviewed-pid` has no effect. `--to` naming
+the current category is such an update. `scratch.toml` itself must be a regular
+file.
+
+Promotion to another category, migration and cleanup inspect the whole tree.
+They refuse symlinks, mounts and special files (FIFOs, sockets and devices)
+anywhere inside it, whether or not a link stays within the task. A promoting
+update ignores only its own handle to the task directory. Other open files and
+working directories inside the task block it. Stop other writers first.
 
 Promotion renames the task directory before atomically replacing its manifest.
 If interrupted between these steps, stop other writers and check the manifest's
@@ -78,11 +86,12 @@ snapshot of the source, so ongoing writes can make the captured state
 inconsistent.
 
 A permission error while inspecting a same-user process blocks `migrate`,
-`update` and `clean`. After manually checking that an inaccessible process is
-unrelated, pass `--reviewed-pid PID` to record that review. Repeat the option
-for each process and on every command invocation, including both the cleanup
-preview and confirmation. Recheck each PID before using it again. The option
-does not waive known process activity, and inspection remains best-effort.
+`update --to` another category and `clean`. After manually checking that an
+inaccessible process is unrelated, pass `--reviewed-pid PID` to record that
+review. Repeat the option for each process and on every command invocation,
+including both the cleanup preview and confirmation. Recheck each PID before
+using it again. The option does not waive known process activity, and
+inspection remains best-effort.
 
 Cleanup takes Linux read leases and one descriptor per ordinary file. It
 temporarily clears file write-permission bits before leasing, which blocks
@@ -95,6 +104,56 @@ paths. Stop writers and inspect the sidecar again after a failed cleanup. If
 another entry occupies the original name during rollback, the retained task
 remains under the category's private `.retiring-*` directory. Preserve both
 copies and verify ownership before restoring the original.
+
+### Retiring a task that holds links
+
+Virtual environments and uv caches contain symlinks, so cleanup refuses a task
+that holds them. Uv caches also hold `.git` marker files, which are reported as
+Git worktree registrations. Remove only what can be regenerated, then clean the
+rest:
+
+1. Run `git scratch clean CATEGORY TASK` and read the blockers. Confirm that
+   ownership has ended and that no process uses the task.
+2. Before removing anything, find every mount at or below the task. The blocker
+   list shows at most five paths of each kind, so it is not a complete list of
+   mounts, and `find -type l` and `rm --one-file-system` do not catch them all:
+   a bind mount from the same filesystem has the same device. In Bash, with
+   `task` set to the task directory:
+
+   ```shell
+   if dir=$(realpath -e -- "$task") &&
+     targets=$(findmnt -rno TARGET) && [ -n "$targets" ] &&
+     found=$(printf '%s\n' "$targets" | while IFS= read -r target; do
+       printf -v target '%b' "$target"
+       case "$target/" in "$dir"/*) printf '%s\n' "$target" ;; esac
+     done | LC_ALL=C sort -r)
+   then
+     if [ -n "$found" ]; then printf '%s\n' "$found"; else echo "no mounts remain"; fi
+   else
+     echo "mounts not checked: do not remove anything" >&2
+   fi
+   ```
+
+3. Unmount each path it prints, in the order printed (deepest first), and run it
+   again. Go on only when it prints `no mounts remain`. Silence, an error or
+   anything else means do not remove. Leave the task in place if a mount cannot
+   be removed.
+4. Only then review each directory that holds a blocker and remove it. Remove a
+   uv cache with `uv cache clean --cache-dir DIRECTORY`. Remove a virtual
+   environment or similar build output by deleting its directory by hand, for
+   example `rm -r TASK_DIRECTORY/venv`. Both delete whatever is mounted below
+   the directory.
+5. Check that no link remains with `find TASK_DIRECTORY -type l`.
+6. Preview again, then repeat with `--confirm TOKEN`.
+
+Removing files by hand is as final as `git scratch clean`, so it needs the same
+authority. Keep anything that cannot be regenerated, and leave a task in place
+when its ownership is uncertain.
+
+A refusal lists at most five paths of each kind, sorted by name, and then
+counts the rest, so preview again after each removal. Every blocking process ID
+is listed. In the preview report, `blockers_total` and `git_state_total` give
+the full number of entries behind the `blockers` and `git_state` lists.
 
 Invalid command syntax produces a Cyclopts diagnostic and exit status 2.
 Operational failures produce JSON on standard error. The `error_kind` field

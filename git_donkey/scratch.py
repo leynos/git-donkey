@@ -275,7 +275,11 @@ class _Commands:
         *,
         options: typ.Annotated[_Update, Parameter(name="*")] = _UPDATE_DEFAULT,
     ) -> None:
-        """Edit a task or promote it with --to CATEGORY."""
+        """Edit a task or promote it with --to CATEGORY.
+
+        Without a category change only scratch.toml is read and replaced, and
+        --reviewed-pid has no effect.
+        """
         item = self._task(category, task, options)
         with _transaction(self.ports.recorder, "scratch_update"):
             manifest = update(item, options.edits(), options.to)

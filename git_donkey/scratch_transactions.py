@@ -2,7 +2,8 @@
 
 Metadata applies edits under the pure manifest policy. Task reads
 the resulting TOML. Commands coordinate transactions under the lock used by
-cleanup. The injected inspection port lets check_move reject busy sources.
+cleanup. The injected inspection port lets check_move reject busy sources
+before they are moved.
 """
 
 from __future__ import annotations
@@ -119,6 +120,10 @@ def update(
 ) -> Manifest:
     """Atomically replace the manifest after any separate promotion rename.
 
+    The task's contents are inspected only when the category changes. An
+    update that keeps it reads and replaces ``scratch.toml`` alone, so links,
+    mounts and special files elsewhere in the task do not refuse it.
+
     If interrupted between the rename and replacement, stop writers,
     verify the original category in the manifest and move the intact task
     back to its vacant original location before retrying.
@@ -152,12 +157,16 @@ def update(
     ):
         _verify_item(task.verify_path(), item)
         data, moving = _plan_update(
-            task.read(), metadata, (task.category, target.category), task.runtime.now
+            task.read(item),
+            metadata,
+            (task.category, target.category),
+            task.runtime.now,
         )
-        probe = task.runtime.inspect
-        if task.runtime.inspect_open is not None:
-            probe = functools.partial(task.runtime.inspect_open, item)
-        check_move(task.verify_path(), probe)
+        if moving:
+            probe = task.runtime.inspect
+            if task.runtime.inspect_open is not None:
+                probe = functools.partial(task.runtime.inspect_open, item)
+            check_move(task.verify_path(), probe)
         _verify_item(task.verify_path(), item)
         path = _descriptor_path(item)
         if not moving:

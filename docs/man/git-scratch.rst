@@ -55,8 +55,13 @@ COMMANDS
 ``update CATEGORY TASK [--purpose TEXT]``
     Update task metadata. Omitted metadata is preserved. ``--to CATEGORY``
     promotes or reclassifies a task, and ``--hours`` resets its expiry from
-    the current time. Recovery material cannot be downgraded. Accepts
-    repeatable ``--reviewed-pid PID`` options.
+    the current time. Recovery material cannot be downgraded.
+
+    Without a category change, including ``--to`` naming the current category,
+    only ``scratch.toml`` is read and replaced. The task's contents and running
+    processes are not inspected, and ``--reviewed-pid`` is accepted but has no
+    effect. A change of category inspects the whole tree and refuses symlinks,
+    mounts and special files anywhere inside it.
 
 ``audit``
     Report manifested and unclassified items in the sidecar, including
@@ -67,9 +72,35 @@ COMMANDS
     ``--confirm TOKEN`` only after verifying ownership has ended, no unique
     work remains, and no active process or review depends on the data. Recovery
     material also requires ``--authorize-recovery``. Git repositories are
-    retained for manual review. Process inspection is best-effort. The command
-    never stops processes. Repeatable ``--reviewed-pid PID`` options are
-    accepted on both preview and confirmation.
+    retained for manual review. Symlinks, mounts and special files anywhere
+    inside the task block removal. A report lists at most five paths of each
+    kind and counts the rest, with full numbers in ``blockers_total`` and
+    ``git_state_total``. Process inspection is best-effort. The command never
+    stops processes. Repeatable ``--reviewed-pid PID`` options are accepted on
+    both preview and confirmation.
+
+    Before removing anything by hand from a refused task, find every mount at
+    or below it. The blocker list is not a complete list of mounts, and a bind
+    mount from the same filesystem has the same device. In Bash, with ``task``
+    set to the task directory::
+
+        if dir=$(realpath -e -- "$task") &&
+          targets=$(findmnt -rno TARGET) && [ -n "$targets" ] &&
+          found=$(printf '%s\n' "$targets" | while IFS= read -r target; do
+            printf -v target '%b' "$target"
+            case "$target/" in "$dir"/*) printf '%s\n' "$target" ;; esac
+          done | LC_ALL=C sort -r)
+        then
+          if [ -n "$found" ]; then printf '%s\n' "$found"; else echo "no mounts remain"; fi
+        else
+          echo "mounts not checked: do not remove anything" >&2
+        fi
+
+    Unmount each path printed, in order (deepest first), and run the commands
+    again. Go on only when they print ``no mounts remain``; silence, an error
+    or anything else means do not remove. Only then, after review, remove the
+    regenerable directory that holds the links (``uv cache clean --cache-dir``
+    for a uv cache, ``rm -r`` for a virtual environment) and preview again.
 
 OPTIONS
 ========
@@ -79,10 +110,10 @@ OPTIONS
     ``inventory``.
 
 ``--reviewed-pid PID``
-    On ``migrate``, ``update`` and ``clean``, record that an inaccessible
-    same-user process was manually checked and found unrelated. Repeat the
-    option for each process, on each invocation including cleanup preview and
-    confirmation. Recheck the process before every invocation. Known activity
+    On ``migrate``, ``update`` to another category and ``clean``, record that
+    an inaccessible same-user process was manually checked and found
+    unrelated. Repeat the option for each process, on each invocation
+    including cleanup preview and confirmation. Recheck the process before every invocation. Known activity
     remains a blocker and cannot be waived.
 
 ``-h``, ``--help``

@@ -6,9 +6,14 @@ before either the transaction or the manifest reader accesses them.
 """
 
 import collections.abc as cabc
+import contextlib
 import dataclasses
+import errno
+import os
+import stat
 import tempfile
 import tomllib
+import typing as typ
 from pathlib import Path
 
 import tomli_w
@@ -17,6 +22,18 @@ from git_donkey.scratch_manifest import Manifest, validate_manifest
 from git_donkey.scratch_policy import Category
 
 _MANIFEST = "scratch.toml"
+# A missing entry, a link, a non-directory or a socket in either position.
+_NOT_A_FILE = frozenset({errno.ENOENT, errno.ELOOP, errno.ENOTDIR, errno.ENXIO})
+
+
+class ManifestReader(typ.Protocol):
+    """Load one task's manifest, optionally through a directory already held."""
+
+    def __call__(
+        self, path: Path, category: Category, /, directory: int | None = None
+    ) -> Manifest:
+        """Return the validated manifest of the task at ``path``."""
+        ...
 
 
 def _direct(path: Path) -> None:
@@ -26,15 +43,54 @@ def _direct(path: Path) -> None:
         raise ValueError(msg)
 
 
-def _read(path: Path, category: Category) -> Manifest:
-    """Load the selected manifest without following redirections."""
+def _read(path: Path, category: Category, directory: int | None = None) -> Manifest:
+    """Load the manifest from the file opened beneath the task directory."""
+    # The path check explains an ordinary redirection. The descriptor checks
+    # decide, because a writer outside the lock can swap the entry in between.
     manifest = path / _MANIFEST
     _direct(manifest)
-    if not manifest.is_file():
-        msg = f"Missing regular manifest at {manifest}"
-        raise ValueError(msg)
-    data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    try:
+        with _open_manifest(path, directory) as stream:
+            data = tomllib.load(stream)
+    except OSError as exc:
+        if exc.errno not in _NOT_A_FILE:
+            raise
+        raise ValueError(_missing(manifest)) from exc
     return validate_manifest(data, category)
+
+
+def _missing(manifest: Path) -> str:
+    """Word the refusal for any entry that is not a regular manifest."""
+    return f"Missing regular manifest at {manifest}"
+
+
+def _require_regular(fd: int, manifest: Path) -> None:
+    """Judge the opened file, not the path it was opened from."""
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        raise ValueError(_missing(manifest))
+
+
+@contextlib.contextmanager
+def _open_manifest(path: Path, directory: int | None) -> cabc.Generator[typ.BinaryIO]:
+    """Open a regular file only, following no link and awaiting no FIFO writer."""
+    held = directory
+    if held is None:
+        held = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fd = os.open(
+            _MANIFEST, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=held
+        )
+        try:
+            _require_regular(fd, path / _MANIFEST)
+            stream = os.fdopen(fd, "rb")
+        except (OSError, ValueError):
+            os.close(fd)
+            raise
+        with stream:
+            yield stream
+    finally:
+        if directory is None:
+            os.close(held)
 
 
 def _encode(data: Manifest) -> bytes:
@@ -86,6 +142,6 @@ class ManifestIO:
         Create a new manifest exclusively and remove partial writes.
     """
 
-    read: cabc.Callable[[Path, Category], Manifest] = _read
+    read: ManifestReader = _read
     replace: cabc.Callable[[Path, Manifest], None] = _replace
     install: cabc.Callable[[Path, Manifest], None] = _exclusive
