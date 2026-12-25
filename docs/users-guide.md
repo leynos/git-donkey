@@ -63,9 +63,12 @@ file.
 
 Promotion to another category, migration and cleanup inspect the whole tree.
 They refuse symlinks, mounts and special files (FIFOs, sockets and devices)
-anywhere inside it, whether or not a link stays within the task. A promoting
-update ignores only its own handle to the task directory. Other open files and
-working directories inside the task block it. Stop other writers first.
+anywhere inside it, whether or not a link stays within the task. A task or
+source holding paths longer than 4,095 bytes cannot be inspected and is
+refused; shorten the paths first, by moving the deep part up for instance. A
+promoting update ignores only its own handle to the task directory. Other open
+files and working directories inside the task block it. Stop other writers
+first.
 
 Promotion renames the task directory before atomically replacing its manifest.
 If interrupted between these steps, stop other writers and check the manifest's

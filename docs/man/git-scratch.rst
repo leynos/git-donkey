@@ -79,6 +79,11 @@ COMMANDS
     stops processes. Repeatable ``--reviewed-pid PID`` options are accepted on
     both preview and confirmation.
 
+    A task or migration source holding paths longer than 4,095 bytes cannot be
+    inspected, and ``migrate``, ``update`` to another category and ``clean``
+    refuse it. Shorten the paths first, by moving the deep part up for
+    instance.
+
     Linux cannot report a path longer than 4,095 bytes. A process whose open
     file or working directory has such a path is judged by device and inode.
     It blocks the command if it holds something scanned in the task. It is
