@@ -87,10 +87,13 @@ COMMANDS
     Linux cannot report a path longer than 4,095 bytes. A process whose open
     file or working directory has such a path is judged by device and inode.
     It blocks the command if it holds something scanned in the task. It is
-    ignored if it is on a device where nothing in the task was found. In every
-    other case, including an unrelated path on the task's own filesystem, its
-    inspection is incomplete and ``--reviewed-pid`` is needed. This applies to
-    ``migrate``, ``update`` to another category and ``clean``.
+    ignored if something was scanned and none of it is on the entry's device.
+    In every other case, including an unrelated path on the task's own
+    filesystem and a scan that found nothing, its inspection is incomplete and
+    ``--reviewed-pid`` is needed. This applies to ``migrate``, ``update`` to
+    another category and ``clean``. The scan does not enter a mount. A mount in
+    the task is refused in its own right, and ``--reviewed-pid`` cannot waive
+    that refusal.
 
     Before removing anything by hand from a refused task, find every mount at
     or below it. The blocker list is not a complete list of mounts, and a bind

@@ -45,15 +45,23 @@ manifest by path elsewhere.
 
 An inspection gap for a same-user PID blocks migration, promotion and cleanup
 unless that PID is manually reviewed for each invocation through
-`--reviewed-pid`. This does not waive known activity. A gap is a permission
-error, or a descriptor or `cwd` target that `readlink` refuses with
-`ENAMETOOLONG` (more than 4,095 bytes) and whose identity does not decide the
-question: it blocks as a user when its device and inode were scanned in the
-task, is ignored when nothing scanned is on its device, and is otherwise a gap.
-The scan does not enter mounts, which it reports as unsafe, so the task is
-refused whatever that rule concludes. Other `readlink` errors are not caught. A
-task or migration source that itself holds such a path fails in the tree walk,
-before any process is inspected, and nothing is changed.
+`--reviewed-pid`. This does not waive known activity.
+
+Probing a process's descriptors and `cwd` treats each error as follows:
+
+- The entry or process has gone (`FileNotFoundError`, `ProcessLookupError`):
+  ignored.
+- Permission is denied (`PermissionError`): an inspection gap.
+- `readlink` fails with `ENAMETOOLONG` (a target of more than 4,095 bytes):
+  device and inode decide. A match with something scanned in the task blocks as
+  a user. The entry is ignored only if something was scanned and none of it is
+  on the entry's device. Otherwise, including an empty scan, it is a gap.
+- Any other `OSError`: not caught, so the command fails.
+
+The scan does not enter mounts. It reports each as unsafe, which refuses the
+task whatever the process rule concludes, and `--reviewed-pid` cannot waive
+that refusal. A task or migration source that itself holds such a path fails in
+the tree walk, before any process is inspected, and nothing is changed.
 
 Stop writers throughout migration and cleanup. See
 [scratch retention](scratch-retention-policy.md) for authorization, locking,

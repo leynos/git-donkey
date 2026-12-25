@@ -92,13 +92,16 @@ A permission error while inspecting a same-user process blocks `migrate`,
 `update --to` another category and `clean`. So does a process whose open file
 or working directory has a path longer than 4,095 bytes, when device and inode
 cannot show whether it is in the task: Linux cannot report such a path. It
-blocks as a user of the task if it holds something scanned there, and is
-ignored if it is on a device where nothing in the task was found. After
-manually checking that a process reported as incompletely inspected is
-unrelated, pass `--reviewed-pid PID` to record that review. Repeat the option
-for each process and on every command invocation, including both the cleanup
-preview and confirmation. Recheck each PID before using it again. The option
-does not waive known process activity, and inspection remains best-effort.
+blocks as a user of the task if it holds something scanned there. It is ignored
+if something was scanned and none of it is on the entry's device. In every
+other case, including a scan that found nothing, its inspection is incomplete.
+The scan does not enter a mount; a mount in the task is refused in its own
+right, and `--reviewed-pid` cannot waive that refusal. After manually checking
+that a process reported as incompletely inspected is unrelated, pass
+`--reviewed-pid PID` to record that review. Repeat the option for each process
+and on every command invocation, including both the cleanup preview and
+confirmation. Recheck each PID before using it again. The option does not waive
+known process activity, and inspection remains best-effort.
 
 Cleanup takes Linux read leases and one descriptor per ordinary file. It
 temporarily clears file write-permission bits before leasing, which blocks

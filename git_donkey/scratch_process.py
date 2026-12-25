@@ -178,8 +178,9 @@ def users(
     ------
     Blocker
         Activity and unreviewed inspection gaps. A gap is a denied probe, or
-        a path too long to read whose identity does not decide the question.
-        Exited processes and vanished descriptors are ignored.
+        a path too long to read that is not a scanned identity and is either on
+        a scanned device or met when nothing was scanned. Exited processes and
+        vanished descriptors are ignored.
     """
     watched = _watched_identities(identities, procfs, scope)
     if not (procfs / "self/fd").is_dir():

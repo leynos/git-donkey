@@ -65,8 +65,11 @@ for a task that holds a virtual environment or a uv cache.
 
 A permission error while inspecting a same-user process blocks `migrate`,
 `clean` and an `update` that changes the category. So does a process holding a
-path longer than 4,095 bytes, when device and inode cannot show whether it is
-in the task. A task or source that itself holds such paths is refused. After
+path longer than 4,095 bytes, unless device and inode decide: it blocks as a
+user if it holds something scanned in the task, and is ignored if something was
+scanned and none of it is on the entry's device. A scan that found nothing
+decides nothing. A mount in the task is refused, and `--reviewed-pid` cannot
+waive that. A task or source that itself holds such paths is refused. After
 manually checking that a process reported as incompletely inspected is
 unrelated, pass `--reviewed-pid PID` to each affected command invocation. It
 has no effect on an `update` that keeps the category. Use it on both cleanup

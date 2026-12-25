@@ -259,9 +259,10 @@ the canonical source for responsibilities and contract ownership:
 - `git_donkey.scratch_process` checks Linux process directories, descriptors,
   file-backed mappings and inotify watches. A same-user process with an
   inspection gap (a denied probe, or an over-long path that device and inode
-  cannot place in or outside the task) is a blocker unless its PID was manually
-  reviewed. A task holding over-long paths fails in `scratch_inspect`, before
-  processes are inspected.
+  cannot place in or outside the task, as when nothing was scanned) is a
+  blocker unless its PID was manually reviewed. Reviewing a PID does not waive
+  the refusal of a mount. A task holding over-long paths fails in
+  `scratch_inspect`, before processes are inspected.
 - `git_donkey.scratch_review` consumes typed task and observation values to
   build `Preview` and `Receipt` values. It enforces confirmation and recovery
   authorization, holds the lock for removal, and calls the withdrawal port.
