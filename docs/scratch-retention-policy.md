@@ -66,9 +66,10 @@ writes use `/proc/self/fd` to stay bound to the open task directory, including
 if the category is renamed during the operation. Cleanup moves the reviewed
 candidate into a private quarantine location before verifying it against the
 preview. The tool removes it only when the quarantined tree still matches the
-reviewed identity and content. A mismatch is retained for investigation. The
-directory lock coordinates participating commands. It cannot stop unrelated
-applications writing data.
+reviewed identity and content. That comparison leaves out the task directory's
+own change time and size, which the move itself can alter. A mismatch is
+retained for investigation. The directory lock coordinates participating
+commands. It cannot stop unrelated applications writing data.
 
 Before leasing, the adapter temporarily clears write-permission bits from
 ordinary files. This is intended to exclude ordinary unprivileged writers even
