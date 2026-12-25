@@ -55,8 +55,23 @@ finally:
 """
 
 
-def make_deep(base: Path) -> None:
-    """Make a chain of directories below ``base``, one relative call at a time."""
+@contextlib.contextmanager
+def _removing(base: Path, *, always: bool) -> cabc.Generator[None]:
+    """Remove the chain after a failure, or ``always``, keeping the first error."""
+    try:
+        yield
+    except BaseException as failure:
+        try:
+            remove_deep(base)
+        except OSError as error:
+            failure.add_note(f"the deep tree could not be removed: {error}")
+        raise
+    if always:
+        remove_deep(base)
+
+
+def _descend(base: Path) -> None:
+    """Make each directory inside the last, by descriptor."""
     parent = os.open(base, os.O_RDONLY)
     try:
         for _ in range(DEPTH):
@@ -66,6 +81,12 @@ def make_deep(base: Path) -> None:
             parent = child
     finally:
         os.close(parent)
+
+
+def make_deep(base: Path) -> None:
+    """Make a chain of directories below ``base``, or leave none behind."""
+    with _removing(base, always=False):
+        _descend(base)
 
 
 def remove_deep(base: Path) -> None:
@@ -98,14 +119,13 @@ def _started(child: "subprocess.Popen[str]") -> Holder:
     return Holder(child.pid, entry, (device, inode))
 
 
-def _finish(child: "subprocess.Popen[str]", base: Path, timeout: float) -> None:
-    """End the child, taking over its cleanup if it does not end itself."""
+def _end(child: "subprocess.Popen[str]", timeout: float) -> None:
+    """Close the child's input, and kill it if it does not then end."""
     try:
         child.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         child.kill()
         child.communicate()
-        remove_deep(base)
 
 
 @contextlib.contextmanager
@@ -134,13 +154,15 @@ def holding(
         stdout=subprocess.PIPE,
         text=True,
     )
-    try:
-        holder = _started(child)
-        with pytest.raises(OSError, match="File name too long"):
-            Path(f"/proc/{holder.pid}/{holder.entry}").readlink()
-        yield holder
-    finally:
-        _finish(child, base, timeout)
-    if child.returncode != 0:
-        msg = "the holder must remove what it made"
-        raise AssertionError(msg)
+    # The child removes its own tree; this also covers one that could not.
+    with _removing(base, always=True):
+        try:
+            holder = _started(child)
+            with pytest.raises(OSError, match="File name too long"):
+                Path(f"/proc/{holder.pid}/{holder.entry}").readlink()
+            yield holder
+        finally:
+            _end(child, timeout)
+        if child.returncode != 0:
+            msg = "the holder must remove what it made"
+            raise AssertionError(msg)

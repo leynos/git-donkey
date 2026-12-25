@@ -41,9 +41,20 @@ manifest alone. All manifest reads share the descriptor-based reader in
 `scratch_persistence`: it opens `scratch.toml` relative to the task directory
 with `O_NOFOLLOW` and `O_NONBLOCK` and requires a regular file from the
 descriptor. `update` passes the directory it already holds; do not read a
-manifest by path elsewhere. Permission errors while inspecting a same-user PID
-block migration, promotion and cleanup unless that PID is manually reviewed for
-each invocation through `--reviewed-pid`. This does not waive known activity.
+manifest by path elsewhere.
+
+An inspection gap for a same-user PID blocks migration, promotion and cleanup
+unless that PID is manually reviewed for each invocation through
+`--reviewed-pid`. This does not waive known activity. A gap is a permission
+error, or a descriptor or `cwd` target that `readlink` refuses with
+`ENAMETOOLONG` (more than 4,095 bytes) and whose identity does not decide the
+question: it blocks as a user when its device and inode were scanned in the
+task, is ignored when nothing scanned is on its device, and is otherwise a gap.
+The scan does not enter mounts, which it reports as unsafe, so the task is
+refused whatever that rule concludes. Other `readlink` errors are not caught. A
+task or migration source that itself holds such a path fails in the tree walk,
+before any process is inspected, and nothing is changed.
+
 Stop writers throughout migration and cleanup. See
 [scratch retention](scratch-retention-policy.md) for authorization, locking,
 process inspection and quarantine decisions. Linux procfs, including readable
@@ -958,6 +969,17 @@ command: a deadline would fail on a slow machine rather than on a defect. A
 property test that pins its own example budget, as the record lifecycle's state
 machine does, overrides the profile's count on purpose — one generated step of
 that machine is a dozen Git subprocesses.
+
+`tests/unit/scratch_deep_tree.py` makes directory chains whose paths pass 4,095
+bytes. Use it to test how scratch commands meet paths that Linux cannot report;
+do not build such trees with full paths. `make_deep(base)` builds one below
+`base` with calls relative to a directory descriptor, and `remove_deep(base)`
+removes it. `holding(base, kind)` keeps a child process in one, with its `cwd`
+or an open descriptor at the bottom. A failed `make_deep` and every way out of
+`holding`, including a child that is killed, remove the tree; a test that calls
+`make_deep` must still call `remove_deep`. An installed `git scratch` without
+this handling fails for the same user while a process holds such a path, so
+hold it briefly.
 
 `tests/git_repo_helpers.py` provides shared builders that create real
 repositories: `configure_repo()`, `seed_repo()`, and

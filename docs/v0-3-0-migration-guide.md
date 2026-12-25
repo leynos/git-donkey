@@ -64,12 +64,15 @@ inspect. See
 for a task that holds a virtual environment or a uv cache.
 
 A permission error while inspecting a same-user process blocks `migrate`,
-`clean` and an `update` that changes the category. After manually checking that
-an inaccessible process is unrelated, pass `--reviewed-pid PID` to each
-affected command invocation. It has no effect on an `update` that keeps the
-category. Use it on both cleanup preview and confirmation, and recheck each PID
-every time. Known process activity cannot be waived. The check is best-effort
-and requires Linux procfs, including readable `mountinfo`.
+`clean` and an `update` that changes the category. So does a process holding a
+path longer than 4,095 bytes, when device and inode cannot show whether it is
+in the task. A task or source that itself holds such paths is refused. After
+manually checking that a process reported as incompletely inspected is
+unrelated, pass `--reviewed-pid PID` to each affected command invocation. It
+has no effect on an `update` that keeps the category. Use it on both cleanup
+preview and confirmation, and recheck each PID every time. Known process
+activity cannot be waived. The check is best-effort and requires Linux procfs,
+including readable `mountinfo`.
 
 ## `git wheresat --record` refreshes
 
