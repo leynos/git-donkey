@@ -79,6 +79,22 @@ COMMANDS
     stops processes. Repeatable ``--reviewed-pid PID`` options are accepted on
     both preview and confirmation.
 
+    A task or migration source holding paths longer than 4,095 bytes cannot be
+    inspected, and ``migrate``, ``update`` to another category and ``clean``
+    refuse it. Shorten the paths first, by moving the deep part up for
+    instance.
+
+    Linux cannot report a path longer than 4,095 bytes. A process whose open
+    file or working directory has such a path is judged by device and inode.
+    It blocks the command if it holds something scanned in the task. It is
+    ignored if something was scanned and none of it is on the entry's device.
+    In every other case, including an unrelated path on the task's own
+    filesystem and a scan that found nothing, its inspection is incomplete and
+    ``--reviewed-pid`` is needed. This applies to ``migrate``, ``update`` to
+    another category and ``clean``. The scan does not enter a mount. A mount in
+    the task is refused in its own right, and ``--reviewed-pid`` cannot waive
+    that refusal.
+
     Before removing anything by hand from a refused task, find every mount at
     or below it. The blocker list is not a complete list of mounts, and a bind
     mount from the same filesystem has the same device. In Bash, with ``task``
@@ -111,8 +127,8 @@ OPTIONS
 
 ``--reviewed-pid PID``
     On ``migrate``, ``update`` to another category and ``clean``, record that
-    an inaccessible same-user process was manually checked and found
-    unrelated. Repeat the option for each process, on each invocation
+    a same-user process whose inspection was incomplete was manually checked
+    and found unrelated. Repeat the option for each process, on each invocation
     including cleanup preview and confirmation. Recheck the process before every invocation. Known activity
     remains a blocker and cannot be waived.
 

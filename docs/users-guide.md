@@ -63,9 +63,12 @@ file.
 
 Promotion to another category, migration and cleanup inspect the whole tree.
 They refuse symlinks, mounts and special files (FIFOs, sockets and devices)
-anywhere inside it, whether or not a link stays within the task. A promoting
-update ignores only its own handle to the task directory. Other open files and
-working directories inside the task block it. Stop other writers first.
+anywhere inside it, whether or not a link stays within the task. A task or
+source holding paths longer than 4,095 bytes cannot be inspected and is
+refused; shorten the paths first, by moving the deep part up for instance. A
+promoting update ignores only its own handle to the task directory. Other open
+files and working directories inside the task block it. Stop other writers
+first.
 
 Promotion renames the task directory before atomically replacing its manifest.
 If interrupted between these steps, stop other writers and check the manifest's
@@ -86,12 +89,19 @@ snapshot of the source, so ongoing writes can make the captured state
 inconsistent.
 
 A permission error while inspecting a same-user process blocks `migrate`,
-`update --to` another category and `clean`. After manually checking that an
-inaccessible process is unrelated, pass `--reviewed-pid PID` to record that
-review. Repeat the option for each process and on every command invocation,
-including both the cleanup preview and confirmation. Recheck each PID before
-using it again. The option does not waive known process activity, and
-inspection remains best-effort.
+`update --to` another category and `clean`. So does a process whose open file
+or working directory has a path longer than 4,095 bytes, when device and inode
+cannot show whether it is in the task: Linux cannot report such a path. It
+blocks as a user of the task if it holds something scanned there. It is ignored
+if something was scanned and none of it is on the entry's device. In every
+other case, including a scan that found nothing, its inspection is incomplete.
+The scan does not enter a mount; a mount in the task is refused in its own
+right, and `--reviewed-pid` cannot waive that refusal. After manually checking
+that a process reported as incompletely inspected is unrelated, pass
+`--reviewed-pid PID` to record that review. Repeat the option for each process
+and on every command invocation, including both the cleanup preview and
+confirmation. Recheck each PID before using it again. The option does not waive
+known process activity, and inspection remains best-effort.
 
 Cleanup takes Linux read leases and one descriptor per ordinary file. It
 temporarily clears file write-permission bits before leasing, which blocks
