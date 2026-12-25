@@ -52,8 +52,8 @@ A permission error while inspecting a same-user process blocks `migrate`,
 inaccessible process is unrelated, pass `--reviewed-pid PID` to record that
 review. Repeat the option for each PID and for every invocation. Cleanup
 requires it on both preview and confirmation. Recheck each PID before every
-use. The option only accounts for an inspection gap. Known activity
-cannot be waived, and inspection remains best-effort.
+use. The option only accounts for an inspection gap. Known activity cannot be
+waived, and inspection remains best-effort.
 
 ## Serialization and removal
 
