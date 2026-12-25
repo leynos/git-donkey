@@ -2,12 +2,14 @@
 
 The read-only ``users`` adapter supplies blockers to ``scratch_inspect``.
 It checks accessible working directories, file descriptors, file-backed
-mappings and inotify watches for the specified user.
+mappings and inotify watches for the specified user. Linux cannot spell a
+path of more than 4,095 bytes, so such a user is judged by device and inode.
 """
 
 import collections.abc as cabc
 import contextlib
 import dataclasses
+import errno
 import os
 import re
 from pathlib import Path
@@ -34,9 +36,31 @@ class _Identities:
     transaction_entry: Path | None
 
 
+class _UndecidedError(Exception):
+    """Signal evidence that places a process neither in nor outside the task."""
+
+
+def _uses_unnamed(link: Path, identities: set[tuple[int, int]]) -> bool:
+    """Judge a target by identity alone, or raise if that cannot decide."""
+    info = link.stat()
+    if (info.st_dev, info.st_ino) in identities:
+        return True
+    # The scan skips mounts, so it can miss a device. It reports each one as
+    # unsafe, which refuses the task whatever is concluded here.
+    devices = {device for device, _ in identities}
+    if devices and info.st_dev not in devices:
+        return False
+    raise _UndecidedError
+
+
 def _uses_task(fd: Path, root: Path, identities: _Identities) -> bool:
     """Resolve ordinary descriptors by path and anonymous watches by inode."""
-    target = fd.readlink()
+    try:
+        target = fd.readlink()
+    except OSError as error:
+        if error.errno != errno.ENAMETOOLONG:
+            raise
+        return _uses_unnamed(fd, identities.files)
     if str(target) == "anon_inode:inotify":
         return _watches(fd.parent.parent / "fdinfo" / fd.name, identities.watches)
     if target.is_relative_to(root):
@@ -68,12 +92,12 @@ def _watch_identity(identity: tuple[int, int]) -> tuple[int, int]:
 
 @contextlib.contextmanager
 def _probe(gaps: set[str], pid: str) -> cabc.Generator[None]:
-    """Ignore exits and vanished descriptors, but remember permission gaps."""
+    """Ignore exits and vanished descriptors, but remember inspection gaps."""
     try:
         yield
     except (FileNotFoundError, ProcessLookupError):
         return
-    except PermissionError:
+    except (PermissionError, _UndecidedError):
         gaps.add(pid)
 
 
@@ -109,7 +133,7 @@ class Scope:
     uid : int
         Account whose processes are checked.
     reviewed_pids : tuple of int
-        Manually reviewed permission gaps for this invocation.
+        Manually reviewed inspection gaps for this invocation.
     task_fd : int, optional
         Open task directory held by this process for the duration of update.
     """
@@ -153,8 +177,9 @@ def users(
     Yields
     ------
     Blocker
-        Activity and unreviewed permission gaps. Exited processes and
-        vanished descriptors are ignored.
+        Activity and unreviewed inspection gaps. A gap is a denied probe, or
+        a path too long to read whose identity does not decide the question.
+        Exited processes and vanished descriptors are ignored.
     """
     watched = _watched_identities(identities, procfs, scope)
     if not (procfs / "self/fd").is_dir():

@@ -41,12 +41,18 @@ before migration or cleanup and resolve uncertainty before authorizing removal.
 Migration captures only a best-effort snapshot. Ongoing writes can make its
 copy inconsistent.
 
+A path longer than 4,095 bytes, held open or used as a working directory,
+cannot be read from procfs. The process blocks if device and inode match
+something scanned in the task, is ignored if it is on a device where nothing in
+the task was found, and is otherwise an inspection gap, treated like a
+permission error.
+
 A permission error while inspecting a same-user process blocks `migrate`,
 `update --to` another category and `clean`. After manually checking that an
 inaccessible process is unrelated, pass `--reviewed-pid PID` to record that
 review. Repeat the option for each PID and for every invocation. Cleanup
 requires it on both preview and confirmation. Recheck each PID before every
-use. The option only accounts for an inaccessible process. Known activity
+use. The option only accounts for an inspection gap. Known activity
 cannot be waived, and inspection remains best-effort.
 
 ## Serialization and removal
