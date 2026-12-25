@@ -36,7 +36,7 @@ def _snapshot(top: Path) -> dict[str, tuple[int, bytes]]:
             if stat.S_ISREG(mode):
                 with os.fdopen(os.open(name, os.O_RDONLY, dir_fd=handle), "rb") as f:
                     content = f.read()
-            seen[f"{directory}/{name}"] = (mode, content)
+            seen[str(Path(directory) / name)] = (mode, content)
     return seen
 
 
@@ -69,7 +69,7 @@ def deepen() -> cabc.Iterator[cabc.Callable[[Path], None]]:
 
 def _task(checkout: Path) -> Path:
     """Return the experiment's directory."""
-    return Path(f"{checkout}.scratch") / "experiments" / "probe"
+    return checkout.with_name(f"{checkout.name}.scratch") / "experiments" / "probe"
 
 
 def _refused(
