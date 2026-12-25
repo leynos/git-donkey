@@ -1,4 +1,13 @@
 # serializer version: 1
+# name: test_confirmation_survives_a_resized_task_directory
+  '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/one", "manifest": "fixture/checkout.scratch/experiments/one/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
+# ---
+# name: test_confirmation_survives_a_resized_task_directory.1
+  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "blockers": [], "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/experiments/one"}'
+# ---
+# name: test_confirmation_survives_a_resized_task_directory.2
+  '{"removed": "fixture/checkout.scratch/experiments/one", "bytes_removed": <bytes>, "review": {"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "blockers": [], "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/experiments/one"}, "retained": {"tasks": [], "unclassified": []}}'
+# ---
 # name: test_creation_and_promotion
   '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/demo", "manifest": "fixture/checkout.scratch/experiments/demo/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
 # ---

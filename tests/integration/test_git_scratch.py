@@ -11,6 +11,7 @@ import json
 import os
 import re
 import tomllib
+import types
 import typing as typ
 from pathlib import Path
 
@@ -459,6 +460,40 @@ def test_identity_projection(
     )
     result = run_scratch("clean", *args, "--confirm", preview["token"])
     assert result["removed"] == preview["path"], "Identify the confirmed deletion"
+
+
+def test_confirmation_survives_a_resized_task_directory(
+    checkout: Path, run_scratch: _Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Withdrawal moves the task, which may change the directory's own size.
+
+    XFS stores a small directory's parent inode number inside it, so a move to
+    a parent with a wider or narrower number resizes an unchanged task. The
+    stand-in here makes the size follow the parent's name on any filesystem.
+    """
+    task = checkout / "experiments/one"
+    real_lstat = Path.lstat
+
+    def lstat(path: Path) -> os.stat_result | types.SimpleNamespace:
+        """Report a parent-dependent size for the task directory alone."""
+        info = real_lstat(path)
+        if path.name != task.name or not path.joinpath("scratch.toml").is_file():
+            return info
+        fields = ("st_dev", "st_ino", "st_mode", "st_mtime_ns", "st_ctime_ns")
+        return types.SimpleNamespace(
+            st_size=info.st_size + len(path.parent.name),
+            **{name: getattr(info, name) for name in fields},
+        )
+
+    args = ["experiments", "one"]
+    run_scratch("create", *args, "--purpose", "test", "--hours", "0")
+    monkeypatch.setattr(Path, "lstat", lstat)
+    preview = run_scratch("clean", *args)
+
+    result = run_scratch("clean", *args, "--confirm", preview["token"])
+
+    assert result["removed"] == str(task), "An unchanged task must be removed"
+    assert not task.exists(), "Complete the confirmed removal"
 
 
 @pytest.mark.parametrize(

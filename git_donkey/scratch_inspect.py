@@ -218,9 +218,12 @@ def inspect_tree(root: Path, procfs: Path) -> tuple[Inspection, list[_GitEntry]]
         report.entries[entry] = (info.st_dev, info.st_ino)
         digest.update(os.fsencode(entry.relative_to(root)) + b"\0")
         digest.update(f"{info.st_dev}:{info.st_ino}:{info.st_mode}:".encode())
-        digest.update(f"{info.st_size}:{info.st_mtime_ns}:".encode())
+        digest.update(f"{info.st_mtime_ns}:".encode())
         if entry != root:
-            digest.update(f"{info.st_ctime_ns}:".encode())
+            # Withdrawal moves the root before comparing it again, which
+            # changes its ctime and, where a directory stores its parent's
+            # inode number (XFS), its size. The walk already binds its entries.
+            digest.update(f"{info.st_size}:{info.st_ctime_ns}:".encode())
         if stat.S_ISREG(info.st_mode):
             report.size += info.st_size
             with os.fdopen(_no_links(entry, os.O_RDONLY), "rb") as stream:
