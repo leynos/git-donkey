@@ -111,7 +111,8 @@ COMMANDS
     deliberate change to the account's own systemd configuration, or root.
     ``git scratch`` cannot see files that the manager holds for a unit (file
     descriptor store, path or socket unit, output redirected to a file). Stop
-    such units first.
+    such units first, and release a preserved descriptor store with
+    ``systemctl --user clean --what=fdstore SERVICE``.
 
     Before removing anything by hand from a refused task, find every mount at
     or below it. The blocker list is not a complete list of mounts, and a bind

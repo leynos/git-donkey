@@ -62,7 +62,8 @@ denied entries are not an inspection gap once systemd has identified the
 manager. A path too long to read in either is still reported, and anything
 either can be seen to use still blocks. Files the manager holds for a unit are
 not visible to these checks, so stop such units before removing or moving a
-task.
+task, and release a preserved descriptor store with
+`systemctl --user clean --what=fdstore SERVICE`.
 
 ## Serialization and removal
 

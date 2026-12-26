@@ -132,7 +132,12 @@ _VALUES = {
     ),
     "ControlGroup": (
         [_CGROUP, f"/user@{_UID}.service"],
-        ["/user.slice/user@0.service", f"user@{_UID}.service", f"{_CGROUP}/x", ""],
+        [
+            f"/user.slice/user@{_UID + 1}.service",
+            f"user@{_UID}.service",
+            f"{_CGROUP}/x",
+            "",
+        ],
     ),
     "ActiveState": (["active"], ["inactive", "activating", "active ", ""]),
 }
@@ -185,7 +190,7 @@ _CASES = st.tuples(_ANSWERS, st.lists(st.sampled_from(_UNKNOWN), max_size=2)).fl
 @example(case=_case(_drawn("100")))
 @example(case=_case(_drawn(_TOO_LONG)))
 @example(case=_case(_drawn("100", state="inactive")))
-@example(case=_case(_drawn("100", group="/user.slice/user@0.service")))
+@example(case=_case(_drawn("100", group=f"/user.slice/user@{_UID + 1}.service")))
 @example(case=_case(_drawn("100") | {"MainPID": [("100", True), ("100", True)]}))
 def test_an_answer_is_taken_only_when_complete_and_well_formed(
     case: tuple[_Drawn, list[str]],

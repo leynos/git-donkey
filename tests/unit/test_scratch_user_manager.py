@@ -459,7 +459,7 @@ def test_a_complete_answer_is_taken_by_name(tmp_path: Path) -> None:
             id="missing",
         ),
         pytest.param(
-            _printing(_GOOD | {"ControlGroup": "/user.slice/user@0.service"}),
+            _printing(_GOOD | {"ControlGroup": f"/user.slice/user@{UID + 1}.service"}),
             id="another unit",
         ),
     ],

@@ -44,7 +44,8 @@ process.
 `git scratch` still cannot see the files that the user manager holds for a
 unit. Stop a unit that keeps the task's files in its file descriptor store,
 watches or listens in the task, or writes its output to a file there, before
-cleaning, migrating or promoting the task. The
+cleaning, migrating or promoting the task, and for a service that preserves its
+descriptor store also run `systemctl --user clean --what=fdstore SERVICE`. The
 [users' guide](users-guide.md#scratch-sidecars) describes both rules.
 
 ## 2. Name a migration source with parent components
@@ -84,7 +85,9 @@ versions of the `cyclopts` and `platformdirs` dependencies rise to 5.8.1 and
 
 - [ ] Remove `--reviewed-pid` for the systemd user manager and `(sd-pam)` from
       scripts.
-- [ ] Stop units that hold files of a task before retiring it.
+- [ ] Stop units that hold files of a task before retiring it, and release
+      preserved descriptor stores with
+      `systemctl --user clean --what=fdstore SERVICE`.
 
 ## Common errors and fixes
 

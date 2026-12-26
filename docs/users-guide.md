@@ -128,7 +128,11 @@ account's own systemd configuration, such as generators of its own, or root.
 leave a task's files with the manager: through its file descriptor store, a
 path unit or socket unit that watches or listens in the task, or output
 redirected to a file there. Stop such units before cleaning, migrating or
-promoting the task.
+promoting the task. Stopping is not always enough: a service with
+`FileDescriptorStorePreserve=yes` keeps its file descriptor store after it
+stops, until the unit is removed or the manager exits. For a service that
+preserves its store, stop it and then also run
+`systemctl --user clean --what=fdstore SERVICE`.
 
 Cleanup takes Linux read leases and one descriptor per ordinary file. It
 temporarily clears file write-permission bits before leasing, which blocks
