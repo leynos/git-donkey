@@ -50,7 +50,7 @@ from git_donkey.scratch_runtime import Runtime, _exclusive, locked, validated_ro
 from git_donkey.scratch_store import Task
 from git_donkey.scratch_token import confirmation as _confirmation
 from git_donkey.scratch_transactions import create, update
-from git_donkey.scratch_user_manager import UserManager, query_user_manager
+from git_donkey.scratch_user_manager import Miss, UserManager, query_user_manager
 
 type _Scan = cabc.Callable[[Path, dt.datetime, Reader], Inventory]
 type _Withdraw = cabc.Callable[
@@ -111,7 +111,7 @@ class Inputs:
     procfs: Path
     owner: str
     uid: int
-    user_manager: cabc.Callable[[int], UserManager | None] | None = None
+    user_manager: cabc.Callable[[int], UserManager | Miss] | None = None
 
 
 def _checkout() -> Path:
@@ -137,10 +137,13 @@ def _runtime(
     reviewed_pids: tuple[int, ...] = (),
 ) -> Runtime:
     """Capture one observation time and user for each command."""
+    manager = inputs.user_manager
+    if manager is not None:
+        manager = _timed(recorder, "scratch_user_manager", manager)
 
     def inspect(task_fd: int | None, path: Path) -> Inspection:
         """Exclude only the directory pinned by this transaction."""
-        scope = Scope(inputs.uid, reviewed_pids, task_fd, inputs.user_manager)
+        scope = Scope(inputs.uid, reviewed_pids, task_fd, manager)
         return inspect_source(path, procfs=inputs.procfs, scope=scope)
 
     observed = _timed(recorder, "scratch_inspect", inspect)

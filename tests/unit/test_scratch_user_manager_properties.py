@@ -41,26 +41,43 @@ _TABLE = st.dictionaries(
 )
 
 
+def _lay_out(proc: Path, entry: _Entry) -> Process | None:
+    """Make one process's directory, and return what was listed for it."""
+    comm, parent, session, group, identity = entry
+    if identity == "gone":
+        return None
+    proc.mkdir()
+    if group != "unreadable":
+        leaf = "init.scope" if group == "unit" else "app.slice"
+        (proc / "cgroup").write_text(f"0::{_CGROUP}/{leaf}\n", encoding="utf-8")
+    if identity == "unreadable":
+        return None
+    zeros = " ".join("0" * 15)
+    line = f"{proc.name} ({comm}) S {parent} {session} {session} {zeros} 500 0\n"
+    (proc / "stat").write_text(line, encoding="utf-8")
+    return Process(comm, parent, session, 500 if identity == "same" else 400)
+
+
 def _write(root: Path, table: dict[int, _Entry]) -> dict[Path, Process | None]:
     """Lay the table out, and return what was listed before the probes."""
-    listed: dict[Path, Process | None] = {}
-    for pid, (comm, parent, session, group, identity) in table.items():
-        proc = root / str(pid)
-        listed[proc] = None
-        if identity == "gone":
-            continue
-        proc.mkdir()
-        if group != "unreadable":
-            leaf = "init.scope" if group == "unit" else "app.slice"
-            (proc / "cgroup").write_text(f"0::{_CGROUP}/{leaf}\n", encoding="utf-8")
-        if identity == "unreadable":
-            continue
-        zeros = " ".join("0" * 15)
-        line = f"{pid} ({comm}) S {parent} {session} {session} {zeros} 500 0\n"
-        (proc / "stat").write_text(line, encoding="utf-8")
-        started = 500 if identity == "same" else 400
-        listed[proc] = Process(comm, parent, session, started)
-    return listed
+    return {
+        root / str(pid): _lay_out(root / str(pid), entry)
+        for pid, entry in table.items()
+    }
+
+
+def _claims(entry: _Entry) -> bool:
+    """Tell whether an entry was listed with the helper's facts."""
+    return entry[4] != "gone" and entry[:3] == _HELPS[:3]
+
+
+def _expected_helpers(table: dict[int, _Entry]) -> set[str]:
+    """State which helper is recognized beside the real manager."""
+    if any(entry[4] == "unreadable" for entry in table.values()):
+        return set()
+    candidates = [pid for pid, entry in table.items() if _claims(entry)]
+    confirmed = len(candidates) == 1 and table[candidates[0]] == _HELPS
+    return {str(candidates[0])} if confirmed else set()
 
 
 def _expected(table: dict[int, _Entry]) -> set[str]:
@@ -68,16 +85,7 @@ def _expected(table: dict[int, _Entry]) -> set[str]:
     main = table.get(100)
     if main is None or main[1:] != _MANAGES[1:]:
         return set()
-    if any(entry[4] == "unreadable" for entry in table.values()):
-        return {"100"}
-    candidates = [
-        (pid, entry)
-        for pid, entry in table.items()
-        if entry[4] != "gone" and entry[:3] == _HELPS[:3]
-    ]
-    if len(candidates) != 1 or candidates[0][1] != _HELPS:
-        return {"100"}
-    return {"100", str(candidates[0][0])}
+    return {"100", *_expected_helpers(table)}
 
 
 @given(table=_TABLE)

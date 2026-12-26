@@ -7,6 +7,7 @@ denied. Each rejected case plants one fault alone.
 
 import dataclasses
 import errno
+import logging
 import os
 import shutil
 import sys
@@ -22,11 +23,11 @@ from git_donkey.scratch_user_manager import Process
 
 _UID = os.getuid()
 _CGROUP = f"/user.slice/user-{_UID}.slice/user@{_UID}.service"
-_MANAGER = users_manager.UserManager(100, _CGROUP)
+MANAGER = users_manager.UserManager(100, _CGROUP)
 _PAM = "(sd-pam)"
 
 
-class _Table(Path):
+class DeniedTable(Path):
     """Deny what the kernel denies, or what a case asks for."""
 
     denied: typ.ClassVar[set[str]] = {"100", "101"}
@@ -46,9 +47,9 @@ class _Table(Path):
 @pytest.fixture(autouse=True)
 def _restore_table() -> typ.Iterator[None]:
     """Give each case the usual two denied processes."""
-    denied, too_long = set(_Table.denied), set(_Table.too_long)
+    denied, too_long = set(DeniedTable.denied), set(DeniedTable.too_long)
     yield
-    _Table.denied, _Table.too_long = denied, too_long
+    DeniedTable.denied, DeniedTable.too_long = denied, too_long
 
 
 _GROUP = f"0::{_CGROUP}/init.scope\n"
@@ -64,7 +65,7 @@ def _write(proc: Path, facts: Process) -> None:
     (proc / "stat").write_text(line, encoding="utf-8")
 
 
-def _process(procfs: Path, pid: int, facts: Process) -> Path:
+def add_process(procfs: Path, pid: int, facts: Process) -> Path:
     """Add one process to the table, in the manager's control group."""
     proc = procfs / str(pid)
     (proc / "fd").mkdir(parents=True)
@@ -80,28 +81,28 @@ def procfs(tmp_path: Path) -> Path:
     """Return a table holding the manager and its helper."""
     table = tmp_path / "proc"
     (table / "self/fd").mkdir(parents=True)
-    _process(table, 100, _SYSTEMD)
-    _process(table, 101, _HELPER)
+    add_process(table, 100, _SYSTEMD)
+    add_process(table, 101, _HELPER)
     return table
 
 
 def _reported(
     procfs: Path,
-    manager: typ.Callable[[int], users_manager.UserManager | None] | None,
+    manager: typ.Callable[[int], users_manager.UserManager | users_manager.Miss] | None,
     *,
     identities: set[tuple[int, int]] | None = None,
 ) -> list[Blocker]:
     """Inspect the table for a task beside it."""
     scope = processes.Scope(_UID, manager=manager)
     blockers = processes.users(
-        procfs.parent / "task", identities or set(), _Table(procfs), scope
+        procfs.parent / "task", identities or set(), DeniedTable(procfs), scope
     )
     return sorted(blockers, key=lambda blocker: blocker.reference)
 
 
 def _answer(_: int) -> users_manager.UserManager:
     """Report PID 100 as the manager."""
-    return _MANAGER
+    return MANAGER
 
 
 def _incomplete(*pids: int) -> list[Blocker]:
@@ -210,8 +211,8 @@ def test_a_process_replaced_while_it_is_read_is_not_trusted(
 
 def test_two_helpers_are_both_refused(procfs: Path) -> None:
     """A second candidate leaves the operator to tell them apart."""
-    _process(procfs, 102, _HELPER)
-    _Table.denied |= {"102"}
+    add_process(procfs, 102, _HELPER)
+    DeniedTable.denied |= {"102"}
 
     assert _reported(procfs, _answer) == _incomplete(101, 102), "ambiguous"
 
@@ -225,8 +226,8 @@ def test_a_doubtful_real_helper_does_not_leave_a_false_one(
     procfs: Path, name: str, content: str | None
 ) -> None:
     """A candidate that cannot be confirmed still counts against the others."""
-    _process(procfs, 102, _HELPER)
-    _Table.denied |= {"102"}
+    add_process(procfs, 102, _HELPER)
+    DeniedTable.denied |= {"102"}
     fact = procfs / "101" / name
     if content is None:
         fact.unlink()
@@ -254,23 +255,103 @@ def test_an_unreadable_process_that_has_gone_changes_nothing(procfs: Path) -> No
 @pytest.mark.parametrize(
     "manager",
     [
-        pytest.param(lambda _: None, id="no answer"),
+        pytest.param(lambda _: "query_failed", id="no answer"),
         pytest.param(
             lambda _: users_manager.UserManager(999, _CGROUP), id="another PID"
         ),
     ],
 )
 def test_without_an_answer_nothing_changes(
-    procfs: Path, manager: typ.Callable[[int], users_manager.UserManager | None]
+    procfs: Path,
+    manager: typ.Callable[[int], users_manager.UserManager | users_manager.Miss],
 ) -> None:
     """Neither process is passed over."""
     assert _reported(procfs, manager) == _incomplete(100, 101), "as before"
 
 
+def test_a_matching_process_is_passed_over_once_the_real_helper_has_gone(
+    procfs: Path,
+) -> None:
+    """The accepted limit: nothing readable tells the two apart.
+
+    With the real helper gone, a process with its name, parent, session and
+    group is taken for it. Leaving one there takes a deliberate change to the
+    account's own systemd configuration, or root, and whoever can do that can
+    pass ``--reviewed-pid``. The check guards against mistakes.
+    """
+    shutil.rmtree(procfs / "101")
+    add_process(procfs, 102, _HELPER)
+    DeniedTable.denied |= {"102"}
+
+    assert _reported(procfs, _answer) == [], "the accepted limit"
+    (procfs / "102" / "maps").write_text(
+        "0-1 r--p 0 00:2a 7 /task/file\n", encoding="utf-8"
+    )
+    assert _reported(procfs, _answer, identities={(os.makedev(0, 42), 7)}) == [
+        Blocker(BlockerKind.PROCESS, "102")
+    ], "what can be seen of it still blocks"
+
+
+@pytest.mark.parametrize(
+    ("fault", "outcome"),
+    [
+        (None, "recognized"),
+        ("100", "manager_unconfirmed"),
+        ("101", "helper_unconfirmed"),
+    ],
+)
+def test_each_inspection_that_asks_records_one_outcome(
+    procfs: Path,
+    fault: str | None,
+    outcome: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The record names a fixed category and nothing about any process."""
+    if fault is not None:
+        _rewrite(procfs / fault, session=99)
+    caplog.set_level(logging.INFO, logger="git_donkey.scratch_observability")
+
+    _reported(procfs, _answer)
+
+    assert _outcomes(caplog) == [("scratch_user_manager", outcome)], caplog.text
+    assert str(procfs) not in caplog.text, "no path is logged"
+
+
+@pytest.mark.parametrize("miss", ["no_systemctl", "query_failed", "answer_unusable"])
+def test_a_missing_answer_is_recorded_and_changes_nothing(
+    procfs: Path, miss: users_manager.Miss, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Why there is no answer is recorded; both processes are still reported."""
+    caplog.set_level(logging.INFO, logger="git_donkey.scratch_observability")
+
+    assert _reported(procfs, lambda _: miss) == _incomplete(100, 101), miss
+    assert _outcomes(caplog) == [("scratch_user_manager", miss)], caplog.text
+
+
+def test_nothing_is_recorded_without_a_question(
+    procfs: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An inspection with no gap asks nothing and records nothing."""
+    DeniedTable.denied = set()
+    caplog.set_level(logging.INFO, logger="git_donkey.scratch_observability")
+
+    _reported(procfs, _answer)
+
+    assert _outcomes(caplog) == [], caplog.text
+
+
+def _outcomes(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    """Return the operation and result of each record."""
+    return [
+        (record.__dict__["operation"], record.__dict__["result"])
+        for record in caplog.records
+    ]
+
+
 def test_systemd_elsewhere_is_still_a_gap(procfs: Path) -> None:
     """Running ``systemd --user`` in the group does not make it the manager."""
-    _process(procfs, 200, Process("systemd", parent=1, session=200, started=900))
-    _Table.denied |= {"200"}
+    add_process(procfs, 200, Process("systemd", parent=1, session=200, started=900))
+    DeniedTable.denied |= {"200"}
 
     assert _reported(procfs, _answer) == _incomplete(200), "not the MainPID"
 
@@ -289,7 +370,7 @@ def test_a_recognized_process_using_the_task_blocks(procfs: Path, pid: int) -> N
 @pytest.mark.parametrize("pid", [100, 101])
 def test_an_undecided_long_path_is_still_reported(procfs: Path, pid: int) -> None:
     """The exemption covers a denial, not a path that identity cannot place."""
-    _Table.too_long = {str(pid)}
+    DeniedTable.too_long = {str(pid)}
     device = (procfs / str(pid) / "cwd").stat().st_dev
 
     assert _reported(procfs, _answer, identities={(device, -1)}) == _incomplete(pid), (
@@ -311,7 +392,7 @@ def test_the_question_is_asked_once_each_time_and_only_for_a_gap(
     _reported(procfs, counting)
     _reported(procfs, counting)
     assert asked == [_UID, _UID], "once for each inspection"
-    _Table.denied = set()
+    DeniedTable.denied = set()
     _reported(procfs, counting)
     assert asked == [_UID, _UID], "not without a gap"
 
@@ -337,7 +418,9 @@ def _printing(properties: dict[str, str], *extra: str) -> str:
     return f"print({chr(10).join([*lines, *extra])!r})"
 
 
-def _query(script: Path, timeout: float = 30) -> users_manager.UserManager | None:
+def _query(
+    script: Path, timeout: float = 30
+) -> users_manager.UserManager | users_manager.Miss:
     """Ask through the stand-in."""
     return users_manager.query_user_manager(_UID, candidates=[script], timeout=timeout)
 
@@ -347,7 +430,7 @@ def test_a_complete_answer_is_taken_by_name(tmp_path: Path) -> None:
     reordered = dict(reversed(_GOOD.items()))
     script = _systemctl(tmp_path, _printing(reordered, "Other=1"))
 
-    assert _query(script) == _MANAGER, "a good answer"
+    assert _query(script) == MANAGER, "a good answer"
 
 
 @pytest.mark.parametrize(
@@ -372,19 +455,21 @@ def test_a_complete_answer_is_taken_by_name(tmp_path: Path) -> None:
 )
 def test_an_untrustworthy_answer_is_no_answer(tmp_path: Path, body: str) -> None:
     """Every doubtful answer leaves the manager unrecognized."""
-    assert _query(_systemctl(tmp_path, body)) is None, body
+    expected = "query_failed" if "SystemExit" in body else "answer_unusable"
+
+    assert _query(_systemctl(tmp_path, body)) == expected, body
 
 
 def test_a_slow_answer_is_no_answer(tmp_path: Path) -> None:
     """The question has a time limit."""
     body = f"import time\ntime.sleep(60)\n{_printing(_GOOD)}"
 
-    assert _query(_systemctl(tmp_path, body), timeout=0.5) is None, "too slow"
+    assert _query(_systemctl(tmp_path, body), timeout=0.5) == "query_failed", "slow"
 
 
 def test_no_systemctl_is_no_answer(tmp_path: Path) -> None:
     """A host without systemd has nothing to ask."""
-    assert _query(tmp_path / "systemctl") is None, "absent"
+    assert _query(tmp_path / "systemctl") == "no_systemctl", "absent"
 
 
 def test_inherited_variables_do_not_reach_systemctl(
@@ -406,15 +491,15 @@ def test_inherited_variables_do_not_reach_systemctl(
         f"{_printing(_GOOD)}"
     )
 
-    assert _query(_systemctl(tmp_path, body)) == _MANAGER, "answered"
+    assert _query(_systemctl(tmp_path, body)) == MANAGER, "answered"
     assert seen.read_text(encoding="utf-8") == "{'LC_ALL': 'C'}", "clean"
 
 
 def test_this_host_s_user_manager_needs_no_review(tmp_path: Path) -> None:
     """Against the real ``/proc``, neither process is left to the operator."""
     manager = users_manager.query_user_manager(_UID)
-    if manager is None:
-        pytest.skip("no user manager here")
+    if isinstance(manager, str):
+        pytest.skip(f"no user manager here: {manager}")
     scope = processes.Scope(_UID)
     before = list(processes.users(tmp_path, set(), Path("/proc"), scope))
     if Blocker(BlockerKind.INCOMPLETE, str(manager.pid)) not in before:

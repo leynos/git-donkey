@@ -23,6 +23,10 @@ from syrupy.assertion import SnapshotAssertion
 from git_donkey import scratch
 from git_donkey.plonk_adapters import _REPOSITORY_LOCATION_ENV
 from git_donkey.scratch import main
+from git_donkey.scratch_inspect import Inspection, inspect_source
+from git_donkey.scratch_process import Scope
+from git_donkey.scratch_user_manager import Miss, Process, UserManager
+from tests.unit import test_scratch_user_manager as user_manager_table
 
 _USAGE_ERROR = 2
 
@@ -43,10 +47,17 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path / "checkout.scratch"
 
 
-def _inputs(procfs: Path) -> scratch.Inputs:
+type _Manager = cabc.Callable[[int], UserManager | Miss]
+
+
+def _inputs(procfs: Path, user_manager: _Manager | None = None) -> scratch.Inputs:
     """Use a fixed observation instant and an isolated process table."""
     return scratch.Inputs(
-        dt.datetime(2026, 1, 1, tzinfo=dt.UTC), procfs, "tester", os.getuid()
+        dt.datetime(2026, 1, 1, tzinfo=dt.UTC),
+        procfs,
+        "tester",
+        os.getuid(),
+        user_manager,
     )
 
 
@@ -59,9 +70,14 @@ def run_scratch(
 ) -> _Run:
     """Compare each complete JSON line with its independent command snapshot."""
 
-    def run(*args: str, procfs: Path | None = None) -> dict[str, typ.Any]:
+    def run(
+        *args: str,
+        procfs: Path | None = None,
+        user_manager: _Manager | None = None,
+    ) -> dict[str, typ.Any]:
         """Check the wire format before exposing the report to the scenario."""
-        main(list(args), inputs=_inputs(procfs or tmp_path / "proc"))
+        inputs = _inputs(procfs or tmp_path / "proc", user_manager)
+        main(list(args), inputs=inputs)
         streams = capsys.readouterr()
         assert not streams.err, "No error stream on success"
         output = streams.out.replace(f"{tmp_path}/", "fixture/")
@@ -423,6 +439,117 @@ def test_incomplete_process_review(checkout: Path, run_scratch: _Run) -> None:
     assert run_scratch(*args, "--reviewed-pid", "124", procfs=table)["token"] is None, (
         "Known activity always blocks"
     )
+
+
+@pytest.fixture
+def managed(checkout: Path, run_scratch: _Run) -> Path:
+    """Run a user manager and its helper beside one task of each writer."""
+    proc = checkout.parent / "proc"
+    for pid, comm, parent in ((100, "systemd", 1), (101, "(sd-pam)", 100)):
+        facts = Process(comm, parent=parent, session=100, started=500)
+        user_manager_table.add_process(proc, pid, facts)
+    for name in ("demo", "promoted"):
+        run_scratch("create", "experiments", name, "--purpose", "try", "--hours", "0")
+    (checkout.parent / "report").touch()
+    return user_manager_table.DeniedTable(proc)
+
+
+def _recognizing(_: int) -> UserManager:
+    """Report PID 100 as the manager."""
+    return user_manager_table.MANAGER
+
+
+def _writers(checkout: Path) -> list[list[str]]:
+    """Name the commands that move or remove data."""
+    promotion = ["--to", "recovery", "--verification", "apply check"]
+    report = str(checkout.parent / "report")
+    return [
+        ["migrate", "evidence", "gate", report, "--purpose", "log"],
+        ["update", "experiments", "promoted", *promotion],
+    ]
+
+
+def test_a_recognized_user_manager_needs_no_review(
+    checkout: Path, managed: Path, run_scratch: _Run
+) -> None:
+    """Clean, migrate and promote without naming either process."""
+    args = ["clean", "experiments", "demo"]
+    for writer in [args, *_writers(checkout)]:
+        report = run_scratch(*writer, procfs=managed, user_manager=_recognizing)
+    token = run_scratch(*args, procfs=managed, user_manager=_recognizing)["token"]
+    assert token, report
+    run_scratch(*args, "--confirm", token, procfs=managed, user_manager=_recognizing)
+
+    assert not (checkout / "experiments/demo").exists(), "the task is removed"
+    assert (checkout / "evidence/gate/report").exists(), "the file is migrated"
+    assert (checkout / "recovery/promoted").exists(), "the task is promoted"
+
+
+def test_without_a_user_manager_both_processes_are_reviewed(
+    checkout: Path,
+    managed: Path,
+    run_scratch: _Run,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Report both processes, give no token and move nothing."""
+    preview = run_scratch("clean", "experiments", "demo", procfs=managed)
+    assert preview["token"] is None, preview
+    assert preview["blockers"] == [
+        "Process inspection incomplete for PID 100",
+        "Process inspection incomplete for PID 101",
+    ], preview
+
+    for writer in _writers(checkout):
+        with pytest.raises(SystemExit):
+            run_scratch(*writer, procfs=managed)
+        refusal = capsys.readouterr().err
+        assert "incomplete for PID 100" in refusal, refusal
+        assert "incomplete for PID 101" in refusal, refusal
+
+    assert (checkout.parent / "report").exists(), "the source stays"
+    assert (checkout / "experiments/promoted").exists(), "the task stays"
+
+
+def test_a_recognized_process_using_the_task_blocks_the_command(
+    checkout: Path, managed: Path, run_scratch: _Run
+) -> None:
+    """Recognition passes over a denial, never an observed use."""
+    held = (checkout / "experiments/demo").stat()
+    device = f"{os.major(held.st_dev):02x}:{os.minor(held.st_dev):02x}"
+    (managed / "101/maps").write_text(
+        f"0-1 r--p 0 {device} {held.st_ino} /held\n", encoding="utf-8"
+    )
+
+    preview = run_scratch(
+        "clean", "experiments", "demo", procfs=managed, user_manager=_recognizing
+    )
+
+    assert preview["token"] is None, preview
+    assert preview["blockers"] == [
+        f"Process 101 uses {checkout / 'experiments/demo'}"
+    ], preview
+
+
+def test_the_command_asks_the_host_s_user_manager_by_default(
+    checkout: Path,
+    managed: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``main`` supplies the query and passes it on to every inspection."""
+
+    def inspect(path: Path, *, procfs: Path, scope: Scope) -> Inspection:
+        """Keep the query the command chose, but not the host's processes."""
+        assert procfs == Path("/proc"), "the command reads the host's table"
+        return inspect_source(path, procfs=managed, scope=scope)
+
+    monkeypatch.setattr(scratch, "query_user_manager", _recognizing)
+    monkeypatch.setattr(scratch, "inspect_source", inspect)
+
+    main(["clean", "experiments", "demo"])
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["token"], report
 
 
 def test_identity_projection(

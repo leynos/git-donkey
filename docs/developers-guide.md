@@ -98,15 +98,25 @@ inherited.
 
 A false `(sd-pam)` therefore needs a program that the manager ran without
 giving it a new session. In systemd 258 those are generators and environment
-generators, which a user manager loads only from system directories
-(`path-lookup.c`), and the `mount` command of a mount unit (`mount.c` sets
-`same_pgrp`; `exec-invoke.c` calls `setsid` for every other unit). `mount(8)`
-gives an unprivileged caller only what `/etc/fstab` allows. Nothing in the
-account's own configuration was found to do this without root's help. Such a
-process is refused while the real helper lives, readable or not. It is not
-detected after the real helper has gone, although whatever can be read of it is
-still checked. The manager itself may hold task files for a unit, which no
-inspection here can see.
+generators, and the `mount` command of a mount unit (`mount.c` sets `same_pgrp`;
+`exec-invoke.c` calls `setsid` for every other unit). An account can make its
+own manager run its own generators: `ManagerEnvironment=` is a user setting
+(`main.c`), and the manager takes its generator directories from
+`SYSTEMD_GENERATOR_PATH` and `SYSTEMD_ENVIRONMENT_GENERATOR_PATH`
+(`path-lookup.c`). Doing so takes a deliberate change to the account's own
+systemd configuration, such as `~/.config/systemd/user.conf`, or root.
+
+Such a process is refused while the real helper lives, readable or not. It is
+passed over once the real helper has gone, although whatever can be read of it
+is still checked. This limit is accepted: whoever can set it up can already pass
+`--reviewed-pid`, and the check guards against mistakes, not against the
+account's owner. A named test in `tests/unit/test_scratch_user_manager.py` pins
+it. The manager itself may hold task files for a unit, which no inspection here
+can see.
+
+`assess` names the outcome of each inspection that asks, and
+`scratch_observability` logs it as `result` without any process detail. The
+query has its own `scratch_user_manager` span.
 
 Tests pass a `manager` port in `Scope` and a prepared process tree. Without the
 port nothing is recognized.

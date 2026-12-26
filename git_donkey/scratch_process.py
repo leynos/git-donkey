@@ -18,6 +18,7 @@ from pathlib import Path
 
 from git_donkey import scratch_user_manager
 from git_donkey.scratch_blockers import Blocker, BlockerKind
+from git_donkey.scratch_observability import _user_manager_event
 
 _WATCH = re.compile(rb"inotify wd:\w+ ino:(\w+) sdev:(\w+) ")
 
@@ -156,7 +157,12 @@ class Scope:
     uid: int
     reviewed_pids: tuple[int, ...] = ()
     task_fd: int | None = None
-    manager: cabc.Callable[[int], scratch_user_manager.UserManager | None] | None = None
+    manager: (
+        cabc.Callable[
+            [int], scratch_user_manager.UserManager | scratch_user_manager.Miss
+        ]
+        | None
+    ) = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -204,7 +210,9 @@ def _exempt(
     )
     if not awaiting or scope.manager is None:
         return frozenset()
-    return scratch_user_manager.recognized(listed, scope.manager(scope.uid))
+    found, outcome = scratch_user_manager.assess(listed, scope.manager(scope.uid))
+    _user_manager_event(outcome)
+    return found
 
 
 def _watched_identities(

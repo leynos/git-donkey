@@ -7,13 +7,16 @@ a process of the same user cannot set: the main process ID that the system
 manager reports for ``user@UID.service``, and session membership, which is only
 inherited. A process name and a control group prove nothing alone.
 
-Nothing is cached: each inspection asks again.
+Nothing is cached: each inspection asks again. ``assess`` also names the
+outcome, from a fixed set, so that an operator can see why nothing was passed
+over.
 """
 
 import collections.abc as cabc
 import dataclasses
 import itertools
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - asks systemctl
+import typing as typ
 from pathlib import Path
 
 # Fixed locations: a ``PATH`` lookup would let any process of the account
@@ -24,6 +27,14 @@ _PROPERTIES = ("MainPID", "ControlGroup", "ActiveState")
 _PAM_HELPER = "(sd-pam)"
 # Linux caps a PID at seven digits; ``int`` itself refuses some longer strings.
 _PID_DIGITS = 10
+
+type Miss = typ.Literal["no_systemctl", "query_failed", "answer_unusable"]
+"""Why ``systemctl`` gave no answer that can be used."""
+
+type Recognition = (
+    Miss | typ.Literal["recognized", "manager_unconfirmed", "helper_unconfirmed"]
+)
+"""The outcome of one inspection that asked for the user manager."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -93,7 +104,7 @@ def query_user_manager(
     *,
     candidates: cabc.Sequence[Path] = _SYSTEMCTL,
     timeout: float = _TIMEOUT,
-) -> UserManager | None:
+) -> UserManager | Miss:
     """Ask the system manager for the account's user manager.
 
     ``systemctl`` runs with an environment built here, so that no inherited
@@ -110,12 +121,12 @@ def query_user_manager(
 
     Returns
     -------
-    UserManager or None
-        None when there is no trustworthy answer, for any reason.
+    UserManager or str
+        The manager, or why there is no trustworthy answer.
     """
     systemctl = next((path for path in candidates if path.is_file()), None)
     if systemctl is None:
-        return None
+        return "no_systemctl"
     command = [str(systemctl), "--system", "--no-pager", "show"]
     command.append(f"user@{uid}.service")
     command.extend(f"--property={name}" for name in _PROPERTIES)
@@ -130,8 +141,8 @@ def query_user_manager(
             check=True,
         )
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
-        return None
-    return _answer(completed.stdout, uid)
+        return "query_failed"
+    return _answer(completed.stdout, uid) or "answer_unusable"
 
 
 def process(proc: Path) -> Process | None:
@@ -215,7 +226,7 @@ def _helper(
 
 
 def recognized(
-    listed: cabc.Mapping[Path, Process | None], manager: UserManager | None
+    listed: cabc.Mapping[Path, Process | None], manager: UserManager
 ) -> frozenset[Path]:
     """Name the user manager and PAM helper among the listed processes.
 
@@ -223,7 +234,7 @@ def recognized(
     ----------
     listed : mapping of Path to Process or None
         Each of the account's processes, identified before it was probed.
-    manager : UserManager or None
+    manager : UserManager
         The system manager's answer, asked after the probes.
 
     Returns
@@ -233,10 +244,33 @@ def recognized(
         when exactly one process has its name, parent and session, that one
         is confirmed, and no live process is unidentified.
     """
-    if manager is None:
-        return frozenset()
     main = _manager(listed, manager)
     if main is None:
         return frozenset()
     helper = _helper(listed, manager)
     return frozenset([main] if helper is None else [main, helper])
+
+
+def assess(
+    listed: cabc.Mapping[Path, Process | None], answer: UserManager | Miss
+) -> tuple[frozenset[Path], Recognition]:
+    """Recognize what the answer allows, and name the outcome.
+
+    Parameters
+    ----------
+    listed : mapping of Path to Process or None
+        Each of the account's processes, identified before it was probed.
+    answer : UserManager or str
+        The manager, or why ``systemctl`` gave no usable answer.
+
+    Returns
+    -------
+    tuple of frozenset of Path and str
+        The processes whose denied probes may be passed over, and the outcome.
+    """
+    if isinstance(answer, str):
+        return frozenset(), answer
+    found = recognized(listed, answer)
+    # The helper is only ever found with the manager, so the count says which.
+    outcomes = ("manager_unconfirmed", "helper_unconfirmed", "recognized")
+    return found, outcomes[len(found)]

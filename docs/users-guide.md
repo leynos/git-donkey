@@ -120,8 +120,9 @@ use still blocks. A process that merely has one of those names is reported as
 usual, and so is each of the two when it cannot be recognized: with no systemd,
 in most containers, when `systemctl` fails, or when two processes pass for
 `(sd-pam)` or a running process cannot be identified. One case is not detected:
-after the real helper has exited, a process of that name that a systemd
-generator or mount command left in the manager's session is taken for it.
+after the real helper has exited, a process of that name left in the manager's
+session is taken for it. Putting one there takes a deliberate change to the
+account's own systemd configuration, such as generators of its own, or root.
 
 **`git scratch` cannot see the files that the user manager holds.** A unit can
 leave a task's files with the manager: through its file descriptor store, a
@@ -208,14 +209,35 @@ from git_donkey import observability, scratch
 handler = logging.StreamHandler()
 handler.setFormatter(
     logging.Formatter(
-        "%(message)s %(operation)s %(outcome)s %(duration_seconds)s",
-        defaults={"operation": "-", "outcome": "-", "duration_seconds": "-"},
+        "%(message)s %(operation)s %(outcome)s %(duration_seconds)s %(result)s",
+        defaults={
+            "operation": "-",
+            "outcome": "-",
+            "duration_seconds": "-",
+            "result": "-",
+        },
     )
 )
 logging.basicConfig(level=logging.INFO, handlers=[handler])
 observability.set_recorder(observability.LoggingRecorder(logging.getLogger("scratch")))
 scratch.main()
 ```
+
+The same wrapper shows why the systemd user manager and its `(sd-pam)` helper
+were, or were not, left for review. Each inspection that has to ask logs one
+`Scratch user manager` line, which ends in one of these words. It names no
+process, path or command line.
+
+- `recognized`: both processes were recognized.
+- `no_systemctl`: there is no `/usr/bin/systemctl` or `/bin/systemctl`.
+- `query_failed`: `systemctl` failed, timed out or could not be run.
+- `answer_unusable`: the answer did not describe a running unit for the account.
+- `manager_unconfirmed`: the process that systemd named did not match.
+- `helper_unconfirmed`: the manager matched, but no single process passed for
+  its helper, or a running process could not be identified.
+
+Apart from `recognized`, each leaves the unrecognized processes in the report
+as before.
 
 ## Installation and manual pages
 
