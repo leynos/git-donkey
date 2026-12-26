@@ -1271,6 +1271,13 @@ in place whenever the wheel build hook runs, so a stale `docs/man/*.1` never
 reaches a distribution. Edit the `.rst` source and rebuild; never edit or
 commit a `.1` file.
 
+Write the title, the command's name, with a line of `=` both above and below
+it, followed by the one-line description underlined with `-`, then the
+`:Manual section:` and `:Manual group:` fields. No other heading may be
+overlined. A title that is only underlined shares its style with `SYNOPSIS`, so
+Docutils reads it as an ordinary section: the page then has an empty `.TH`
+line, ignores both fields and has a broken `NAME` section.
+
 A change to a console script's arguments or options must update
 `docs/man/<command>.rst` and the users' guide in the same change.
 `tests/unit/test_manpage_sources.py` resolves the command-line parameters from

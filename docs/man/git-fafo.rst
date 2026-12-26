@@ -1,3 +1,4 @@
+========
 git-fafo
 ========
 Scaffold and publish a GitHub repository

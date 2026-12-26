@@ -1,3 +1,4 @@
+===================
 git-donkey-template
 ===================
 Locate and create a repository's template overlay directory

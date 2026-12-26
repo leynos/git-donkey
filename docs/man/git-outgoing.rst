@@ -1,3 +1,4 @@
+============
 git-outgoing
 ============
 Show commits that would be pushed
