@@ -9,7 +9,7 @@ import os
 import typing as typ
 from pathlib import Path
 
-from git_donkey.scratch_user_manager import Process, UserManager
+from git_donkey.scratch_recognition import Process, UserManager
 
 UID = os.getuid()
 CGROUP = f"/user.slice/user-{UID}.slice/user@{UID}.service"

@@ -36,6 +36,7 @@ from git_donkey.scratch_observability import (
 )
 from git_donkey.scratch_policy import Category, Metadata
 from git_donkey.scratch_process import Scope
+from git_donkey.scratch_recognition import Miss, UserManager, recognize
 from git_donkey.scratch_remove import Withdrawal
 from git_donkey.scratch_render import (
     _cleanup_report,
@@ -51,13 +52,7 @@ from git_donkey.scratch_runtime import Runtime, _exclusive, locked, validated_ro
 from git_donkey.scratch_store import Task
 from git_donkey.scratch_token import confirmation as _confirmation
 from git_donkey.scratch_transactions import create, update
-from git_donkey.scratch_user_manager import (
-    ManagerPort,
-    Miss,
-    UserManager,
-    query_user_manager,
-    recognize,
-)
+from git_donkey.scratch_user_manager import query_user_manager, reread
 
 type _Scan = cabc.Callable[[Path, dt.datetime, Reader], Inventory]
 type _Withdraw = cabc.Callable[
@@ -146,16 +141,22 @@ def _runtime(
     """Capture one observation time and user for each command."""
     recognized = None
     if inputs.user_manager is not None:
-        ask = _timed(recorder, "scratch_user_manager", inputs.user_manager)
-        port = ManagerPort(ask, _user_manager_event)
-        recognized = functools.partial(recognize, uid=inputs.uid, port=port)
+        recognized = functools.partial(
+            recognize,
+            uid=inputs.uid,
+            ask=_timed(recorder, "scratch_user_manager", inputs.user_manager),
+            reread=functools.partial(reread, inputs.procfs),
+        )
 
     def inspect(task_fd: int | None, path: Path) -> Inspection:
         """Exclude only the directory pinned by this transaction."""
         scope = Scope(inputs.uid, reviewed_pids, task_fd)
-        return inspect_source(
+        report = inspect_source(
             path, procfs=inputs.procfs, scope=scope, recognize=recognized
         )
+        if report.recognition is not None:
+            _user_manager_event(report.recognition)
+        return report
 
     observed = _timed(recorder, "scratch_inspect", inspect)
     return Runtime(

@@ -25,7 +25,8 @@ from git_donkey import scratch
 from git_donkey.plonk_adapters import _REPOSITORY_LOCATION_ENV
 from git_donkey.scratch import main
 from git_donkey.scratch_inspect import Inspection, inspect_source
-from git_donkey.scratch_user_manager import Miss, Process, UserManager
+from git_donkey.scratch_recognition import Miss, Process, UserManager
+from git_donkey.scratch_user_manager import reread
 from tests.observability_helpers import RecordingRecorder
 from tests.scratch_process_table import MANAGER, DeniedTable, add_process
 
@@ -576,6 +577,7 @@ def test_the_command_asks_the_host_s_user_manager_by_default(
         assert procfs == Path("/proc"), "the command reads the host's table"
         return inspect_source(path, procfs=managed, **kept)
 
+    monkeypatch.setattr(scratch, "reread", lambda _, pid: reread(managed, pid))
     monkeypatch.setattr(scratch, "query_user_manager", _recognizing)
     monkeypatch.setattr(scratch, "inspect_source", inspect)
 

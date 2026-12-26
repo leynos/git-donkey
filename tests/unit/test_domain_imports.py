@@ -77,6 +77,7 @@ _FORBIDDEN_ROOTS: typ.Final = frozenset({
 _PURE_MODULES: typ.Final = (
     "stack_records",
     "stack_record_ports",
+    "scratch_recognition",
     "wheresat_records",
     "wheresat_errors",
     "wheresat_faults",

@@ -114,27 +114,34 @@ account's owner. A named test in `tests/unit/test_scratch_user_manager.py` pins
 it. The manager itself may hold task files for a unit, which no inspection here
 can see.
 
-Recognition runs in three steps, so that only one of them reads files after the
-probes. `choose` takes the candidates from the facts listed before the probes
-and the answer given after them, and reads nothing. `confirm_in_proc` then reads
-`/proc` again. `assess` names what may be passed over and the outcome.
+The policy lives in `scratch_recognition`, which names no path, file or
+subprocess and knows each process by PID. Recognition runs in three steps.
+`choose` takes the candidates from the facts listed before the probes and the
+answer given after them. `confirm` looks at the chosen processes again through
+the `reread` port. `assess` names what may be passed over and the outcome.
+`recognize` puts the question through the `ask` port, runs the steps and
+returns a `Recognized`; it records nothing.
+
+The adapters live in `scratch_user_manager`: `query_user_manager` asks
+`systemctl`, `process` reads one identity, and `reread` looks at one process
+again.
 
 The process scan is a query. `scratch_process.survey` only reads `/proc`, and
 the `Survey` it returns states, without further effects, whether a denial
 awaits a review and which blockers remain beside a set of exempt processes.
 
-The question is an effect that the caller supplies. `ManagerPort` holds both
-the question and the recorder of the outcome, so that neither can be supplied
-without the other, and `recognize` asks, confirms and records through it.
-`scratch._runtime` binds `recognize` to the real ones at the command boundary:
-the query, with its own `scratch_user_manager` span, and the
-`scratch_observability` record, which logs the outcome as `result` without any
-process detail. `inspect_source` takes it as its `recognize` argument and calls
-it only when `Survey.awaiting_review` is true.
+`scratch._runtime` binds `recognize` to the real ports at the command boundary,
+with the `scratch_user_manager` span around the query alone. `inspect_source`
+takes it as its `recognize` argument, calls it only when
+`Survey.awaiting_review` is true, and returns the outcome as
+`Inspection.recognition`, which is None when nothing was asked.
+`scratch._runtime` then records that outcome through `scratch_observability`,
+which logs it as `result` without any process detail. An inspection that raises
+returns no outcome, so none is recorded.
 
-Tests supply a `recognize` bound to their own `ManagerPort` and a prepared
-process tree from `tests/scratch_process_table.py`. Without the argument
-nothing is recognized.
+Tests of the policy hold their facts in memory. Tests of the adapters bind
+`recognize` to a prepared process tree from `tests/scratch_process_table.py`.
+Without the argument nothing is recognized.
 
 The scan does not enter mounts. It reports each as unsafe, which refuses the
 task whatever the process rule concludes, and `--reviewed-pid` cannot waive

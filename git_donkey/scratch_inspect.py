@@ -15,10 +15,10 @@ from pathlib import Path
 
 from git_donkey import scratch_process
 from git_donkey.scratch_blockers import Blocker, BlockerKind, git_blocker
+from git_donkey.scratch_recognition import Process, Recognition, Recognized
 from git_donkey.scratch_review import Observation
-from git_donkey.scratch_user_manager import Process
 
-type _Recognize = cabc.Callable[[cabc.Mapping[Path, Process | None]], frozenset[Path]]
+type _Recognize = cabc.Callable[[cabc.Mapping[int, Process | None]], Recognized]
 
 
 @dataclasses.dataclass(slots=True)
@@ -41,11 +41,14 @@ class Inspection(Observation):
         Reasons that block even an intact move.
     publication : list[Blocker]
         Additional publication checks needed before deletion.
+    recognition : str or None
+        What came of asking for the user manager; None if nothing was asked.
 
     """
 
     entries: dict[Path, tuple[int, int]] = dataclasses.field(default_factory=dict)
     contents: dict[Path, bytes] = dataclasses.field(default_factory=dict)
+    recognition: Recognition | None = None
 
 
 def _directory_kind(path: Path) -> str:
@@ -115,16 +118,18 @@ def _walk(root: Path, procfs: Path) -> cabc.Iterator[tuple[Path, str]]:
         pending.extend(sorted(path.iterdir(), reverse=True))
 
 
-def _process_blockers(
+def _add_users(
+    report: Inspection,
     survey: scratch_process.Survey,
     reviewed_pids: tuple[int, ...],
     recognize: _Recognize | None,
-) -> cabc.Iterator[Blocker]:
-    """State the blockers, recognizing only when a denial awaits a review."""
-    exempt: frozenset[Path] = frozenset()
+) -> None:
+    """Add the blockers, recognizing only when a denial awaits a review."""
+    exempt: frozenset[int] = frozenset()
     if recognize is not None and survey.awaiting_review(reviewed_pids):
-        exempt = recognize(survey.listed)
-    return survey.state_blockers(reviewed_pids, exempt)
+        found = recognize(survey.listed)
+        exempt, report.recognition = found.exempt, found.outcome
+    report.hazards.extend(survey.state_blockers(reviewed_pids, exempt))
 
 
 def inspect_source(
@@ -145,9 +150,10 @@ def inspect_source(
     scope : Scope
         Process owner, reviewed permission gaps and optional transaction handle.
     recognize : callable, optional
-        An effect the caller supplies: given the listed processes, name those
-        whose denied probes are not gaps. It is called only when a denial
-        awaits a review. Without it none is passed over.
+        An effect the caller supplies: given the listed processes, say which
+        have denied probes that are not gaps, and the outcome to record. It is
+        called only when a denial awaits a review. Without it none is passed
+        over.
 
     Returns
     -------
@@ -166,7 +172,7 @@ def inspect_source(
     _classify_git(root, repositories, report)
     identities = set(report.entries.values())
     survey = scratch_process.survey(root, identities, procfs, scope)
-    report.hazards.extend(_process_blockers(survey, scope.reviewed_pids, recognize))
+    _add_users(report, survey, scope.reviewed_pids, recognize)
     return report
 
 

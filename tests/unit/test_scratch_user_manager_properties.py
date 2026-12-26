@@ -11,8 +11,9 @@ from pathlib import Path
 from hypothesis import event, example, given
 from hypothesis import strategies as st
 
+from git_donkey import scratch_recognition as recognition
 from git_donkey import scratch_user_manager as users_manager
-from git_donkey.scratch_user_manager import Process, UserManager
+from git_donkey.scratch_recognition import Process, Reading, UserManager
 
 _UID = os.getuid()
 _CGROUP = f"/user.slice/user-{_UID}.slice/user@{_UID}.service"
@@ -41,29 +42,23 @@ _TABLE = st.dictionaries(
 )
 
 
-def _lay_out(proc: Path, entry: _Entry) -> Process | None:
-    """Make one process's directory, and return what was listed for it."""
-    comm, parent, session, group, identity = entry
-    if identity == "gone":
+def _listed(entry: _Entry) -> Process | None:
+    """State what was listed for one process before the probes."""
+    comm, parent, session, _, identity = entry
+    if identity in {"gone", "unreadable"}:
         return None
-    proc.mkdir()
-    if group != "unreadable":
-        leaf = "init.scope" if group == "unit" else "app.slice"
-        (proc / "cgroup").write_text(f"0::{_CGROUP}/{leaf}\n", encoding="utf-8")
-    if identity == "unreadable":
-        return None
-    zeros = " ".join("0" * 15)
-    line = f"{proc.name} ({comm}) S {parent} {session} {session} {zeros} 500 0\n"
-    (proc / "stat").write_text(line, encoding="utf-8")
     return Process(comm, parent, session, 500 if identity == "same" else 400)
 
 
-def _write(root: Path, table: dict[int, _Entry]) -> dict[Path, Process | None]:
-    """Lay the table out, and return what was listed before the probes."""
-    return {
-        root / str(pid): _lay_out(root / str(pid), entry)
-        for pid, entry in table.items()
-    }
+def _reading(entry: _Entry) -> Reading:
+    """State what a second look at one process shows."""
+    comm, parent, session, group, identity = entry
+    if identity == "gone":
+        return Reading(alive=False)
+    leaf = "init.scope" if group == "unit" else "app.slice"
+    groups = () if group == "unreadable" else (f"0::{_CGROUP}/{leaf}",)
+    facts = None if identity == "unreadable" else Process(comm, parent, session, 500)
+    return Reading(alive=True, identity=facts, groups=groups)
 
 
 def _claims(entry: _Entry) -> bool:
@@ -110,17 +105,15 @@ def test_only_the_manager_and_one_helper_are_recognized(
     table: dict[int, _Entry],
 ) -> None:
     """Every fact must hold, and doubt about the helper refuses it."""
-    with tempfile.TemporaryDirectory() as directory:
-        listed = _write(Path(directory), table)
+    listed = {pid: _listed(entry) for pid, entry in table.items()}
 
-        choice = users_manager.choose(listed, _MANAGER)
-        confirmed = users_manager.confirm_in_proc(listed, choice, _CGROUP)
-
-    found, _ = users_manager.assess(confirmed)
+    found = recognition.recognize(
+        listed, _UID, lambda _: _MANAGER, lambda pid: _reading(table[pid])
+    )
 
     expected = _expected(table)
     event(f"recognized {len(expected)}")
-    assert {path.name for path in found} == expected, table
+    assert {str(pid) for pid in found.exempt} == expected, table
 
 
 # Values for each property: those that may be taken, then those that must not.

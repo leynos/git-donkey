@@ -6,7 +6,7 @@ accessible working directories, file descriptors, file-backed mappings and
 inotify watches for the specified user. Linux cannot spell a path of more than
 4,095 bytes, so such a user is judged by device and inode. It only reads
 ``/proc``. A caller may exempt processes from the gap for a denied probe, as
-``scratch_user_manager`` does for the account's own user manager and its
+``scratch_recognition`` does for the account's own user manager and its
 helper.
 """
 
@@ -20,6 +20,7 @@ from pathlib import Path
 
 from git_donkey import scratch_user_manager
 from git_donkey.scratch_blockers import Blocker, BlockerKind
+from git_donkey.scratch_recognition import Process
 
 _WATCH = re.compile(rb"inotify wd:\w+ ino:(\w+) sdev:(\w+) ")
 
@@ -184,9 +185,9 @@ class Seen:
         found = self.denied or self.undecided
         return found and not self.busy and int(self.proc.name) not in reviewed
 
-    def incomplete(self, reviewed: tuple[int, ...], exempt: frozenset[Path]) -> bool:
+    def incomplete(self, reviewed: tuple[int, ...], exempt: frozenset[int]) -> bool:
         """Tell whether to report the gap: only a bare denial is passed over."""
-        passed_over = self.proc in exempt and not self.undecided
+        passed_over = int(self.proc.name) in exempt and not self.undecided
         return self.unreviewed(reviewed) and not passed_over
 
 
@@ -196,17 +197,15 @@ class Survey:
 
     Attributes
     ----------
-    listed : mapping of Path to Process or None
-        Each of the account's processes, identified before it was probed.
+    listed : mapping of int to Process or None
+        Each of the account's processes by PID, identified before it was probed.
     seen : tuple of Seen
         What probing each of them showed, in the order listed.
     usable : bool
         Whether there was a process filesystem to read.
     """
 
-    listed: cabc.Mapping[Path, scratch_user_manager.Process | None] = dataclasses.field(
-        default_factory=dict
-    )
+    listed: cabc.Mapping[int, Process | None] = dataclasses.field(default_factory=dict)
     seen: tuple[Seen, ...] = ()
     usable: bool = True
 
@@ -231,7 +230,7 @@ class Survey:
     def state_blockers(
         self,
         reviewed_pids: tuple[int, ...],
-        exempt: frozenset[Path] = frozenset(),
+        exempt: frozenset[int] = frozenset(),
     ) -> cabc.Iterator[Blocker]:
         """State the users of the task and the gaps left to review.
 
@@ -239,7 +238,7 @@ class Survey:
         ----------
         reviewed_pids : tuple of int
             Manually reviewed inspection gaps. Observed activity always blocks.
-        exempt : frozenset of Path, optional
+        exempt : frozenset of int, optional
             Processes whose denied probes are not gaps.
 
         Yields
@@ -316,9 +315,7 @@ def survey(
     if not (procfs / "self/fd").is_dir():
         return Survey(usable=False)
     # Identify each process before probing it, so that a reused PID shows.
-    listed = {
-        proc: scratch_user_manager.process(proc)
-        for proc in _owned_processes(procfs, scope.uid)
-    }
-    seen = tuple(_observe(proc, root, identities, watched) for proc in listed)
+    owned = tuple(_owned_processes(procfs, scope.uid))
+    listed = {int(proc.name): scratch_user_manager.process(proc) for proc in owned}
+    seen = tuple(_observe(proc, root, identities, watched) for proc in owned)
     return Survey(listed, seen)

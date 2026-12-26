@@ -17,10 +17,11 @@ from pathlib import Path
 import pytest
 
 from git_donkey import scratch_process as processes
+from git_donkey import scratch_recognition as recognition
 from git_donkey import scratch_user_manager as users_manager
 from git_donkey.scratch_blockers import Blocker, BlockerKind
 from git_donkey.scratch_inspect import inspect_source
-from git_donkey.scratch_user_manager import Process
+from git_donkey.scratch_recognition import Process
 from tests.scratch_process_table import (
     CGROUP,
     HELPER,
@@ -54,26 +55,31 @@ def procfs(tmp_path: Path) -> Path:
     return table
 
 
+def _recognizer(
+    table: Path, ask: typ.Callable[[int], recognition.UserManager | recognition.Miss]
+) -> typ.Callable[..., recognition.Recognized]:
+    """Bind recognition to a question and to the reader of the table."""
+    look = functools.partial(users_manager.reread, table)
+    return functools.partial(recognition.recognize, uid=UID, ask=ask, reread=look)
+
+
 def _reported(
     procfs: Path,
-    manager: typ.Callable[[int], users_manager.UserManager | users_manager.Miss] | None,
+    manager: typ.Callable[[int], recognition.UserManager | recognition.Miss] | None,
     *,
     outcomes: list[str] | None = None,
     reviewed: tuple[int, ...] = (),
 ) -> list[Blocker]:
     """Inspect the task beside the table, or beside a stand-in for it."""
-    record = [].append if outcomes is None else outcomes.append
-    recognize = None
-    if manager is not None:
-        port = users_manager.ManagerPort(manager, record)
-        recognize = functools.partial(users_manager.recognize, uid=UID, port=port)
     table = procfs if isinstance(procfs, DeniedTable) else DeniedTable(procfs)
     report = inspect_source(
         procfs.parent / "task",
         procfs=table,
         scope=processes.Scope(UID, reviewed),
-        recognize=recognize,
+        recognize=None if manager is None else _recognizer(table, manager),
     )
+    if outcomes is not None and report.recognition is not None:
+        outcomes.append(report.recognition)
     return sorted(report.hazards, key=lambda blocker: blocker.reference)
 
 
@@ -86,7 +92,7 @@ def _map_the_task(proc: Path) -> None:
     )
 
 
-def _answer(_: int) -> users_manager.UserManager:
+def _answer(_: int) -> recognition.UserManager:
     """Report PID 100 as the manager."""
     return MANAGER
 
@@ -111,45 +117,6 @@ def _rewrite(proc: Path, **changes: typ.Any) -> None:  # ruff: ignore[any-type]
 
 
 _ELSEWHERE = f"0::{CGROUP}/app.slice/imposter.service\n"
-_VERSION_ONE = f"1:name=systemd:{CGROUP}/init.scope\n"
-
-
-@pytest.mark.parametrize(
-    "fault",
-    [
-        {"parent": 2},
-        {"session": 99},
-        {"cgroup": _ELSEWHERE},
-        {"cgroup": _VERSION_ONE},
-    ],
-    ids=["parent", "session", "cgroup", "cgroup version 1"],
-)
-def test_a_rejected_manager_takes_the_helper_with_it(
-    procfs: Path, fault: dict[str, object]
-) -> None:
-    """Each wrong fact alone refuses both processes."""
-    _rewrite(procfs / "100", **fault)
-
-    assert _reported(procfs, _answer) == _incomplete(100, 101), fault
-
-
-@pytest.mark.parametrize(
-    "fault",
-    [
-        {"comm": "sd-pam"},
-        {"parent": 1},
-        {"session": 101},
-        {"cgroup": _ELSEWHERE},
-    ],
-    ids=["name", "parent", "session", "cgroup"],
-)
-def test_a_rejected_helper_leaves_the_manager_recognized(
-    procfs: Path, fault: dict[str, object]
-) -> None:
-    """Each wrong fact alone refuses the helper."""
-    _rewrite(procfs / "101", **fault)
-
-    assert _reported(procfs, _answer) == _incomplete(101), fault
 
 
 @pytest.mark.parametrize("name", ["cgroup", "stat"])
@@ -169,7 +136,7 @@ def test_a_reused_pid_is_not_trusted(
 ) -> None:
     """A later start time than the probed process's refuses the PID."""
 
-    def replaced(uid: int) -> users_manager.UserManager:
+    def replaced(uid: int) -> recognition.UserManager:
         """Let another process take the PID between the probes and now."""
         _rewrite(procfs / str(pid), started=900)
         return _answer(uid)
@@ -194,14 +161,6 @@ def test_a_process_replaced_while_it_is_read_is_not_trusted(procfs: Path) -> Non
     found = _reported(_Replacing(procfs), _answer)
 
     assert found == _incomplete(100, 101), "replaced"
-
-
-def test_two_helpers_are_both_refused(procfs: Path) -> None:
-    """A second candidate leaves the operator to tell them apart."""
-    add_process(procfs, 102, HELPER)
-    DeniedTable.denied |= {"102"}
-
-    assert _reported(procfs, _answer) == _incomplete(101, 102), "ambiguous"
 
 
 @pytest.mark.parametrize(
@@ -231,29 +190,12 @@ def test_an_unreadable_process_that_has_gone_changes_nothing(procfs: Path) -> No
     (gone / "maps").touch()
     (gone / "cwd").symlink_to("/")
 
-    def exited(uid: int) -> users_manager.UserManager:
+    def exited(uid: int) -> recognition.UserManager:
         """Let the process with no identity exit before recognition."""
         shutil.rmtree(gone)
         return _answer(uid)
 
     assert _reported(procfs, exited) == [], "both still recognized"
-
-
-@pytest.mark.parametrize(
-    "manager",
-    [
-        pytest.param(lambda _: "query_failed", id="no answer"),
-        pytest.param(
-            lambda _: users_manager.UserManager(999, CGROUP), id="another PID"
-        ),
-    ],
-)
-def test_without_an_answer_nothing_changes(
-    procfs: Path,
-    manager: typ.Callable[[int], users_manager.UserManager | users_manager.Miss],
-) -> None:
-    """Neither process is passed over."""
-    assert _reported(procfs, manager) == _incomplete(100, 101), "as before"
 
 
 def test_a_matching_process_is_passed_over_once_the_real_helper_has_gone(
@@ -300,7 +242,7 @@ def test_each_inspection_that_asks_records_one_outcome(
 
 @pytest.mark.parametrize("miss", ["no_systemctl", "query_failed", "answer_unusable"])
 def test_a_missing_answer_is_recorded_and_changes_nothing(
-    procfs: Path, miss: users_manager.Miss
+    procfs: Path, miss: recognition.Miss
 ) -> None:
     """Why there is no answer is recorded; both processes are still reported."""
     outcomes: list[str] = []
@@ -359,7 +301,7 @@ def test_the_question_is_asked_once_each_time_and_only_for_a_gap(
     """Nothing is kept from one inspection to the next."""
     asked: list[int] = []
 
-    def counting(uid: int) -> users_manager.UserManager:
+    def counting(uid: int) -> recognition.UserManager:
         """Note each question."""
         asked.append(uid)
         return _answer(uid)
@@ -431,7 +373,7 @@ def _printing(properties: dict[str, str], *extra: str) -> str:
 
 def _query(
     script: Path, timeout: float = 30
-) -> users_manager.UserManager | users_manager.Miss:
+) -> recognition.UserManager | recognition.Miss:
     """Ask through the stand-in."""
     return users_manager.query_user_manager(UID, candidates=[script], timeout=timeout)
 
@@ -547,8 +489,7 @@ def test_this_host_s_user_manager_needs_no_review(tmp_path: Path) -> None:
         and (facts := users_manager.process(path)) is not None
         and (facts.comm, facts.parent) == (PAM, manager.pid)
     }
-    port = users_manager.ManagerPort(users_manager.query_user_manager, print)
-    recognize = functools.partial(users_manager.recognize, uid=UID, port=port)
+    recognize = _recognizer(Path("/proc"), users_manager.query_user_manager)
 
     after = inspect_source(
         tmp_path, procfs=Path("/proc"), scope=scope, recognize=recognize

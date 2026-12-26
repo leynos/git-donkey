@@ -268,11 +268,14 @@ the canonical source for responsibilities and contract ownership:
   or PAM helper is exempt from the gap for a denied probe. It only reads:
   `survey` returns what each probe showed, and `scratch_inspect` states the
   blockers from it.
-- `git_donkey.scratch_user_manager` asks systemd for the account's user
-  manager and recognizes it and its PAM helper, whose denied probes then need
-  no review. It holds `ManagerPort`, the question and the recorder of its
-  outcome, and `recognize`, which `scratch` binds and `scratch_inspect` calls
-  only when a denial awaits a review.
+- `git_donkey.scratch_recognition` decides, from facts it is given, whether the
+  account's user manager and its PAM helper are recognized, so that their
+  denied probes need no review. It is pure, knows processes by PID and records
+  nothing.
+- `git_donkey.scratch_user_manager` holds the adapters for that decision: it
+  asks `systemctl` which process is the manager and reads processes' identities
+  and control groups. `scratch` binds them, `scratch_inspect` runs recognition
+  only when a denial awaits a review, and `scratch` records the outcome.
 - `git_donkey.scratch_review` consumes typed task and observation values to
   build `Preview` and `Receipt` values. It enforces confirmation and recovery
   authorization, holds the lock for removal, and calls the withdrawal port.

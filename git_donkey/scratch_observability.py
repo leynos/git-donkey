@@ -11,6 +11,7 @@ import logging
 
 from git_donkey import observability
 from git_donkey.scratch_policy import Category
+from git_donkey.scratch_recognition import Recognition
 from git_donkey.scratch_review import (
     ConfirmationError,
     Observation,
@@ -19,7 +20,6 @@ from git_donkey.scratch_review import (
     Review,
     TaskReader,
 )
-from git_donkey.scratch_user_manager import Recognition
 
 _LOGGER = logging.getLogger(__name__)
 
