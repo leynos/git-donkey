@@ -31,10 +31,11 @@ from git_donkey.scratch_observability import (
     _event,
     _timed,
     _transaction,
+    _user_manager_event,
     _withdraw_event,
 )
 from git_donkey.scratch_policy import Category, Metadata
-from git_donkey.scratch_process import Scope
+from git_donkey.scratch_process import ManagerPort, Scope
 from git_donkey.scratch_remove import Withdrawal
 from git_donkey.scratch_render import (
     _cleanup_report,
@@ -50,6 +51,7 @@ from git_donkey.scratch_runtime import Runtime, _exclusive, locked, validated_ro
 from git_donkey.scratch_store import Task
 from git_donkey.scratch_token import confirmation as _confirmation
 from git_donkey.scratch_transactions import create, update
+from git_donkey.scratch_user_manager import Miss, UserManager, query_user_manager
 
 type _Scan = cabc.Callable[[Path, dt.datetime, Reader], Inventory]
 type _Withdraw = cabc.Callable[
@@ -101,12 +103,16 @@ class Inputs:
         Default owner recorded for newly created tasks.
     uid : int
         Account whose processes are checked.
+    user_manager : callable, optional
+        Ask for the account's systemd user manager, whose denied ``/proc``
+        entries then need no review.
     """
 
     now: dt.datetime
     procfs: Path
     owner: str
     uid: int
+    user_manager: cabc.Callable[[int], UserManager | Miss] | None = None
 
 
 def _checkout() -> Path:
@@ -132,10 +138,14 @@ def _runtime(
     reviewed_pids: tuple[int, ...] = (),
 ) -> Runtime:
     """Capture one observation time and user for each command."""
+    manager = None
+    if inputs.user_manager is not None:
+        ask = _timed(recorder, "scratch_user_manager", inputs.user_manager)
+        manager = ManagerPort(ask, _user_manager_event)
 
     def inspect(task_fd: int | None, path: Path) -> Inspection:
         """Exclude only the directory pinned by this transaction."""
-        scope = Scope(inputs.uid, reviewed_pids, task_fd)
+        scope = Scope(inputs.uid, reviewed_pids, task_fd, manager)
         return inspect_source(path, procfs=inputs.procfs, scope=scope)
 
     observed = _timed(recorder, "scratch_inspect", inspect)
@@ -367,7 +377,11 @@ def main(
         if inputs is not None:
             return inputs
         return Inputs(
-            dt.datetime.now(dt.UTC), Path("/proc"), getpass.getuser(), os.getuid()
+            dt.datetime.now(dt.UTC),
+            Path("/proc"),
+            getpass.getuser(),
+            os.getuid(),
+            query_user_manager,
         )
 
     try:

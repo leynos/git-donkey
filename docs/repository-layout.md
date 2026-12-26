@@ -264,7 +264,11 @@ the canonical source for responsibilities and contract ownership:
   cannot place in or outside the task, as when nothing was scanned) is a
   blocker unless its PID was manually reviewed. Reviewing a PID does not waive
   the refusal of a mount. A task holding over-long paths fails in
-  `scratch_inspect`, before processes are inspected.
+  `scratch_inspect`, before processes are inspected. A recognized user manager
+  or PAM helper is exempt from the gap for a denied probe.
+- `git_donkey.scratch_user_manager` asks systemd for the account's user
+  manager and recognizes it and its PAM helper, whose denied probes then need
+  no review.
 - `git_donkey.scratch_review` consumes typed task and observation values to
   build `Preview` and `Receipt` values. It enforces confirmation and recovery
   authorization, holds the lock for removal, and calls the withdrawal port.

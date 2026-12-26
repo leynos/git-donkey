@@ -4,6 +4,8 @@ The read-only ``users`` adapter supplies blockers to ``scratch_inspect``.
 It checks accessible working directories, file descriptors, file-backed
 mappings and inotify watches for the specified user. Linux cannot spell a
 path of more than 4,095 bytes, so such a user is judged by device and inode.
+Denied probes of the account's own user manager are not gaps: see
+``scratch_user_manager``.
 """
 
 import collections.abc as cabc
@@ -14,6 +16,7 @@ import os
 import re
 from pathlib import Path
 
+from git_donkey import scratch_user_manager
 from git_donkey.scratch_blockers import Blocker, BlockerKind
 
 _WATCH = re.compile(rb"inotify wd:\w+ ino:(\w+) sdev:(\w+) ")
@@ -90,27 +93,37 @@ def _watch_identity(identity: tuple[int, int]) -> tuple[int, int]:
     return (os.major(device) << 20) | os.minor(device), inode
 
 
+@dataclasses.dataclass(slots=True)
+class _Gaps:
+    """Keep the two kinds of gap apart: only a denial can be passed over."""
+
+    denied: bool = False
+    undecided: bool = False
+
+
 @contextlib.contextmanager
-def _probe(gaps: set[str], pid: str) -> cabc.Generator[None]:
+def _probe(gaps: _Gaps) -> cabc.Generator[None]:
     """Ignore exits and vanished descriptors, but remember inspection gaps."""
     try:
         yield
     except (FileNotFoundError, ProcessLookupError):
         return
-    except (PermissionError, _UndecidedError):
-        gaps.add(pid)
+    except PermissionError:
+        gaps.denied = True
+    except _UndecidedError:
+        gaps.undecided = True
 
 
-def _busy(proc: Path, root: Path, identities: _Identities, gaps: set[str]) -> bool:
+def _busy(proc: Path, root: Path, identities: _Identities, gaps: _Gaps) -> bool:
     """Continue checking other evidence even after an inaccessible probe."""
-    with _probe(gaps, proc.name):
+    with _probe(gaps):
         if _uses_task(proc / "cwd", root, identities):
             return True
-    with _probe(gaps, proc.name):
+    with _probe(gaps):
         for fd in (proc / "fd").iterdir():
             if fd == identities.transaction_entry:
                 continue
-            with _probe(gaps, proc.name):
+            with _probe(gaps):
                 if _uses_task(fd, root, identities):
                     return True
     return False
@@ -125,6 +138,24 @@ def _owned_processes(procfs: Path, uid: int) -> cabc.Iterator[Path]:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class ManagerPort:
+    """Ask for the account's user manager, and report what came of asking.
+
+    Attributes
+    ----------
+    ask : callable
+        Return the manager of an account, or why there is no usable answer.
+    record : callable
+        Receive the outcome of each inspection that asked.
+    """
+
+    ask: cabc.Callable[
+        [int], scratch_user_manager.UserManager | scratch_user_manager.Miss
+    ]
+    record: cabc.Callable[[scratch_user_manager.Recognition], None]
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class Scope:
     """Select the process owner and the gaps reviewed by the operator.
 
@@ -136,11 +167,70 @@ class Scope:
         Manually reviewed inspection gaps for this invocation.
     task_fd : int, optional
         Open task directory held by this process for the duration of update.
+    manager : ManagerPort, optional
+        Ask about the user manager. Without it none is recognized.
     """
 
     uid: int
     reviewed_pids: tuple[int, ...] = ()
     task_fd: int | None = None
+    manager: ManagerPort | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Seen:
+    """Record what probing one process showed."""
+
+    proc: Path
+    busy: bool
+    gaps: _Gaps
+
+    def unreviewed(self, reviewed: tuple[int, ...]) -> bool:
+        """Tell whether a gap remains for the operator to account for."""
+        found = self.gaps.denied or self.gaps.undecided
+        return found and not self.busy and int(self.proc.name) not in reviewed
+
+    def incomplete(self, reviewed: tuple[int, ...], exempt: frozenset[Path]) -> bool:
+        """Tell whether to report the gap: only a bare denial is passed over."""
+        passed_over = self.proc in exempt and not self.gaps.undecided
+        return self.unreviewed(reviewed) and not passed_over
+
+
+def _observe(
+    proc: Path,
+    root: Path,
+    identities: set[tuple[int, int]],
+    watched: _Identities,
+) -> _Seen:
+    """Probe everything that can show one process using the task."""
+    gaps = _Gaps()
+    busy = _busy(proc, root, watched, gaps)
+    with _probe(gaps):
+        busy = busy or _mapped(proc, identities)
+    return _Seen(proc, busy, gaps)
+
+
+def _exempt(
+    listed: cabc.Mapping[Path, scratch_user_manager.Process | None],
+    seen: list[_Seen],
+    scope: Scope,
+) -> frozenset[Path]:
+    """Ask about the user manager only if a denial awaits a review."""
+    awaiting = any(
+        item.unreviewed(scope.reviewed_pids) and not item.gaps.undecided
+        for item in seen
+    )
+    if not awaiting or scope.manager is None:
+        return frozenset()
+    answer = scope.manager.ask(scope.uid)
+    if isinstance(answer, str):
+        scope.manager.record(answer)
+        return frozenset()
+    choice = scratch_user_manager.choose(listed, answer)
+    confirmed = scratch_user_manager.confirm_in_proc(listed, choice, answer.cgroup)
+    found, outcome = scratch_user_manager.assess(confirmed)
+    scope.manager.record(outcome)
+    return found
 
 
 def _watched_identities(
@@ -180,18 +270,22 @@ def users(
         Activity and unreviewed inspection gaps. A gap is a denied probe, or
         a path too long to read that is not a scanned identity and is either on
         a scanned device or met when nothing was scanned. Exited processes and
-        vanished descriptors are ignored.
+        vanished descriptors are ignored, as are denied probes of a recognized
+        user manager or PAM helper.
     """
     watched = _watched_identities(identities, procfs, scope)
     if not (procfs / "self/fd").is_dir():
         yield Blocker(BlockerKind.PROCFS)
         return
-    for proc in _owned_processes(procfs, scope.uid):
-        gaps: set[str] = set()
-        busy = _busy(proc, root, watched, gaps)
-        with _probe(gaps, proc.name):
-            busy = busy or _mapped(proc, identities)
-        if busy:
-            yield Blocker(BlockerKind.PROCESS, proc.name)
-        elif gaps and int(proc.name) not in scope.reviewed_pids:
-            yield Blocker(BlockerKind.INCOMPLETE, proc.name)
+    # Identify each process before probing it, so that a reused PID shows.
+    listed = {
+        proc: scratch_user_manager.process(proc)
+        for proc in _owned_processes(procfs, scope.uid)
+    }
+    seen = [_observe(proc, root, identities, watched) for proc in listed]
+    exempt = _exempt(listed, seen, scope)
+    for item in seen:
+        if item.busy:
+            yield Blocker(BlockerKind.PROCESS, item.proc.name)
+        elif item.incomplete(scope.reviewed_pids, exempt):
+            yield Blocker(BlockerKind.INCOMPLETE, item.proc.name)

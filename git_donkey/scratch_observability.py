@@ -19,6 +19,7 @@ from git_donkey.scratch_review import (
     Review,
     TaskReader,
 )
+from git_donkey.scratch_user_manager import Recognition
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -83,6 +84,14 @@ def _event(category: Category, result: str) -> None:
             "category": category.value,
             "result": result,
         },
+    )
+
+
+def _user_manager_event(result: Recognition) -> None:
+    """Say why the user manager's denied probes were or were not passed over."""
+    _LOGGER.info(
+        "Scratch user manager",
+        extra={"operation": "scratch_user_manager", "result": result},
     )
 
 

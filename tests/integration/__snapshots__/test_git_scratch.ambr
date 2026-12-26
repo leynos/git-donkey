@@ -1,4 +1,34 @@
 # serializer version: 1
+# name: test_a_recognized_process_using_the_task_blocks_the_command
+  '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/demo", "manifest": "fixture/checkout.scratch/experiments/demo/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
+# ---
+# name: test_a_recognized_process_using_the_task_blocks_the_command.1
+  '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/promoted", "manifest": "fixture/checkout.scratch/experiments/promoted/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
+# ---
+# name: test_a_recognized_process_using_the_task_blocks_the_command.2
+  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": ["Process 101 uses fixture/checkout.scratch/experiments/demo"], "blockers_total": 1, "unclassified": [], "token": null, "path": "fixture/checkout.scratch/experiments/demo"}'
+# ---
+# name: test_a_recognized_user_manager_needs_no_review
+  '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/demo", "manifest": "fixture/checkout.scratch/experiments/demo/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
+# ---
+# name: test_a_recognized_user_manager_needs_no_review.1
+  '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/promoted", "manifest": "fixture/checkout.scratch/experiments/promoted/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
+# ---
+# name: test_a_recognized_user_manager_needs_no_review.2
+  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": [], "blockers_total": 0, "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/experiments/demo"}'
+# ---
+# name: test_a_recognized_user_manager_needs_no_review.3
+  '{"sidecar": "fixture/checkout.scratch", "category": "evidence", "path": "fixture/checkout.scratch/evidence/gate", "manifest": "fixture/checkout.scratch/evidence/gate/scratch.toml", "retention": "evidence", "expires_at": "<utc>"}'
+# ---
+# name: test_a_recognized_user_manager_needs_no_review.4
+  '{"sidecar": "fixture/checkout.scratch", "category": "recovery", "path": "fixture/checkout.scratch/recovery/promoted", "manifest": "fixture/checkout.scratch/recovery/promoted/scratch.toml", "retention": "recovery", "expires_at": "<utc>"}'
+# ---
+# name: test_a_recognized_user_manager_needs_no_review.5
+  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": [], "blockers_total": 0, "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/experiments/demo"}'
+# ---
+# name: test_a_recognized_user_manager_needs_no_review.6
+  '{"removed": "fixture/checkout.scratch/experiments/demo", "bytes_removed": <bytes>, "review": {"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": [], "blockers_total": 0, "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/experiments/demo"}, "retained": {"tasks": [{"category": "evidence", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "unexpired", "path": "fixture/checkout.scratch/evidence/gate"}, {"category": "recovery", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": true, "reason": "expired", "path": "fixture/checkout.scratch/recovery/promoted"}], "unclassified": []}}'
+# ---
 # name: test_confirmation_survives_a_resized_task_directory
   '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/one", "manifest": "fixture/checkout.scratch/experiments/one/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
 # ---
@@ -89,6 +119,21 @@
 # name: test_recovery_downgrade
   '{"sidecar": "fixture/checkout.scratch", "category": "recovery", "path": "fixture/checkout.scratch/recovery/bundle", "manifest": "fixture/checkout.scratch/recovery/bundle/scratch.toml", "retention": "recovery", "expires_at": "<utc>"}'
 # ---
+# name: test_the_command_asks_the_host_s_user_manager_by_default
+  '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/demo", "manifest": "fixture/checkout.scratch/experiments/demo/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
+# ---
+# name: test_the_command_asks_the_host_s_user_manager_by_default.1
+  '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/promoted", "manifest": "fixture/checkout.scratch/experiments/promoted/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
+# ---
+# name: test_the_command_logs_what_came_of_asking
+  '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/demo", "manifest": "fixture/checkout.scratch/experiments/demo/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
+# ---
+# name: test_the_command_logs_what_came_of_asking.1
+  '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/promoted", "manifest": "fixture/checkout.scratch/experiments/promoted/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
+# ---
+# name: test_the_command_logs_what_came_of_asking.2
+  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": [], "blockers_total": 0, "unclassified": [], "token": "<digest>", "path": "fixture/checkout.scratch/experiments/demo"}'
+# ---
 # name: test_unexpired_experiment
   '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/live", "manifest": "fixture/checkout.scratch/experiments/live/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
 # ---
@@ -100,4 +145,13 @@
 # ---
 # name: test_unique_cache_data.1
   '{"tasks": [], "unclassified": ["fixture/checkout.scratch/cache/unique"]}'
+# ---
+# name: test_without_a_user_manager_both_processes_are_reviewed
+  '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/demo", "manifest": "fixture/checkout.scratch/experiments/demo/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
+# ---
+# name: test_without_a_user_manager_both_processes_are_reviewed.1
+  '{"sidecar": "fixture/checkout.scratch", "category": "experiments", "path": "fixture/checkout.scratch/experiments/promoted", "manifest": "fixture/checkout.scratch/experiments/promoted/scratch.toml", "retention": "experiment", "expires_at": "<utc>"}'
+# ---
+# name: test_without_a_user_manager_both_processes_are_reviewed.2
+  '{"category": "experiments", "owner": "tester", "expires_at": "<utc>", "reproducible": false, "recoverable": false, "reason": "expired", "size": <bytes>, "git_state": [], "git_state_total": 0, "blockers": ["Process inspection incomplete for PID 100", "Process inspection incomplete for PID 101"], "blockers_total": 2, "unclassified": [], "token": null, "path": "fixture/checkout.scratch/experiments/demo"}'
 # ---
