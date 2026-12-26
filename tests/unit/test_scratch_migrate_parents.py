@@ -149,6 +149,22 @@ def test_parents_of_what_is_not_a_directory_are_not_collapsed(
     assert refusal["error_kind"] == "io", refusal
 
 
+@pytest.mark.parametrize(
+    "source", ["../missing/../loose.log", "../loose.log/../loose.log", "../linked.log"]
+)
+def test_a_refused_source_creates_no_sidecar(
+    checkout: Path, source: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The source is judged before anything is made for it."""
+    (checkout.parent / "linked.log").symlink_to("loose.log")
+    sidecar = checkout.with_name("repo.scratch")
+    sidecar.rmdir()
+
+    _refusal(capsys, checkout, source)
+
+    assert not sidecar.exists(), "a refusal must not create the sidecar"
+
+
 def test_the_sidecar_is_found_behind_parents(
     checkout: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
