@@ -531,7 +531,8 @@ the discovery, preservation, and verification contracts. The
 [0.2.0 migration guide](v0-2-0-migration-guide.md) documents the behaviour
 changes for users upgrading from 0.1.0, and the
 [0.3.0 migration guide](v0-3-0-migration-guide.md) those for users upgrading
-from 0.2.0.
+from 0.2.0. The [0.3.1 migration guide](v0-3-1-migration-guide.md) covers
+`git scratch` alone.
 
 ### Template Overlays
 

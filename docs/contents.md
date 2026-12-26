@@ -43,6 +43,8 @@ This index summarizes the maintained project documentation.
   new `git scratch` and `git wheresat` commands, bare repository support, stack
   records and the wider `git plonk` completion checks for users upgrading from
   0.2.0.
+- [0.3.1 migration guide](v0-3-1-migration-guide.md) records the `git scratch`
+  fixes for users upgrading from 0.3.0.
 
 [adr-003]: adrs/adr-0003-python-lint-architecture.md
 [adr-004]: adrs/adr-0004-release-pipeline.md
