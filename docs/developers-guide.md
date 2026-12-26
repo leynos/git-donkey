@@ -81,8 +81,10 @@ two processes. Every one of these must hold, afresh on each inspection:
   `systemctl` from `/usr/bin` or `/bin`, run with only `LC_ALL` set; its parent
   is 1; its session ID is its own PID; its control group is
   `0::<ControlGroup>/init.scope`.
-- Helper: its name is `(sd-pam)`; its parent and session ID are the recognized
-  manager's PID; same control group; no other process matches.
+- Helper: exactly one listed process is named `(sd-pam)` with the recognized
+  manager's PID as parent and session ID, counted before anything else is asked
+  of it; that one is in the same control group; and every listed process that
+  still exists could be identified.
 - Each has the start time read before it was probed, so a reused PID fails. The
   manager is PID 1's child, so its PID is not reused before `MainPID` is
   dropped.
@@ -92,11 +94,19 @@ non-dumpable, membership of `init.scope` (the control group is delegated to the
 user) and a parent of 1. None is trusted alone. It cannot make itself
 `MainPID`, which only root or the main process may change
 (`NotifyAccess=main`). It cannot join the manager's session, which is only
-inherited: that leaves code the manager runs itself without calling `setsid`,
-chiefly generators in the user's configuration. Whoever installs one could
-leave a false `(sd-pam)`; it is refused while the real helper lives, and
-whatever can be read of it is still checked. The manager itself may hold task
-files for a unit, which no inspection here can see.
+inherited.
+
+A false `(sd-pam)` therefore needs a program that the manager ran without
+giving it a new session. In systemd 258 those are generators and environment
+generators, which a user manager loads only from system directories
+(`path-lookup.c`), and the `mount` command of a mount unit (`mount.c` sets
+`same_pgrp`; `exec-invoke.c` calls `setsid` for every other unit). `mount(8)`
+gives an unprivileged caller only what `/etc/fstab` allows. Nothing in the
+account's own configuration was found to do this without root's help. Such a
+process is refused while the real helper lives, readable or not. It is not
+detected after the real helper has gone, although whatever can be read of it is
+still checked. The manager itself may hold task files for a unit, which no
+inspection here can see.
 
 Tests pass a `manager` port in `Scope` and a prepared process tree. Without the
 port nothing is recognized.

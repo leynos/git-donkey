@@ -8,6 +8,7 @@ denied. Each rejected case plants one fault alone.
 import dataclasses
 import errno
 import os
+import shutil
 import sys
 import typing as typ
 from pathlib import Path
@@ -213,6 +214,41 @@ def test_two_helpers_are_both_refused(procfs: Path) -> None:
     _Table.denied |= {"102"}
 
     assert _reported(procfs, _answer) == _incomplete(101, 102), "ambiguous"
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [("stat", None), ("cgroup", None), ("cgroup", _ELSEWHERE)],
+    ids=["stat unreadable", "cgroup unreadable", "another cgroup"],
+)
+def test_a_doubtful_real_helper_does_not_leave_a_false_one(
+    procfs: Path, name: str, content: str | None
+) -> None:
+    """A candidate that cannot be confirmed still counts against the others."""
+    _process(procfs, 102, _HELPER)
+    _Table.denied |= {"102"}
+    fact = procfs / "101" / name
+    if content is None:
+        fact.unlink()
+    else:
+        fact.write_text(content, encoding="utf-8")
+
+    assert _reported(procfs, _answer) == _incomplete(101, 102), "neither is trusted"
+
+
+def test_an_unreadable_process_that_has_gone_changes_nothing(procfs: Path) -> None:
+    """Only a process that is still there could be the real helper."""
+    gone = procfs / "300"
+    (gone / "fd").mkdir(parents=True)
+    (gone / "maps").touch()
+    (gone / "cwd").symlink_to("/")
+
+    def exited(uid: int) -> users_manager.UserManager:
+        """Let the process with no identity exit before recognition."""
+        shutil.rmtree(gone)
+        return _answer(uid)
+
+    assert _reported(procfs, exited) == [], "both still recognized"
 
 
 @pytest.mark.parametrize(

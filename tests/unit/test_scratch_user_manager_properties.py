@@ -19,19 +19,20 @@ _CGROUP = f"/user.slice/user-{_UID}.slice/user@{_UID}.service"
 _PAM = "(sd-pam)"
 _MANAGER = UserManager(100, _CGROUP)
 
-# Per PID: the facts in ``stat``, whether it is in the unit's group, and
-# whether it is still the instance that was probed.
-type _Entry = tuple[str, int, int, bool, bool]
+# Per PID: the facts in ``stat``; whether its control group is the unit's,
+# another's or unreadable; and whether its identity is the one probed, has
+# changed, cannot be read, or belonged to a process that has gone.
+type _Entry = tuple[str, int, int, str, str]
 
 _ENTRY = st.tuples(
     st.sampled_from([_PAM, "systemd"]),
     st.sampled_from([1, 100]),
     st.sampled_from([99, 100]),
-    st.booleans(),
-    st.booleans(),
+    st.sampled_from(["unit", "other", "unreadable"]),
+    st.sampled_from(["same", "changed", "unreadable", "gone"]),
 )
-_MANAGES = ("systemd", 1, 100, True, True)
-_HELPS = (_PAM, 100, 100, True, True)
+_MANAGES = ("systemd", 1, 100, "unit", "same")
+_HELPS = (_PAM, 100, 100, "unit", "same")
 # The right facts are offered outright as well, or recognition is rarely drawn.
 _TABLE = st.dictionaries(
     st.sampled_from([100, 101, 102]),
@@ -40,28 +41,43 @@ _TABLE = st.dictionaries(
 )
 
 
-def _write(root: Path, table: dict[int, _Entry]) -> dict[Path, Process]:
+def _write(root: Path, table: dict[int, _Entry]) -> dict[Path, Process | None]:
     """Lay the table out, and return what was listed before the probes."""
-    listed = {}
-    for pid, (comm, parent, session, grouped, unchanged) in table.items():
+    listed: dict[Path, Process | None] = {}
+    for pid, (comm, parent, session, group, identity) in table.items():
         proc = root / str(pid)
+        listed[proc] = None
+        if identity == "gone":
+            continue
         proc.mkdir()
+        if group != "unreadable":
+            leaf = "init.scope" if group == "unit" else "app.slice"
+            (proc / "cgroup").write_text(f"0::{_CGROUP}/{leaf}\n", encoding="utf-8")
+        if identity == "unreadable":
+            continue
         zeros = " ".join("0" * 15)
         line = f"{pid} ({comm}) S {parent} {session} {session} {zeros} 500 0\n"
         (proc / "stat").write_text(line, encoding="utf-8")
-        group = f"0::{_CGROUP}/{'init.scope' if grouped else 'app.slice'}\n"
-        (proc / "cgroup").write_text(group, encoding="utf-8")
-        listed[proc] = Process(comm, parent, session, 500 if unchanged else 400)
+        started = 500 if identity == "same" else 400
+        listed[proc] = Process(comm, parent, session, started)
     return listed
 
 
 def _expected(table: dict[int, _Entry]) -> set[str]:
     """State who is recognized when PID 100 is reported as the manager."""
     main = table.get(100)
-    if main is None or main[1:] != (1, 100, True, True):
+    if main is None or main[1:] != _MANAGES[1:]:
         return set()
-    helpers = [str(pid) for pid, entry in table.items() if entry == _HELPS]
-    return {"100", *helpers} if len(helpers) == 1 else {"100"}
+    if any(entry[4] == "unreadable" for entry in table.values()):
+        return {"100"}
+    candidates = [
+        (pid, entry)
+        for pid, entry in table.items()
+        if entry[4] != "gone" and entry[:3] == _HELPS[:3]
+    ]
+    if len(candidates) != 1 or candidates[0][1] != _HELPS:
+        return {"100"}
+    return {"100", str(candidates[0][0])}
 
 
 @given(table=_TABLE)
@@ -69,14 +85,23 @@ def _expected(table: dict[int, _Entry]) -> set[str]:
 @example(table={100: _MANAGES, 101: _HELPS, 102: _HELPS})
 @example(table={101: _HELPS})
 # One wrong fact each: parent, session, group and instance.
-@example(table={100: ("systemd", 100, 100, True, True), 101: _HELPS})
-@example(table={100: ("systemd", 1, 99, True, True), 101: _HELPS})
-@example(table={100: ("systemd", 1, 100, False, True), 101: _HELPS})
-@example(table={100: ("systemd", 1, 100, True, False), 101: _HELPS})
+@example(table={100: ("systemd", 100, 100, "unit", "same"), 101: _HELPS})
+@example(table={100: ("systemd", 1, 99, "unit", "same"), 101: _HELPS})
+@example(table={100: ("systemd", 1, 100, "other", "same"), 101: _HELPS})
+@example(table={100: ("systemd", 1, 100, "unit", "changed"), 101: _HELPS})
+# A doubtful real helper beside a matching one, and one that has gone.
+@example(table={100: _MANAGES, 101: (_PAM, 100, 100, "other", "same"), 102: _HELPS})
+@example(
+    table={100: _MANAGES, 101: (_PAM, 100, 100, "unreadable", "same"), 102: _HELPS}
+)
+@example(
+    table={100: _MANAGES, 101: (_PAM, 100, 100, "unit", "unreadable"), 102: _HELPS}
+)
+@example(table={100: _MANAGES, 101: (_PAM, 100, 100, "unit", "gone"), 102: _HELPS})
 def test_only_the_manager_and_one_helper_are_recognized(
     table: dict[int, _Entry],
 ) -> None:
-    """Every fact must hold, and two helpers leave neither."""
+    """Every fact must hold, and doubt about the helper refuses it."""
     with tempfile.TemporaryDirectory() as directory:
         listed = _write(Path(directory), table)
 

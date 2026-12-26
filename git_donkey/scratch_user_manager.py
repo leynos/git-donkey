@@ -12,6 +12,7 @@ Nothing is cached: each inspection asks again.
 
 import collections.abc as cabc
 import dataclasses
+import itertools
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - asks systemctl
 from pathlib import Path
 
@@ -51,8 +52,8 @@ class Process:
     started: int
 
 
-def _answer(text: str, uid: int) -> UserManager | None:
-    """Accept each property once, well formed, for an active unit."""
+def _properties(text: str) -> dict[str, str] | None:
+    """Collect the wanted properties, or None unless each occurs once."""
     found: dict[str, list[str]] = {name: [] for name in _PROPERTIES}
     for line in text.splitlines():
         name, separator, value = line.partition("=")
@@ -60,12 +61,31 @@ def _answer(text: str, uid: int) -> UserManager | None:
             found[name].append(value)
     if any(len(values) != 1 for values in found.values()):
         return None
-    pid, cgroup, state = (found[name][0] for name in _PROPERTIES)
-    digits = pid.isascii() and pid.isdecimal() and len(pid) <= _PID_DIGITS
-    if not (digits and int(pid) > 1):
+    return {name: values[0] for name, values in found.items()}
+
+
+def _main_pid(value: str) -> int | None:
+    """Read a PID above 1 written in ASCII decimal."""
+    digits = value.isascii() and value.isdecimal()
+    short = len(value) <= _PID_DIGITS
+    pid = int(value) if digits and short else 0
+    return pid if pid > 1 else None
+
+
+def _is_unit_group(cgroup: str, uid: int) -> bool:
+    """Tell whether a control group path ends at the account's manager unit."""
+    return cgroup.startswith("/") and cgroup.endswith(f"/user@{uid}.service")
+
+
+def _answer(text: str, uid: int) -> UserManager | None:
+    """Accept each property once, well formed, for an active unit."""
+    found = _properties(text)
+    if found is None or found["ActiveState"] != "active":
         return None
-    ours = cgroup.startswith("/") and cgroup.endswith(f"/user@{uid}.service")
-    return UserManager(int(pid), cgroup) if ours and state == "active" else None
+    pid, cgroup = _main_pid(found["MainPID"]), found["ControlGroup"]
+    if pid is None or not _is_unit_group(cgroup, uid):
+        return None
+    return UserManager(pid, cgroup)
 
 
 def query_user_manager(
@@ -153,6 +173,47 @@ def _member(proc: Path, listed: Process | None, cgroup: str) -> Process | None:
     return listed if process(proc) == listed else None
 
 
+def _manager(
+    listed: cabc.Mapping[Path, Process | None], manager: UserManager
+) -> Path | None:
+    """Find the listed process that is the manager the answer names."""
+    main = next((path for path in listed if path.name == str(manager.pid)), None)
+    if main is None:
+        return None
+    facts = _member(main, listed[main], manager.cgroup)
+    if facts is None or (facts.parent, facts.session) != (1, manager.pid):
+        return None
+    return main
+
+
+def _is_unidentified(path: Path, identity: Process | None) -> bool:
+    """Tell whether a live process could not be identified."""
+    return identity is None and path.exists()
+
+
+def _claims_to_help(identity: Process | None, manager_pid: int) -> bool:
+    """Tell whether a process has the helper's name, parent and session."""
+    if identity is None:
+        return False
+    found = (identity.comm, identity.parent, identity.session)
+    return found == (_PAM_HELPER, manager_pid, manager_pid)
+
+
+def _helper(
+    listed: cabc.Mapping[Path, Process | None], manager: UserManager
+) -> Path | None:
+    """Find the one PAM helper, or none if there is any doubt about which."""
+    # A live process that cannot be identified might be the real helper.
+    if any(itertools.starmap(_is_unidentified, listed.items())):
+        return None
+    # Count before confirming: a candidate that fails still casts doubt.
+    candidates = [path for path in listed if _claims_to_help(listed[path], manager.pid)]
+    if len(candidates) != 1:
+        return None
+    path = candidates[0]
+    return None if _member(path, listed[path], manager.cgroup) is None else path
+
+
 def recognized(
     listed: cabc.Mapping[Path, Process | None], manager: UserManager | None
 ) -> frozenset[Path]:
@@ -169,22 +230,13 @@ def recognized(
     -------
     frozenset of Path
         Empty unless the manager is recognized. The helper is included only
-        when exactly one process qualifies as one.
+        when exactly one process has its name, parent and session, that one
+        is confirmed, and no live process is unidentified.
     """
     if manager is None:
         return frozenset()
-    main = next((path for path in listed if path.name == str(manager.pid)), None)
+    main = _manager(listed, manager)
     if main is None:
         return frozenset()
-    facts = _member(main, listed[main], manager.cgroup)
-    if facts is None or (facts.parent, facts.session) != (1, manager.pid):
-        return frozenset()
-    helpers = [
-        path
-        for path, identity in listed.items()
-        if identity is not None
-        and (identity.comm, identity.parent, identity.session)
-        == (_PAM_HELPER, manager.pid, manager.pid)
-        and _member(path, identity, manager.cgroup) is not None
-    ]
-    return frozenset([main, *helpers] if len(helpers) == 1 else [main])
+    helper = _helper(listed, manager)
+    return frozenset([main] if helper is None else [main, helper])

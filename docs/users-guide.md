@@ -119,7 +119,9 @@ and of the one `(sd-pam)` that belongs to it. Anything either can be seen to
 use still blocks. A process that merely has one of those names is reported as
 usual, and so is each of the two when it cannot be recognized: with no systemd,
 in most containers, when `systemctl` fails, or when two processes pass for
-`(sd-pam)`.
+`(sd-pam)` or a running process cannot be identified. One case is not detected:
+after the real helper has exited, a process of that name that a systemd
+generator or mount command left in the manager's session is taken for it.
 
 **`git scratch` cannot see the files that the user manager holds.** A unit can
 leave a task's files with the manager: through its file descriptor store, a
