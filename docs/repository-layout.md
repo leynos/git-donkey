@@ -241,7 +241,9 @@ the canonical source for responsibilities and contract ownership:
 - `git_donkey.scratch_persistence` supplies exclusive creation, validated
   reads and atomic replacement of TOML manifests.
 - `git_donkey.scratch_runtime` binds the clock, root lock, verifier and
-  filesystem operations shared by writers and cleanup.
+  filesystem operations shared by writers and cleanup. `validated_root` refuses
+  a redirected sidecar path and collapses `..`; `validated_source` applies the
+  same to a migration source and also requires the path as written to exist.
 - Every manifest read goes through one reader in
   `git_donkey.scratch_persistence`. It opens `scratch.toml` beneath the task
   directory, held by the caller or opened by the reader without following

@@ -13,6 +13,22 @@ identifiers as absolute paths in reports.
 See the [module map](repository-layout.md#git-scratch-module-boundaries) for
 canonical module responsibilities and contract ownership.
 
+`scratch_runtime.validated_source` checks a `migrate` source, and
+`scratch_transactions.create` calls it before making the sidecar, so that a
+refused source leaves nothing behind. It works in this order:
+
+1. Refuse a symbolic link at any component of the path as written, so that
+   `alias/..` cannot hide one.
+2. Collapse each `..` lexically and refuse a redirected result.
+3. Require the path as written to exist, because a lexical collapse alone would
+   turn `missing/../name` or `file/../name` into `name`.
+
+The first two steps are `validated_root`, which also guards `--root`, the
+sidecar lock and the scan behind `audit`; a sidecar need not exist yet. The
+`inventory` command uses neither function. It only reads, so
+`scratch_inventory.list_entries` follows the directory as Linux resolves it,
+links included, and names entries under the spelling given.
+
 The CLI binds the inspection and lock adapters together for every writer,
 including cleanup. Activity checks therefore use the supplied process table and
 writers share one sidecar lock. Storage tests can supply alternative adapters

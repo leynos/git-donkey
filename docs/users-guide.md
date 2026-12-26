@@ -46,6 +46,14 @@ git scratch audit
 git scratch inventory ~/Projects
 ```
 
+A `migrate` source may be relative and may contain `..`, as in
+`git scratch migrate evidence old-log ../loose.log --purpose "Build log"`. No
+component of the path, before or after a `..`, may be a symbolic link, and
+every component must exist. The source is then moved from the path with each
+`..` collapsed. `--root` collapses `..` under the same rule about links.
+`inventory` only reads: it follows the directory as Linux resolves it, links
+included, and lists entries under the supplied spelling.
+
 Categories are `active`, `recovery`, `evidence`, `experiments` and `cache`.
 Cache data must be reproducible. Recovery data needs a verification record. Use
 `migrate` for one classified source item, and `update` to change metadata or

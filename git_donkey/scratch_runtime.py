@@ -52,6 +52,32 @@ def validated_root(root: Path) -> Path:
     return normalized
 
 
+def validated_source(source: Path) -> Path:
+    """Check a migration source and collapse its ``..`` components.
+
+    Parameters
+    ----------
+    source : Path
+        File or directory named by the operator.
+
+    Returns
+    -------
+    Path
+        Absolute path without redirection or ``..``.
+
+    Raises
+    ------
+    ValueError
+        If a path component redirects access.
+    OSError
+        If the path as written does not lead to an entry.
+    """
+    collapsed = validated_root(source)
+    # Collapsing is lexical: ``missing/../name`` must not become ``name``.
+    source.lstat()
+    return collapsed
+
+
 def _exclusive(fd: int) -> None:
     """Acquire the writer lock without telemetry."""
     fcntl.flock(fd, fcntl.LOCK_EX)
