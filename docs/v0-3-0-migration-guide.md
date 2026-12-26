@@ -1,11 +1,23 @@
 # git-donkey 0.3.0 migration guide
 
-This guide covers the user-visible changes in the forthcoming git-donkey 0.3.0
-release for users upgrading from 0.2.0. It introduces `git scratch` for
-organized repository scratch data, with task manifests and reviewed cleanup. No
-existing command is removed or renamed.
+This guide covers the user-visible changes in git-donkey 0.3.0 for users
+upgrading from 0.2.0. The release adds two commands: `git scratch`, for
+organized repository scratch data with task manifests and reviewed cleanup, and
+`git wheresat`, which reports a stacked branch's replay boundary. `git donkey`
+and `git plonk` now work in bare repositories, and `git plonk` recognizes more
+completed worktrees. No existing command is removed or renamed.
+
+**Preview `git plonk` before the first run after upgrading.** It can now remove
+worktrees that 0.2.0 kept. See [`git plonk` completion](#git-plonk-completion).
 
 ## Who is affected
+
+Everyone who runs `git plonk` should read the next section before the first run
+after upgrading. Users of bare repositories can now use `git donkey` in them.
+
+`git donkey` now writes a [stack record](#stack-records-for-new-branches) to
+the repository's local Git configuration when a new branch starts from a branch
+other than the trunk.
 
 Users who keep task-local experiments, recovery data, evidence or reproducible
 cache files can use the new `git scratch` command to keep those items under a
@@ -18,7 +30,160 @@ source repository, creation time, retention class and reproducibility. Tasks
 expire after 48 hours by default, and creation prints the expiry date.
 Expiration makes a task eligible for review. It does not authorize removal.
 
-## `git wheresat` fork-point checks
+## `git plonk` completion
+
+Version 0.2.0 removed a worktree only when a completion marker for its branch
+name, such as `(#123)`, appeared in the trunk's history. Version 0.3.0 also
+accepts these signals:
+
+- a closing keyword such as `Closes #123`, a merge commit naming the branch, or
+  the branch name itself, in the trunk's commit messages, for an issue branch;
+- roadmap names such as `roadmap-2-2-1`, completed by `(2.2.1)`; and
+- a merged GitHub pull request for the branch. This check is **on by default**
+  when the first remote is on GitHub and `gh` is installed. It accepts only a
+  pull request whose head commit is the branch's current commit.
+
+Worktrees with modified, staged or untracked files are still skipped, as are
+locked ones. Ignored files are still removed with their worktree.
+
+Run `git plonk --dry-run` first: it names the signal behind each removal. Pass
+`--no-github` to leave out the GitHub check. The new `--upstream-gone` option,
+off by default, also treats a branch as completed when its upstream branch no
+longer exists. A deleted upstream does not prove that the work was merged. See
+the [cleanup guidance](users-guide.md#github-fallback).
+
+Worktrees that no signal resolves are now listed under `Unverified worktrees:`.
+Scripts that read the summary must allow for the new section and for the signal
+shown beside each removal.
+
+## Bare repositories and base revisions
+
+`git donkey` 0.2.0 refused a bare repository, including a linked worktree
+attached to one. Both now work. New worktrees of a bare repository go under
+`~/.local/state/git-donkey/worktrees/`, and `git plonk` cleans up the same
+place. Set `donkey.worktreesRoot` to choose another directory. Repositories
+with a main worktree keep the `../{repo}.worktrees` layout. See
+[bare repositories](users-guide.md#bare-repositories-and-the-worktree-root).
+
+In any repository with a remote, the first remote now needs a fetch refspec,
+which a plain `git clone --bare` does not set. Without one, `git donkey` exits
+with status `2` and prints the `git config` command that adds it. Version 0.2.0
+treated the remote's branches as absent instead.
+
+A remote-less bare repository can create a worktree from its local `HEAD` or an
+explicit base, without fetching. `--pull-rebase` and `--pull-ff` need a remote
+and are rejected with status `2`. `git plonk` still requires a remote.
+
+### Explicit base forms
+
+A local branch name still selects that branch, and `.` still selects the
+calling worktree's branch. Version 0.3.0 also accepts forms that 0.2.0 rejected:
+
+- a remote-qualified branch such as `origin/main`, resolved to
+  `refs/remotes/origin/main` when that ref exists; and
+- a tag or any other revision Git resolves to a commit, including a full or
+  abbreviated commit ID.
+
+A fully qualified `refs/` value is used as written, and a literal local branch
+name takes precedence over a remote-tracking ref it might also spell. Only the
+principal remote is fetched, so a ref belonging to another configured remote is
+resolved as that fetch left it. A base that names neither a branch nor a commit
+fails with status `1`.
+
+## Stack records for new branches
+
+`git donkey` now writes a stack record at branch birth, when it creates a
+branch from a non-trunk base that names a branch: four configuration keys in
+the branch's own section — `branch.<branch>.stackParent`, `.stackBase`,
+`.stackBaseRecordedFrom`, and `.stackBaseEvidence` — and the anchor ref
+`refs/stack-bases/<encoded-branch>`, which keeps the boundary commit reachable
+from `git gc`. The record is local to the clone; it is not pushed or fetched. A
+branch created from the trunk is unaffected, and a branch created before this
+change has no record and is not expected to. Readers treat a missing record as
+ordinary, not an error. A base that does not name a branch — an explicit
+revision such as `HEAD~2`, a tag, or an object ID — still creates the branch
+successfully, but leaves it unrecorded.
+
+The trunk is resolved without contacting the remote, and a base named
+explicitly is qualified against `refs/remotes/<remote>/HEAD`. A repository
+without that alias has no trunk to compare against, so a branch cut from an
+explicit non-trunk base is created and left unrecorded;
+`git remote set-head <remote> --auto` restores the alias, and until it is
+restored `git wheresat` has to establish the boundary from the surviving
+evidence.
+
+Remove a record by hand with:
+
+```shell
+ENCODED_BRANCH="$(printf '%s' "$BRANCH" | sed -e 's/%/%25/g' -e 's|/|%2F|g')"
+git update-ref -d "refs/stack-bases/$ENCODED_BRANCH"
+git config --local --unset "branch.$BRANCH.stackParent"
+git config --local --unset "branch.$BRANCH.stackBase"
+git config --local --unset "branch.$BRANCH.stackBaseRecordedFrom"
+git config --local --unset "branch.$BRANCH.stackBaseEvidence"
+```
+
+The encoding leaves a plain branch name with no `%` or `/` unchanged, so
+`BRANCH=feature` still addresses `refs/stack-bases/feature`.
+
+Unsetting the four keys individually is the removal the record's own writer
+performs, and it leaves the rest of the branch section alone: a tracking branch
+keeps its `remote` and `merge`, and any other setting of the branch survives.
+`git config --local --remove-section "branch.$BRANCH"` is the shortcut for a
+section that holds nothing but the record. The
+[shared stack record](stack-records.md) design documents the full contract.
+
+## `git wheresat`
+
+0.3.0 adds `git wheresat`, which answers where a stacked branch should be
+replayed onto after the pull request below it was squash-merged, so the branch
+no longer carries its parent's commits as its own. It has no 0.2.0 equivalent,
+and `git rebase --onto` is not one: that command names the destination but not
+the starting point, and recovering the starting point is the whole of what a
+squash merge destroyed. `git donkey` records the boundary when it creates a
+branch, `git plonk` leaves a tombstone when it sweeps the merged parent, and
+`git wheresat` reads what survived:
+
+```shell
+# Ask where this branch should be replayed onto
+git wheresat
+
+# Ask about another branch, or name the parent pull request
+git wheresat --branch issue-123-fix
+git wheresat --parent owner/repo#123
+
+# Print the machine-readable envelope
+git wheresat --json
+```
+
+It exits `0` when it established a boundary, `1` when the evidence refused one
+and the report names the check that refused it, `2` for a usage or environment
+error, and `3` when the repository or the forge could not answer a question the
+procedure asked. A missing or unusable GitHub credential is `3` rather than
+`2`, because the credential is the forge's evidence: a run that cannot read it
+cannot tell whether a parent pull request exists rather than knowing that none
+does. Statuses `1` and `3` are deliberately different: a refusal is an answer,
+and a question that went unanswered is not one, so automation never mistakes an
+unreadable repository for a branch that need not move. `--json` prints a
+versioned envelope on every status, `2` and `3` included, so a script never has
+to parse prose to find out what happened.
+
+Without `--record` a run changes no branch, worktree, index, or stack record.
+The refs it writes are its own, under `refs/wheresat/`: a fetched parent head
+is cached at `refs/wheresat/parent-head/<owner>/<repository>/<number>` and can
+remain there for later runs, and a boundary ref is retained at
+`refs/wheresat/boundary/<branch>` when nothing else reaches the boundary, so a
+later `git gc` cannot collect an answer the report has already given.
+`--record` refreshes the branch's
+[stack record](#stack-records-for-new-branches) instead of only reading it, and
+never invents one for a branch nobody recorded.
+
+The [users' guide](users-guide.md#git-wheresat) documents the command's options
+and output, and the
+[boundary-recovery design](squash-restack-boundary-recovery.md) specifies the
+evidence model the answer rests on.
+
+### Fork-point checks
 
 Fork-point corroboration now checks the selected target ref for movement. This
 is the explicit target ref or, if omitted, the selected remote's default ref.
@@ -27,7 +192,7 @@ still establish a boundary. Reports that cannot answer because a target moved
 now return `indeterminate` with exit status `3`. Scripts must handle this
 result. See the [fork-point guidance](users-guide.md#git-wheresat).
 
-## New command
+## `git scratch`
 
 Create a task with the intended retention category and a short purpose:
 
@@ -132,8 +297,15 @@ order shown above. A missing key has no value below its label.
 
 ## Compatibility
 
-All commands available in 0.2.0 remain available with their existing names and
-defaults. `--reviewed-pid` adds an explicit process-inspection review option to
+All commands available in 0.2.0 remain available with their existing names.
+These behaviours change without a new option being passed:
+
+- `git plonk` accepts more completion signals and lists unverified worktrees;
+- `git donkey` writes stack records, and exits with status `1` if the write is
+  refused; and
+- `git donkey` refuses a remote without a fetch refspec.
+
+`--reviewed-pid` adds an explicit process-inspection review option to
 `git scratch migrate`, `git scratch clean` and a `git scratch update` that
 changes the category.
 

@@ -1,6 +1,6 @@
 [project]
 name = "git-donkey"
-version = "0.2.0"
+version = "0.3.0"
 description = "Git subcommands for branch-based development with linked worktrees"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -18,10 +18,10 @@ classifiers = [
 ]
 dependencies = [
     "gitpython>=3.2.1",
-    "cyclopts>=5.7.6",
+    "cyclopts>=5.8.1",
     "github3.py>=4.0.1",
     "loctocat>=0.6.0",
-    "platformdirs>=4.15.1",
+    "platformdirs>=4.16.0",
     "plumbum>=1.8",
     "python-slugify>=9.2.1",
     "requests>=2.34.2,<3.0",
@@ -48,11 +48,11 @@ git-out = "git_donkey.cli:git_out"
 
 [dependency-groups]
 # Mirror build-system.requires so uv can lock build tools for Dependabot.
-build = ["hatchling", "hatch-build-scripts>=1.0.0,<2", "docutils>=0.23.1,<0.24"]
+build = ["hatchling", "hatch-build-scripts>=1.0.0,<2", "docutils>=0.23.2,<0.24"]
 dev = [
     "pytest",
     "pyyaml>=6.0.5,<7",
-    "hypothesis>=6.177.0,<7",
+    "hypothesis>=6.177.1,<7",
     "ruff==0.17.8",
     "pyright",
     "pytest-timeout",
@@ -464,7 +464,7 @@ now = "Called only from GitStackRecordReader.expiry through the injected StackRe
 cutoff = "Called only from GitStackRecordReader.expiry and expired through the injected StackRecordClock protocol port; Skylos does not credit calls through a Protocol-typed method, so it cannot see the default GitStackRecordClock adapter reached by _clock_port()."
 
 [build-system]
-requires = ["hatchling", "hatch-build-scripts>=1.0.0,<2", "docutils>=0.23.1,<0.24"]
+requires = ["hatchling", "hatch-build-scripts>=1.0.0,<2", "docutils>=0.23.2,<0.24"]
 build-backend = "hatchling.build"
 
 # Generate manuals in the isolated build environment, not at installation time.
