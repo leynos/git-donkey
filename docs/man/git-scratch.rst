@@ -102,6 +102,14 @@ COMMANDS
     the task is refused in its own right, and ``--reviewed-pid`` cannot waive
     that refusal.
 
+    The systemd user manager and its ``(sd-pam)`` helper need no
+    ``--reviewed-pid``. ``systemctl`` says which process is the manager, and
+    only the denied entries of that process and its helper are passed over;
+    what can be seen still blocks. Without that answer, both are reported as
+    any other process is. ``git scratch`` cannot see files that the manager
+    holds for a unit (file descriptor store, path or socket unit, output
+    redirected to a file). Stop such units first.
+
     Before removing anything by hand from a refused task, find every mount at
     or below it. The blocker list is not a complete list of mounts, and a bind
     mount from the same filesystem has the same device. In Bash, with ``task``

@@ -57,6 +57,13 @@ requires it on both preview and confirmation. Recheck each PID before every
 use. The option only accounts for an inspection gap. Known activity cannot be
 waived, and inspection remains best-effort.
 
+The systemd user manager and its `(sd-pam)` helper are the exception: their
+denied entries are not an inspection gap once systemd has identified the
+manager. A path too long to read in either is still reported, and anything
+either can be seen to use still blocks. Files the manager holds for a unit are
+not visible to these checks, so stop such units before removing or moving a
+task.
+
 ## Serialization and removal
 
 Mutating operations for a sidecar serialize on an exclusive lock associated

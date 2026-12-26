@@ -74,6 +74,33 @@ Probing a process's descriptors and `cwd` treats each error as follows:
   on the entry's device. Otherwise, including an empty scan, it is a gap.
 - Any other `OSError`: not caught, so the command fails.
 
+`scratch_user_manager` passes over the `PermissionError` gap, and no other, of
+two processes. Every one of these must hold, afresh on each inspection:
+
+- Manager: it is `MainPID` of `user@UID.service`, which is active, as told by
+  `systemctl` from `/usr/bin` or `/bin`, run with only `LC_ALL` set; its parent
+  is 1; its session ID is its own PID; its control group is
+  `0::<ControlGroup>/init.scope`.
+- Helper: its name is `(sd-pam)`; its parent and session ID are the recognized
+  manager's PID; same control group; no other process matches.
+- Each has the start time read before it was probed, so a reused PID fails. The
+  manager is PID 1's child, so its PID is not reused before `MainPID` is
+  dropped.
+
+What a process of the same user can imitate: a name, a command line, being
+non-dumpable, membership of `init.scope` (the control group is delegated to the
+user) and a parent of 1. None is trusted alone. It cannot make itself
+`MainPID`, which only root or the main process may change
+(`NotifyAccess=main`). It cannot join the manager's session, which is only
+inherited: that leaves code the manager runs itself without calling `setsid`,
+chiefly generators in the user's configuration. Whoever installs one could
+leave a false `(sd-pam)`; it is refused while the real helper lives, and
+whatever can be read of it is still checked. The manager itself may hold task
+files for a unit, which no inspection here can see.
+
+Tests pass a `manager` port in `Scope` and a prepared process tree. Without the
+port nothing is recognized.
+
 The scan does not enter mounts. It reports each as unsafe, which refuses the
 task whatever the process rule concludes, and `--reviewed-pid` cannot waive
 that refusal. A task or migration source that itself holds such a path fails in
