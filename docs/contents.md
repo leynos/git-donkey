@@ -23,6 +23,9 @@ This index summarizes the maintained project documentation.
   completion is judged.
 - [Scratch retention policy](scratch-retention-policy.md) records scratch
   ownership, expiry, authorization, and safe removal decisions.
+- [Proposed RFC 0001](rfcs/rfc-0001-scratch-cleaner-for-rust-cleanup.md)
+  proposes a `rust-cleanup` plugin that removes expired scratch caches; it is
+  not implemented.
 - [Scripting standards](scripting-standards.md) records requirements for local
   automation.
 - [Squash-restack boundary recovery](squash-restack-boundary-recovery.md)
