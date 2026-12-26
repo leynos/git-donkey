@@ -45,12 +45,18 @@ COMMANDS
     Move one file or directory into a newly manifested task on the same
     filesystem. Accepts the creation metadata options and repeatable
     ``--reviewed-pid PID`` options. The source must be a single classified
-    item. Moving a checkout's ``.git`` entry by itself is refused.
+    item. Moving a checkout's ``.git`` entry by itself is refused. ``SOURCE``
+    may be relative and may contain ``..``. No component, before or after a
+    ``..``, may be a symbolic link, and every component must exist. The source
+    is moved from the path with each ``..`` collapsed. ``--root`` collapses
+    ``..`` under the same rule about links.
 
 ``inventory DIRECTORY``
     Classify the immediate contents of a directory before migration or
     cleanup. It reports linked worktrees, repositories, directories, files,
-    symlinks and special files separately.
+    symlinks and special files separately. It only reads, so it follows
+    ``DIRECTORY`` as Linux resolves it, links included, and lists entries under
+    the spelling given.
 
 ``update CATEGORY TASK [--purpose TEXT]``
     Update task metadata. Omitted metadata is preserved. ``--to CATEGORY``

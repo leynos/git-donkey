@@ -26,7 +26,7 @@ from git_donkey.scratch_policy import (
     check_promotion,
     validate_source,
 )
-from git_donkey.scratch_runtime import Runtime, validated_root
+from git_donkey.scratch_runtime import Runtime, validated_root, validated_source
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -80,7 +80,7 @@ def create(
     )
     root = validated_root(task.root)
     if source is not None:
-        source = source.absolute()
+        source = validated_source(source)
         validate_source(
             Source(
                 is_manifest=source.name == _MANIFEST,
