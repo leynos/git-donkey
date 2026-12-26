@@ -119,6 +119,35 @@ def _rewrite(proc: Path, **changes: typ.Any) -> None:  # ruff: ignore[any-type]
 _ELSEWHERE = f"0::{CGROUP}/app.slice/imposter.service\n"
 
 
+_UNIT_LINE = f"0::{CGROUP}/init.scope\n"
+
+
+@pytest.mark.parametrize(
+    ("content", "recognized"),
+    [
+        (f"12:pids:/user.slice\n{_UNIT_LINE}1:name=systemd:/\n", True),
+        (f"1:name=systemd:{CGROUP}/init.scope\n", False),
+        (_ELSEWHERE, False),
+        (f"0::/user.slice/user@{UID + 1}.service/init.scope\n", False),
+        (f"0::{CGROUP}/init.scope/deeper\n", False),
+        ("", False),
+    ],
+    ids=["hybrid", "version 1", "elsewhere", "another unit", "longer", "empty"],
+)
+@pytest.mark.parametrize("pid", [100, 101])
+def test_only_a_whole_unified_line_places_a_process_in_the_unit(
+    procfs: Path, pid: int, content: str, *, recognized: bool
+) -> None:
+    """The control group file is matched line by line."""
+    (procfs / str(pid) / "cgroup").write_text(content, encoding="utf-8")
+
+    # Refusing the manager takes its helper with it.
+    refused = (pid, pid + 1) if pid == MANAGER.pid else (pid,)
+    expected = [] if recognized else _incomplete(*refused)
+
+    assert _reported(procfs, _answer) == expected, content
+
+
 @pytest.mark.parametrize("name", ["cgroup", "stat"])
 @pytest.mark.parametrize(("pid", "left"), [(100, (100, 101)), (101, (101,))])
 def test_an_unreadable_fact_is_not_recognized(

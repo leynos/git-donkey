@@ -131,12 +131,14 @@ def process(proc: Path) -> Process | None:
         return None
 
 
-def reread(procfs: Path, pid: int) -> Reading:
-    """Look at one process again: its existence, groups and identity.
+def reread(procfs: Path, pid: int, cgroup: str) -> Reading:
+    """Look at one process again: existence, unit membership and identity.
 
-    The control groups are read before the identity, so that an unchanged
-    identity shows that they belong to the instance that was probed. An
-    ``OSError`` from reading ``cgroup`` gives no groups, and ``process`` gives
+    The process is in the unit when one whole line of its ``cgroup`` file names
+    the unit's ``init.scope`` in the unified hierarchy. The file is read before
+    the identity, so that an unchanged identity shows that the membership
+    belongs to the instance that was probed. An ``OSError`` from reading
+    ``cgroup`` gives no membership, and ``process`` gives
     None for an identity that cannot be read. Both are the cautious answer: the
     process is not recognized, so its denied probes are left for review.
 
@@ -146,6 +148,8 @@ def reread(procfs: Path, pid: int) -> Reading:
         Linux process filesystem.
     pid : int
         Process to look at.
+    cgroup : str
+        Control group of the manager's unit.
 
     Returns
     -------
@@ -157,4 +161,5 @@ def reread(procfs: Path, pid: int) -> Reading:
         groups = (proc / "cgroup").read_bytes().decode(errors="replace")
     except OSError:
         groups = ""
-    return Reading(proc.exists(), process(proc), tuple(groups.splitlines()))
+    in_unit = f"0::{cgroup}/init.scope" in groups.splitlines()
+    return Reading(proc.exists(), process(proc), in_unit)

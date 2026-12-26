@@ -67,21 +67,21 @@ class Reading:
     alive : bool
         Whether the process still exists.
     identity : Process or None
-        Its identity, read after its control groups. None if unreadable.
-    groups : tuple of str
-        Its control group lines; empty if unreadable.
+        Its identity, read after its unit membership. None if unreadable.
+    in_unit : bool
+        Whether it is in the manager's unit scope. False if that is unknown.
     """
 
     alive: bool
     identity: Process | None = None
-    groups: tuple[str, ...] = ()
+    in_unit: bool = False
 
 
 type Ask = cabc.Callable[[int], UserManager | Miss]
 """Return the manager of an account, or why there is no usable answer."""
 
-type Reread = cabc.Callable[[int], Reading]
-"""Look at one process again."""
+type Reread = cabc.Callable[[int, str], Reading]
+"""Look at one process again, given its PID and the unit's control group."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -174,10 +174,10 @@ def choose(listed: cabc.Mapping[int, Process | None], manager: UserManager) -> C
     )
 
 
-def _is_member(reading: Reading, listed: Process | None, cgroup: str) -> bool:
-    """Tell whether the process is in the unit's group and still the same."""
-    # The identity is compared again: the group belongs to the probed instance.
-    return f"0::{cgroup}/init.scope" in reading.groups and reading.identity == listed
+def _is_member(reading: Reading, listed: Process | None) -> bool:
+    """Tell whether the process is in the unit and still the same instance."""
+    # The identity is compared again: membership belongs to the probed instance.
+    return reading.in_unit and reading.identity == listed
 
 
 def _confirm_helper(
@@ -189,11 +189,11 @@ def _confirm_helper(
     """Find the one helper, or none if there is any doubt about which."""
     # A live process that cannot be identified might be the real helper, and a
     # claimant that fails confirmation still casts doubt on the others.
-    doubtful = any(reread(pid).alive for pid in choice.unidentified)
+    doubtful = any(reread(pid, cgroup).alive for pid in choice.unidentified)
     if doubtful or len(choice.helpers) != 1:
         return None
     pid = choice.helpers[0]
-    return pid if _is_member(reread(pid), listed[pid], cgroup) else None
+    return pid if _is_member(reread(pid, cgroup), listed[pid]) else None
 
 
 def confirm(
@@ -223,7 +223,7 @@ def confirm(
         live process is unidentified.
     """
     main = choice.manager
-    if main is None or not _is_member(reread(main), listed[main], cgroup):
+    if main is None or not _is_member(reread(main, cgroup), listed[main]):
         return Confirmed()
     return Confirmed(main, _confirm_helper(listed, choice, cgroup, reread))
 

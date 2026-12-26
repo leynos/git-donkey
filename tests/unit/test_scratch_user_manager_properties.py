@@ -55,10 +55,8 @@ def _reading(entry: _Entry) -> Reading:
     comm, parent, session, group, identity = entry
     if identity == "gone":
         return Reading(alive=False)
-    leaf = "init.scope" if group == "unit" else "app.slice"
-    groups = () if group == "unreadable" else (f"0::{_CGROUP}/{leaf}",)
     facts = None if identity == "unreadable" else Process(comm, parent, session, 500)
-    return Reading(alive=True, identity=facts, groups=groups)
+    return Reading(alive=True, identity=facts, in_unit=group == "unit")
 
 
 def _claims(entry: _Entry) -> bool:
@@ -108,7 +106,7 @@ def test_only_the_manager_and_one_helper_are_recognized(
     listed = {pid: _listed(entry) for pid, entry in table.items()}
 
     found = recognition.recognize(
-        listed, _UID, lambda _: _MANAGER, lambda pid: _reading(table[pid])
+        listed, _UID, lambda _: _MANAGER, lambda pid, _: _reading(table[pid])
     )
 
     expected = _expected(table)

@@ -118,13 +118,14 @@ The policy lives in `scratch_recognition`, which names no path, file or
 subprocess and knows each process by PID. Recognition runs in three steps.
 `choose` takes the candidates from the facts listed before the probes and the
 answer given after them. `confirm` looks at the chosen processes again through
-the `reread` port. `assess` names what may be passed over and the outcome.
+the `reread` port, given the unit's control group; its `Reading` states whether
+each is in the unit. `assess` names what may be passed over and the outcome.
 `recognize` puts the question through the `ask` port, runs the steps and
 returns a `Recognized`; it records nothing.
 
 The adapters live in `scratch_user_manager`: `query_user_manager` asks
 `systemctl`, `process` reads one identity, and `reread` looks at one process
-again.
+again and is the only reader of control group lines.
 
 The process scan is a query. `scratch_process.survey` only reads `/proc`, and
 the `Survey` it returns states, without further effects, whether a denial
