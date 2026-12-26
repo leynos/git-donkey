@@ -39,9 +39,10 @@ This index summarizes the maintained project documentation.
 - [0.2.0 migration guide](v0-2-0-migration-guide.md) records the user-visible
   changes for users upgrading from 0.1.0, including the base-selection and
   cleanup changes and the new comparison commands.
-- [0.3.0 migration guide](v0-3-0-migration-guide.md) records the new scratch
-  command, its reviewed retention workflow, and the `git wheresat` fork-point
-  verdict change for users upgrading from 0.2.0.
+- [0.3.0 migration guide](v0-3-0-migration-guide.md) records the
+  new `git scratch` and `git wheresat` commands, bare repository support, stack
+  records and the wider `git plonk` completion checks for users upgrading from
+  0.2.0.
 
 [adr-003]: adrs/adr-0003-python-lint-architecture.md
 [adr-004]: adrs/adr-0004-release-pipeline.md
