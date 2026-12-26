@@ -52,7 +52,7 @@ component of the path, before or after a `..`, may be a symbolic link, and
 every component must exist. The source is then moved from the path with each
 `..` collapsed. `--root` collapses `..` under the same rule about links.
 `inventory` only reads: it follows the directory as Linux resolves it, links
-included, and lists entries under the spelling you gave.
+included, and lists entries under the supplied spelling.
 
 Categories are `active`, `recovery`, `evidence`, `experiments` and `cache`.
 Cache data must be reproducible. Recovery data needs a verification record. Use
