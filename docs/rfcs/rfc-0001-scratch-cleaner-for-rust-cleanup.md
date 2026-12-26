@@ -299,9 +299,21 @@ the task is kept.
   task, or leaves it and says so. That holds when the last manifest in the
   sidecar is gone and when the category is no longer selected. It never deletes
   a task whose record is not committed.
-- Tests cover a kill between every two steps, and links, mounts, hard links and
-  users that appear at each step. Each check has a planted fault that a test
-  catches.
+- The rules above are invariants over many orders of events, so they are tested
+  as such, as listed below.
+
+Tests:
+
+- A Hypothesis state machine runs the steps of section 6 against a real
+  directory tree. It generates sidecar layouts, categories, choices of
+  `delete`, extensions and reclassifications by another command, and a kill
+  after any step, and checks every safety requirement after each action.
+- The recovery table is small enough to enumerate: one parametrized case for
+  each kind of record, with the category selected and not selected.
+- Links, mounts, hard links, special files and processes that appear at each
+  step are named examples, because each needs its own set-up on a real
+  filesystem.
+- Each check has a planted fault that a test catches.
 
 ### Technical requirements
 
