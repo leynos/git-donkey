@@ -7,6 +7,7 @@ loose files beside it, with an empty process table.
 import datetime as dt
 import json
 import os
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -69,6 +70,36 @@ def test_the_payload_is_named_from_the_collapsed_path(checkout: Path) -> None:
 
     assert (_task(checkout) / "other" / "inner").is_dir(), "move ``other`` intact"
     assert not (checkout.parent / "other").exists(), "nothing stays behind"
+
+
+def test_the_manifest_records_the_repository_and_no_source(checkout: Path) -> None:
+    """A source named through ``..`` leaves no trace of its path behind."""
+    _migrate(checkout, "../other/../loose.log")
+
+    manifest = tomllib.loads(
+        (_task(checkout) / "scratch.toml").read_text(encoding="utf-8")
+    )
+
+    assert manifest["source_repository"] == str(checkout), manifest
+    recorded = [str(value) for value in manifest.values()]
+    assert not [value for value in recorded if "loose.log" in value], manifest
+
+
+def test_inventory_follows_links_as_linux_does(
+    checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``alias/..`` is the link target's parent, listed as it was spelt."""
+    beside = checkout.parent
+    (beside / "other/beyond.log").touch()
+    (beside / "alias").symlink_to(beside / "other/inner")
+    given = f"{beside}/alias/.."
+
+    main(["inventory", given])
+
+    assert json.loads(capsys.readouterr().out) == {
+        f"{given}/beyond.log": "file",
+        f"{given}/inner": "directory",
+    }, "the lexical reading would list what lies beside the checkout"
 
 
 def _refusal(
