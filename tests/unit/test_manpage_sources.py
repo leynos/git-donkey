@@ -221,11 +221,13 @@ def test_manual_has_standard_sections(command: str) -> None:
     """Keep each generated page useful as a standalone reference."""
     source = (_ROOT / f"docs/man/{command}.rst").read_text(encoding="utf-8")
     lines = source.splitlines()
-    assert source.startswith(f"{command}\n{'=' * len(command)}\n"), (
-        f"{command}.rst must open with its title and underline: {lines[:2]}"
+    rule = "=" * len(command)
+    assert source.startswith(f"{rule}\n{command}\n{rule}\n"), (
+        f"{command}.rst must open with its overlined title: {lines[:3]}"
     )
-    assert len(lines[3]) >= len(lines[2]), (
-        f"{command}.rst subtitle underline must cover its title: {lines[2:4]}"
+    subtitle, underline = [line for line in lines[3:] if line][:2]
+    assert len(underline) >= len(subtitle), (
+        f"{command}.rst subtitle underline must cover it: {subtitle!r}"
     )
     for heading in ("SYNOPSIS", "DESCRIPTION", "OPTIONS", "EXAMPLES", "SEE ALSO"):
         assert f"\n{heading}\n" in source, f"{command}.rst must document {heading}"

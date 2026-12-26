@@ -1,3 +1,4 @@
+=======
 git-out
 =======
 Show commits that would be pushed

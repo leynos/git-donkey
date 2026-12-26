@@ -304,6 +304,23 @@ def test_wheel_contains_complete_recorded_manpages(
             ], f"RECORD must hash the installed bytes of {name}"
 
 
+def test_every_page_is_titled_and_named(distributions: DistributionBuild) -> None:
+    """A page's title line and NAME section identify it, from either build."""
+    for wheel in (distributions.wheel, distributions.rebuilt_wheel):
+        manuals = _manuals(wheel)
+        for command in _commands():
+            lines = manuals[f"{command}.1"].decode().splitlines()
+            titles = [line for line in lines if line.startswith(".TH ")]
+            assert titles == [f'.TH "{command}" "1" "" "" "Git-donkey manual"'], (
+                f"{wheel.name}: {command} must give its name, section and manual"
+            )
+            # Docutils spells the heading "Name", which man-db accepts.
+            name = lines[lines.index(".SH Name") + 1]
+            assert name.startswith(f"{command} \\- "), (
+                f"{wheel.name}: {command} must name itself, not {name!r}"
+            )
+
+
 def test_wheels_publish_project_metadata(distributions: DistributionBuild) -> None:
     """Publish complete PyPI metadata from source and rebuilt distributions."""
     expected_project_urls = [
