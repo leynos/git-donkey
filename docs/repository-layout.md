@@ -12,6 +12,7 @@ tests/               unit, property, and behavioural suites plus fixtures
 docs/                user, developer, operator, and design documentation
 docs/man/            reStructuredText sources for the manpages
 docs/execplans/      ExecPlans for multi-step repository work
+docs/rfcs/           proposals awaiting a decision
 skill/               agent-facing skill definitions and reference material
 ansible/             host provisioning roles and playbooks
 ```
