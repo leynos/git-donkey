@@ -70,7 +70,8 @@ let expire.
   - Make an interrupted removal finish by itself.
   - Keep git-donkey usable without `rust-cleanup`, and the reverse.
 - Non-goals:
-  - Changing what `git scratch clean` accepts or how it is confirmed.
+  - Changing how `git scratch clean` is confirmed, or what it accepts, apart
+    from the service-manager rule in section 5.
   - Judging whether a repository's work has been published.
   - Classifying loose files or creating missing manifests.
   - Cleaning worktrees, which belong to `git plonk`.
@@ -102,6 +103,7 @@ unattended.
 enabled = ["git-scratch"]
 
 [plugin.git-scratch]
+match = ["*.scratch"]
 delete = ["cache"]
 grace_hours = 48
 unreadable_commands = []
@@ -115,19 +117,22 @@ unreadable_commands = []
 
 _Table 2: Options. With the defaults the plugin reports and deletes nothing._
 
+`match` is read by `rust-cleanup`, which collects the sidecars. `grace_hours`
+is a whole number from 0 upwards. 0 means that a task may go as soon as it has
+expired.
+
 The recommended setting is `delete = ["cache"]`. `experiments` is accepted for
 users who mark their experiments carefully, under the stricter rules below.
 
 ### 3. Finding tasks
 
-The plugin claims `*.scratch`. `rust-cleanup` walks the scan roots once and
-passes on the matching directories, so sidecars outside those roots are not
-seen.
+`rust-cleanup` walks the scan roots once and passes on the directories that
+`match` names, so sidecars outside those roots are not seen.
 
-A match counts as a sidecar only if it holds at least one category directory
-with a valid manifest. Anything else is ignored. `discover` then reads
-manifests only. It does not size or hash tasks, because it runs at every sweep,
-which can be every few minutes.
+A match counts as a sidecar only if one of its category directories holds a
+task with a valid manifest or an interrupted removal (section 6). Anything else
+is ignored. `discover` then reads manifests only. It does not size or hash
+tasks, because it runs at every sweep, which can be every few minutes.
 
 A task becomes a candidate when section 1 allows it and its creation time is
 not in the future. Other expired tasks are reported as kept, each with a fixed
@@ -193,8 +198,9 @@ processes force `--reviewed-pid` on every use.
 
 `remove` handles one task:
 
-1. Take the sidecar lock without waiting. If it is held, keep the task as
-   `sidecar-busy`.
+1. Open the sidecar from the directory descriptor that `rust-cleanup` supplies,
+   not by its path, and take the sidecar lock without waiting. All later steps
+   use descriptors. If the lock is held, keep the task as `sidecar-busy`.
 2. Read the manifest again and repeat section 1. An owner may have extended the
    task a moment ago.
 3. Create `.expiring-<random>` beside the task, with a record naming the task
@@ -219,11 +225,15 @@ nobody confirmed any contents. The number of open files follows the depth of
 the tree, not its size.
 
 A program that still holds an unusual handle can lose its files. The data is a
-regenerable cache, expired for at least two days, and that is the loss this
-design accepts.
+regenerable cache whose expiry and chosen grace period have both passed, and
+that is the loss this design accepts.
 
-`discover` offers any `.expiring-` directory in a selected category as a
-candidate, and `remove` finishes what its record says:
+`discover` looks for `.expiring-` directories in all five categories, whether
+or not any task with a manifest is left beside them. The record carries what is
+needed, so a manifest that the removal has already deleted is not missed.
+
+In a category that `delete` names, each one is a candidate, and `remove`
+finishes what its record says:
 
 | Record                     | Action                                                                   |
 | -------------------------- | ------------------------------------------------------------------------ |
@@ -233,6 +243,11 @@ candidate, and `remove` finishes what its record says:
 | Missing or damaged         | Leave it and report it                                                   |
 
 _Table 4: Recovery after an interruption._
+
+In any other category it is reported as `interrupted` at every sweep and left
+alone. Taking a category out of `delete` withdraws the permission, also for a
+removal that had begun, so the default of changing nothing holds without
+exception. The report says how to finish: name the category again.
 
 `git scratch audit` learns to name these directories, so that they do not
 appear as unclassified entries and block the reviewed command.
@@ -270,7 +285,8 @@ the task is kept.
 
 ### Functional requirements
 
-- With default options, nothing is deleted or modified.
+- With default options, nothing is deleted or modified, including what an
+  earlier configuration left unfinished.
 - A task in `active`, `recovery` or `evidence` is never moved or changed.
 - A task extended, reclassified or changed to not reproducible before step 4 is
   kept.
@@ -279,9 +295,10 @@ the task is kept.
 ### Safety requirements
 
 - Nothing outside the task is unlinked, changed in mode, or followed into.
-- After a kill at any point, the next sweep either finishes the removal or
-  restores the task, or leaves it and says so. It never deletes a task whose
-  record is not committed.
+- After a kill at any point, the next sweep finishes the removal, restores the
+  task, or leaves it and says so. That holds when the last manifest in the
+  sidecar is gone and when the category is no longer selected. It never deletes
+  a task whose record is not committed.
 - Tests cover a kill between every two steps, and links, mounts, hard links and
   users that appear at each step. Each check has a planted fault that a test
   catches.
@@ -359,7 +376,8 @@ _Table 5: Comparison of options._
   commits? The proposal says yes, because most of the measured space is in
   tasks that contain Git data. The careful answer, no, would leave about 1 GB
   removable instead of 13.6 GB.
-- Is a 48-hour grace period right? It doubles the default life of a task.
+- Is 48 hours the right default for `grace_hours`? It doubles the default life
+  of a task.
 - Should `experiments` be accepted at all in the first version? Leaving it out
   would make the rule simpler to explain.
 
