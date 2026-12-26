@@ -27,6 +27,7 @@ from git_donkey.scratch import main
 from git_donkey.scratch_inspect import Inspection, inspect_source
 from git_donkey.scratch_process import Scope
 from git_donkey.scratch_user_manager import Miss, Process, UserManager
+from tests.observability_helpers import RecordingRecorder
 from tests.unit import test_scratch_user_manager as user_manager_table
 
 _USAGE_ERROR = 2
@@ -502,6 +503,20 @@ def test_the_command_logs_what_came_of_asking(
         if record.__dict__["operation"] == "scratch_user_manager"
     ]
     assert outcomes == ["recognized"], caplog.text
+
+
+def test_the_command_times_the_question(managed: Path) -> None:
+    """The question has a span of its own, once for the inspection that asks."""
+    recorder = RecordingRecorder()
+
+    main(
+        ["clean", "experiments", "demo"],
+        inputs=_inputs(managed, _recognizing),
+        recorder=recorder,
+    )
+
+    operations = recorder.span_operations()
+    assert operations == ["scratch_user_manager", "scratch_inspect"], operations
 
 
 def test_without_a_user_manager_both_processes_are_reviewed(

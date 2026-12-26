@@ -9,6 +9,7 @@ import dataclasses
 import errno
 import os
 import shutil
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - stands in for systemctl
 import sys
 import typing as typ
 from pathlib import Path
@@ -485,6 +486,31 @@ def test_inherited_variables_do_not_reach_systemctl(
 
     assert _query(_systemctl(tmp_path, body)) == MANAGER, "answered"
     assert seen.read_text(encoding="utf-8") == "{'LC_ALL': 'C'}", "clean"
+
+
+@pytest.mark.parametrize("present", ["/usr/bin/systemctl", "/bin/systemctl", None])
+def test_only_the_system_s_own_systemctl_is_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, present: str | None
+) -> None:
+    """An account cannot answer for systemd with a ``systemctl`` of its own."""
+    _systemctl(tmp_path, _printing(_GOOD))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Path, "is_file", lambda path: str(path) == present)
+    asked: list[str] = []
+
+    def answer(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        """Note the program, and answer as an active manager would."""
+        asked.append(command[0])
+        lines = [f"{name}={value}" for name, value in _GOOD.items()]
+        return subprocess.CompletedProcess(command, 0, "\n".join(lines), "")
+
+    monkeypatch.setattr(subprocess, "run", answer)
+
+    found = users_manager.query_user_manager(_UID)
+
+    assert asked == ([] if present is None else [present]), "a fixed path or none"
+    assert found == ("no_systemctl" if present is None else MANAGER), found
 
 
 def test_this_host_s_user_manager_needs_no_review(tmp_path: Path) -> None:
