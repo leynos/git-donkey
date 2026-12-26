@@ -4,7 +4,8 @@ Both run as the user, yet the kernel denies much of their ``/proc`` entries, so
 every inspection would ask the operator to review them. Recognition names the
 processes whose *denied* probes may be passed over, in three steps: ``choose``
 takes the candidates from facts already read, ``confirm_in_proc`` reads
-``/proc`` again to confirm them, and ``assess`` states what follows. It rests on
+``/proc`` again to confirm them, and ``assess`` states what follows.
+``recognize`` puts the question and runs the steps. Recognition rests on
 facts that a process of the same user cannot set: the main process ID that the system
 manager reports for ``user@UID.service``, and session membership, which is only
 inherited. A process name and a control group prove nothing alone.
@@ -96,6 +97,22 @@ class Confirmed:
 
     manager: Path | None = None
     helper: Path | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ManagerPort:
+    """Ask for the account's user manager, and report what came of asking.
+
+    Attributes
+    ----------
+    ask : callable
+        Return the manager of an account, or why there is no usable answer.
+    record : callable
+        Receive the outcome of each time the question is asked.
+    """
+
+    ask: cabc.Callable[[int], UserManager | Miss]
+    record: cabc.Callable[[Recognition], None]
 
 
 def _properties(text: str) -> dict[str, str] | None:
@@ -192,6 +209,10 @@ def process(proc: Path) -> Process | None:
     -------
     Process or None
         Name, parent, session and start time from a single read of ``stat``.
+        None for an ``OSError``, such as a process that has gone or a denial,
+        and for a line that does not parse (``ValueError``, ``IndexError``).
+        None is the cautious answer: such a process is never recognized, and
+        while it exists no helper is.
     """
     try:
         line = (proc / "stat").read_bytes().decode(errors="replace")
@@ -246,7 +267,17 @@ def choose(listed: cabc.Mapping[Path, Process | None], manager: UserManager) -> 
 
 
 def _is_member(path: Path, listed: Process | None, cgroup: str) -> bool:
-    """Read ``/proc`` to check the process is in the group and still the same."""
+    """Read ``/proc`` to check the process is in the group and still the same.
+
+    An ``OSError`` from reading ``cgroup``, and an identity that ``process``
+    cannot read, give False. False is the cautious answer: the process is not
+    recognized, so its denied probes are left for review.
+
+    Returns
+    -------
+    bool
+        Whether the instance that was listed is in the unit's group.
+    """
     try:
         groups = (path / "cgroup").read_bytes().decode(errors="replace")
     except OSError:
@@ -317,3 +348,35 @@ def assess(confirmed: Confirmed) -> tuple[frozenset[Path], Recognition]:
     if confirmed.helper is None:
         return frozenset([confirmed.manager]), "helper_unconfirmed"
     return frozenset([confirmed.manager, confirmed.helper]), "recognized"
+
+
+def recognize(
+    listed: cabc.Mapping[Path, Process | None], uid: int, port: ManagerPort
+) -> frozenset[Path]:
+    """Ask for the user manager, confirm the answer and record the outcome.
+
+    This has effects: it asks through ``port``, reads ``/proc`` again and
+    records the outcome through ``port``.
+
+    Parameters
+    ----------
+    listed : mapping of Path to Process or None
+        Each of the account's processes, identified before it was probed.
+    uid : int
+        Account whose user manager is asked for.
+    port : ManagerPort
+        The question, and the recorder of its outcome.
+
+    Returns
+    -------
+    frozenset of Path
+        The processes whose denied probes may be passed over.
+    """
+    answer = port.ask(uid)
+    if isinstance(answer, str):
+        port.record(answer)
+        return frozenset()
+    choice = choose(listed, answer)
+    found, outcome = assess(confirm_in_proc(listed, choice, answer.cgroup))
+    port.record(outcome)
+    return found

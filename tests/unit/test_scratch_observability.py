@@ -14,7 +14,7 @@ import pytest
 from git_donkey import observability, scratch, scratch_observability, scratch_runtime
 from git_donkey.scratch_user_manager import Process
 from tests.observability_helpers import RecordingRecorder, declared_attribute_values
-from tests.unit import test_scratch_user_manager as user_manager_table
+from tests.scratch_process_table import MANAGER, DeniedTable, add_process
 
 
 def test_scratch_storage_spans(tmp_path: Path) -> None:
@@ -96,10 +96,10 @@ def test_the_runtime_times_a_question_only_when_it_asks_one(
     (proc / "self/mountinfo").touch()
     inputs = scratch.Inputs(
         dt.datetime(2026, 1, 1, tzinfo=dt.UTC),
-        user_manager_table.DeniedTable(proc),
+        DeniedTable(proc),
         "operator",
         os.getuid(),
-        lambda _: user_manager_table.MANAGER,
+        lambda _: MANAGER,
     )
     runtime = scratch._runtime(inputs, recording_recorder)
 
@@ -107,7 +107,7 @@ def test_the_runtime_times_a_question_only_when_it_asks_one(
     assert recording_recorder.span_operations() == ["scratch_inspect"], "no gap"
 
     facts = Process("systemd", parent=1, session=100, started=500)
-    user_manager_table.add_process(proc, 100, facts)
+    add_process(proc, 100, facts)
     runtime.inspect(tmp_path)
     assert recording_recorder.span_operations() == [
         "scratch_inspect",

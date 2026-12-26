@@ -25,10 +25,9 @@ from git_donkey import scratch
 from git_donkey.plonk_adapters import _REPOSITORY_LOCATION_ENV
 from git_donkey.scratch import main
 from git_donkey.scratch_inspect import Inspection, inspect_source
-from git_donkey.scratch_process import Scope
 from git_donkey.scratch_user_manager import Miss, Process, UserManager
 from tests.observability_helpers import RecordingRecorder
-from tests.unit import test_scratch_user_manager as user_manager_table
+from tests.scratch_process_table import MANAGER, DeniedTable, add_process
 
 _USAGE_ERROR = 2
 
@@ -449,16 +448,16 @@ def managed(checkout: Path, run_scratch: _Run) -> Path:
     proc = checkout.parent / "proc"
     for pid, comm, parent in ((100, "systemd", 1), (101, "(sd-pam)", 100)):
         facts = Process(comm, parent=parent, session=100, started=500)
-        user_manager_table.add_process(proc, pid, facts)
+        add_process(proc, pid, facts)
     for name in ("demo", "promoted"):
         run_scratch("create", "experiments", name, "--purpose", "try", "--hours", "0")
     (checkout.parent / "report").touch()
-    return user_manager_table.DeniedTable(proc)
+    return DeniedTable(proc)
 
 
 def _recognizing(_: int) -> UserManager:
     """Report PID 100 as the manager."""
-    return user_manager_table.MANAGER
+    return MANAGER
 
 
 def _writers(checkout: Path) -> list[list[str]]:
@@ -572,10 +571,10 @@ def test_the_command_asks_the_host_s_user_manager_by_default(
 ) -> None:
     """``main`` supplies the query and passes it on to every inspection."""
 
-    def inspect(path: Path, *, procfs: Path, scope: Scope) -> Inspection:
-        """Keep the query the command chose, but not the host's processes."""
+    def inspect(path: Path, *, procfs: Path, **kept: typ.Any) -> Inspection:  # ruff: ignore[any-type]
+        """Keep what the command chose, but not the host's processes."""
         assert procfs == Path("/proc"), "the command reads the host's table"
-        return inspect_source(path, procfs=managed, scope=scope)
+        return inspect_source(path, procfs=managed, **kept)
 
     monkeypatch.setattr(scratch, "query_user_manager", _recognizing)
     monkeypatch.setattr(scratch, "inspect_source", inspect)

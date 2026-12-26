@@ -35,7 +35,7 @@ from git_donkey.scratch_observability import (
     _withdraw_event,
 )
 from git_donkey.scratch_policy import Category, Metadata
-from git_donkey.scratch_process import ManagerPort, Scope
+from git_donkey.scratch_process import Scope
 from git_donkey.scratch_remove import Withdrawal
 from git_donkey.scratch_render import (
     _cleanup_report,
@@ -51,7 +51,13 @@ from git_donkey.scratch_runtime import Runtime, _exclusive, locked, validated_ro
 from git_donkey.scratch_store import Task
 from git_donkey.scratch_token import confirmation as _confirmation
 from git_donkey.scratch_transactions import create, update
-from git_donkey.scratch_user_manager import Miss, UserManager, query_user_manager
+from git_donkey.scratch_user_manager import (
+    ManagerPort,
+    Miss,
+    UserManager,
+    query_user_manager,
+    recognize,
+)
 
 type _Scan = cabc.Callable[[Path, dt.datetime, Reader], Inventory]
 type _Withdraw = cabc.Callable[
@@ -138,15 +144,18 @@ def _runtime(
     reviewed_pids: tuple[int, ...] = (),
 ) -> Runtime:
     """Capture one observation time and user for each command."""
-    manager = None
+    recognized = None
     if inputs.user_manager is not None:
         ask = _timed(recorder, "scratch_user_manager", inputs.user_manager)
-        manager = ManagerPort(ask, _user_manager_event)
+        port = ManagerPort(ask, _user_manager_event)
+        recognized = functools.partial(recognize, uid=inputs.uid, port=port)
 
     def inspect(task_fd: int | None, path: Path) -> Inspection:
         """Exclude only the directory pinned by this transaction."""
-        scope = Scope(inputs.uid, reviewed_pids, task_fd, manager)
-        return inspect_source(path, procfs=inputs.procfs, scope=scope)
+        scope = Scope(inputs.uid, reviewed_pids, task_fd)
+        return inspect_source(
+            path, procfs=inputs.procfs, scope=scope, recognize=recognized
+        )
 
     observed = _timed(recorder, "scratch_inspect", inspect)
     return Runtime(

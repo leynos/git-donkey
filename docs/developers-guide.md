@@ -119,14 +119,22 @@ probes. `choose` takes the candidates from the facts listed before the probes
 and the answer given after them, and reads nothing. `confirm_in_proc` then reads
 `/proc` again. `assess` names what may be passed over and the outcome.
 
-`Scope.manager` is a `ManagerPort`, which holds both the question and the
-recorder of the outcome, so that neither can be supplied without the other.
-`scratch._runtime` supplies the real ones: the query, with its own
-`scratch_user_manager` span, and the `scratch_observability` record, which logs
-the outcome as `result` without any process detail.
+The process scan is a query. `scratch_process.survey` only reads `/proc`, and
+the `Survey` it returns states, without further effects, whether a denial
+awaits a review and which blockers remain beside a set of exempt processes.
 
-Tests pass a `ManagerPort` in `Scope` and a prepared process tree. Without the
-port nothing is recognized.
+The question is an effect that the caller supplies. `ManagerPort` holds both
+the question and the recorder of the outcome, so that neither can be supplied
+without the other, and `recognize` asks, confirms and records through it.
+`scratch._runtime` binds `recognize` to the real ones at the command boundary:
+the query, with its own `scratch_user_manager` span, and the
+`scratch_observability` record, which logs the outcome as `result` without any
+process detail. `inspect_source` takes it as its `recognize` argument and calls
+it only when `Survey.awaiting_review` is true.
+
+Tests supply a `recognize` bound to their own `ManagerPort` and a prepared
+process tree from `tests/scratch_process_table.py`. Without the argument
+nothing is recognized.
 
 The scan does not enter mounts. It reports each as unsafe, which refuses the
 task whatever the process rule concludes, and `--reviewed-pid` cannot waive

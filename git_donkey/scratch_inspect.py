@@ -16,6 +16,9 @@ from pathlib import Path
 from git_donkey import scratch_process
 from git_donkey.scratch_blockers import Blocker, BlockerKind, git_blocker
 from git_donkey.scratch_review import Observation
+from git_donkey.scratch_user_manager import Process
+
+type _Recognize = cabc.Callable[[cabc.Mapping[Path, Process | None]], frozenset[Path]]
 
 
 @dataclasses.dataclass(slots=True)
@@ -112,11 +115,24 @@ def _walk(root: Path, procfs: Path) -> cabc.Iterator[tuple[Path, str]]:
         pending.extend(sorted(path.iterdir(), reverse=True))
 
 
+def _process_blockers(
+    survey: scratch_process.Survey,
+    reviewed_pids: tuple[int, ...],
+    recognize: _Recognize | None,
+) -> cabc.Iterator[Blocker]:
+    """State the blockers, recognizing only when a denial awaits a review."""
+    exempt: frozenset[Path] = frozenset()
+    if recognize is not None and survey.awaiting_review(reviewed_pids):
+        exempt = recognize(survey.listed)
+    return survey.state_blockers(reviewed_pids, exempt)
+
+
 def inspect_source(
     path: Path,
     *,
     procfs: Path,
     scope: scratch_process.Scope,
+    recognize: _Recognize | None = None,
 ) -> Inspection:
     """Inspect one task or migration source without modifying it.
 
@@ -128,6 +144,10 @@ def inspect_source(
         Process filesystem for user and watcher checks.
     scope : Scope
         Process owner, reviewed permission gaps and optional transaction handle.
+    recognize : callable, optional
+        An effect the caller supplies: given the listed processes, name those
+        whose denied probes are not gaps. It is called only when a denial
+        awaits a review. Without it none is passed over.
 
     Returns
     -------
@@ -145,7 +165,8 @@ def inspect_source(
     report, repositories = inspect_tree(root, procfs)
     _classify_git(root, repositories, report)
     identities = set(report.entries.values())
-    report.hazards.extend(scratch_process.users(root, identities, procfs, scope))
+    survey = scratch_process.survey(root, identities, procfs, scope)
+    report.hazards.extend(_process_blockers(survey, scope.reviewed_pids, recognize))
     return report
 
 

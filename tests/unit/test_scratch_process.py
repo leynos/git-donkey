@@ -14,6 +14,17 @@ from git_donkey import scratch_process as processes
 from git_donkey.scratch_blockers import Blocker, BlockerKind
 
 
+def _users(
+    root: Path,
+    identities: set[tuple[int, int]],
+    procfs: Path,
+    scope: processes.Scope,
+) -> typ.Iterable[Blocker]:
+    """Survey the table and state the blockers, with nothing exempt."""
+    found = processes.survey(root, identities, procfs, scope)
+    return found.state_blockers(scope.reviewed_pids)
+
+
 def test_inotify_watch_matches_device_and_inode(tmp_path: Path) -> None:
     """The same inode on another device must not obstruct cleanup."""
     info = tmp_path / "fdinfo"
@@ -32,16 +43,12 @@ def test_process_owner_and_cwd(tmp_path: Path) -> None:
     (proc / "cwd").symlink_to(root)
     (proc / "maps").touch()
     uid = os.getuid()
-    assert list(processes.users(root, set(), procfs, processes.Scope(uid))), (
-        "Task owner"
-    )
-    assert not list(processes.users(root, set(), procfs, processes.Scope(uid + 1))), (
+    assert list(_users(root, set(), procfs, processes.Scope(uid))), "Task owner"
+    assert not list(_users(root, set(), procfs, processes.Scope(uid + 1))), (
         "Another user"
     )
     (proc / "cwd").unlink()
-    assert not list(processes.users(root, set(), procfs, processes.Scope(uid))), (
-        "Exited process"
-    )
+    assert not list(_users(root, set(), procfs, processes.Scope(uid))), "Exited process"
 
 
 def test_inotify_owner(tmp_path: Path) -> None:
@@ -55,7 +62,7 @@ def test_inotify_owner(tmp_path: Path) -> None:
     (proc / "fdinfo/5").write_text("inotify wd:1 ino:fa sdev:800002 mask:fff\n")
     for major, matches in ((8, True), (9, False)):
         watch = {(os.makedev(major, 2), 0xFA)}
-        owners = processes.users(
+        owners = _users(
             tmp_path / "task", watch, tmp_path, processes.Scope(os.getuid())
         )
         assert bool(list(owners)) == matches, "Match both device and inode"
@@ -90,11 +97,9 @@ def test_permission_gap(tmp_path: Path, target: str) -> None:
     args = (tmp_path / "task", set(), LimitedPath(tmp_path))
     assert any(
         note == Blocker(BlockerKind.INCOMPLETE, "321")
-        for note in processes.users(*args, processes.Scope(os.getuid()))
+        for note in _users(*args, processes.Scope(os.getuid()))
     ), target
-    assert not list(processes.users(*args, processes.Scope(os.getuid(), (321,)))), (
-        target
-    )
+    assert not list(_users(*args, processes.Scope(os.getuid(), (321,)))), target
 
 
 def test_external_hard_link(tmp_path: Path) -> None:
@@ -106,9 +111,7 @@ def test_external_hard_link(tmp_path: Path) -> None:
     info = source.stat()
     identities = {(info.st_dev, info.st_ino)}
     with alias.open("rb"):
-        users = processes.users(
-            source, identities, Path("/proc"), processes.Scope(os.getuid())
-        )
+        users = _users(source, identities, Path("/proc"), processes.Scope(os.getuid()))
         assert Blocker(BlockerKind.PROCESS, str(os.getpid())) in users, (
             "Match file identity"
         )
@@ -116,7 +119,7 @@ def test_external_hard_link(tmp_path: Path) -> None:
 
 def test_no_procfs(tmp_path: Path) -> None:
     """Absence of the process table blocks confirmation."""
-    users = processes.users(tmp_path, set(), tmp_path, processes.Scope(os.getuid()))
+    users = _users(tmp_path, set(), tmp_path, processes.Scope(os.getuid()))
     assert list(users) == [Blocker(BlockerKind.PROCFS)], "Require procfs"
 
 
@@ -130,7 +133,7 @@ def test_cwd_alias(tmp_path: Path) -> None:
     alias.mkdir()
     (proc / "cwd").symlink_to(alias)
     info = alias.stat()
-    evidence = processes.users(
+    evidence = _users(
         tmp_path / "task",
         {(info.st_dev, info.st_ino)},
         tmp_path,
@@ -149,6 +152,6 @@ def test_other_process_same_descriptor(tmp_path: Path) -> None:
     (proc / other / "fd").mkdir(parents=True)
     (proc / other / "fd/4").symlink_to(source)
     scope = processes.Scope(os.getuid(), task_fd=4)
-    assert list(processes.users(source, set(), proc, scope)) == [
+    assert list(_users(source, set(), proc, scope)) == [
         Blocker(BlockerKind.PROCESS, other)
     ], "Keep the matching descriptor in the other PID"
