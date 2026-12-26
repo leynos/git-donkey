@@ -18,7 +18,6 @@ from pathlib import Path
 
 from git_donkey import scratch_user_manager
 from git_donkey.scratch_blockers import Blocker, BlockerKind
-from git_donkey.scratch_observability import _user_manager_event
 
 _WATCH = re.compile(rb"inotify wd:\w+ ino:(\w+) sdev:(\w+) ")
 
@@ -139,6 +138,24 @@ def _owned_processes(procfs: Path, uid: int) -> cabc.Iterator[Path]:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class ManagerPort:
+    """Ask for the account's user manager, and report what came of asking.
+
+    Attributes
+    ----------
+    ask : callable
+        Return the manager of an account, or why there is no usable answer.
+    record : callable
+        Receive the outcome of each inspection that asked.
+    """
+
+    ask: cabc.Callable[
+        [int], scratch_user_manager.UserManager | scratch_user_manager.Miss
+    ]
+    record: cabc.Callable[[scratch_user_manager.Recognition], None]
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class Scope:
     """Select the process owner and the gaps reviewed by the operator.
 
@@ -150,19 +167,14 @@ class Scope:
         Manually reviewed inspection gaps for this invocation.
     task_fd : int, optional
         Open task directory held by this process for the duration of update.
-    manager : callable, optional
-        Ask for the account's user manager. Without it none is recognized.
+    manager : ManagerPort, optional
+        Ask about the user manager. Without it none is recognized.
     """
 
     uid: int
     reviewed_pids: tuple[int, ...] = ()
     task_fd: int | None = None
-    manager: (
-        cabc.Callable[
-            [int], scratch_user_manager.UserManager | scratch_user_manager.Miss
-        ]
-        | None
-    ) = None
+    manager: ManagerPort | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -210,8 +222,14 @@ def _exempt(
     )
     if not awaiting or scope.manager is None:
         return frozenset()
-    found, outcome = scratch_user_manager.assess(listed, scope.manager(scope.uid))
-    _user_manager_event(outcome)
+    answer = scope.manager.ask(scope.uid)
+    if isinstance(answer, str):
+        scope.manager.record(answer)
+        return frozenset()
+    choice = scratch_user_manager.choose(listed, answer)
+    confirmed = scratch_user_manager.confirm_in_proc(listed, choice, answer.cgroup)
+    found, outcome = scratch_user_manager.assess(confirmed)
+    scope.manager.record(outcome)
     return found
 
 

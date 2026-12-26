@@ -1,20 +1,20 @@
 """Recognize the account's systemd user manager and its PAM helper.
 
 Both run as the user, yet the kernel denies much of their ``/proc`` entries, so
-every inspection would ask the operator to review them. ``recognized`` names
-the processes whose *denied* probes may be passed over. It rests on facts that
-a process of the same user cannot set: the main process ID that the system
+every inspection would ask the operator to review them. Recognition names the
+processes whose *denied* probes may be passed over, in three steps: ``choose``
+takes the candidates from facts already read, ``confirm_in_proc`` reads
+``/proc`` again to confirm them, and ``assess`` states what follows. It rests on
+facts that a process of the same user cannot set: the main process ID that the system
 manager reports for ``user@UID.service``, and session membership, which is only
 inherited. A process name and a control group prove nothing alone.
 
-Nothing is cached: each inspection asks again. ``assess`` also names the
-outcome, from a fixed set, so that an operator can see why nothing was passed
-over.
+Nothing is cached: each inspection asks again. The outcome is one of a fixed
+set, so that an operator can see why nothing was passed over.
 """
 
 import collections.abc as cabc
 import dataclasses
-import itertools
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - asks systemctl
 import typing as typ
 from pathlib import Path
@@ -61,6 +61,41 @@ class Process:
     parent: int
     session: int
     started: int
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Choice:
+    """Hold what the listed facts put forward, before any of it is confirmed.
+
+    Attributes
+    ----------
+    manager : Path or None
+        The process with the reported PID, a parent of 1 and its own session.
+    helpers : tuple of Path
+        Every process with the helper's name, parent and session.
+    unidentified : tuple of Path
+        Every process whose facts could not be read.
+    """
+
+    manager: Path | None
+    helpers: tuple[Path, ...]
+    unidentified: tuple[Path, ...]
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Confirmed:
+    """Hold the chosen processes that ``/proc`` went on to confirm.
+
+    Attributes
+    ----------
+    manager : Path or None
+        The user manager.
+    helper : Path or None
+        Its PAM helper, never set without the manager.
+    """
+
+    manager: Path | None = None
+    helper: Path | None = None
 
 
 def _properties(text: str) -> dict[str, str] | None:
@@ -170,107 +205,115 @@ def process(proc: Path) -> Process | None:
         return None
 
 
-def _member(proc: Path, listed: Process | None, cgroup: str) -> Process | None:
-    """Return the listed process if it is in the group and still the same."""
-    if listed is None:
-        return None
-    try:
-        groups = (proc / "cgroup").read_bytes().decode(errors="replace")
-    except OSError:
-        return None
-    # Read the identity again: the group belongs to the instance that was probed.
-    if f"0::{cgroup}/init.scope" not in groups.splitlines():
-        return None
-    return listed if process(proc) == listed else None
-
-
-def _manager(
-    listed: cabc.Mapping[Path, Process | None], manager: UserManager
-) -> Path | None:
-    """Find the listed process that is the manager the answer names."""
-    main = next((path for path in listed if path.name == str(manager.pid)), None)
-    if main is None:
-        return None
-    facts = _member(main, listed[main], manager.cgroup)
-    if facts is None or (facts.parent, facts.session) != (1, manager.pid):
-        return None
-    return main
-
-
-def _is_unidentified(path: Path, identity: Process | None) -> bool:
-    """Tell whether a live process could not be identified."""
-    return identity is None and path.exists()
-
-
-def _claims_to_help(identity: Process | None, manager_pid: int) -> bool:
-    """Tell whether a process has the helper's name, parent and session."""
-    if identity is None:
+def _is_manager(path: Path, facts: Process | None, pid: int) -> bool:
+    """Tell whether a listed process is the one the answer names."""
+    if facts is None or path.name != str(pid):
         return False
-    found = (identity.comm, identity.parent, identity.session)
+    return (facts.parent, facts.session) == (1, pid)
+
+
+def _claims_to_help(facts: Process | None, manager_pid: int) -> bool:
+    """Tell whether a process has the helper's name, parent and session."""
+    if facts is None:
+        return False
+    found = (facts.comm, facts.parent, facts.session)
     return found == (_PAM_HELPER, manager_pid, manager_pid)
 
 
-def _helper(
-    listed: cabc.Mapping[Path, Process | None], manager: UserManager
-) -> Path | None:
-    """Find the one PAM helper, or none if there is any doubt about which."""
-    # A live process that cannot be identified might be the real helper.
-    if any(itertools.starmap(_is_unidentified, listed.items())):
-        return None
-    # Count before confirming: a candidate that fails still casts doubt.
-    candidates = [path for path in listed if _claims_to_help(listed[path], manager.pid)]
-    if len(candidates) != 1:
-        return None
-    path = candidates[0]
-    return None if _member(path, listed[path], manager.cgroup) is None else path
+def choose(listed: cabc.Mapping[Path, Process | None], manager: UserManager) -> Choice:
+    """Choose the candidates from the listed facts and the answer.
 
-
-def recognized(
-    listed: cabc.Mapping[Path, Process | None], manager: UserManager
-) -> frozenset[Path]:
-    """Name the user manager and PAM helper among the listed processes.
+    Nothing is read: the facts were read before the processes were probed.
 
     Parameters
     ----------
     listed : mapping of Path to Process or None
-        Each of the account's processes, identified before it was probed.
+        Each of the account's processes, with the facts read for it.
     manager : UserManager
         The system manager's answer, asked after the probes.
 
     Returns
     -------
-    frozenset of Path
-        Empty unless the manager is recognized. The helper is included only
-        when exactly one process has its name, parent and session, that one
-        is confirmed, and no live process is unidentified.
+    Choice
+        The manager, the helper's claimants and the unidentified processes.
     """
-    main = _manager(listed, manager)
-    if main is None:
-        return frozenset()
-    helper = _helper(listed, manager)
-    return frozenset([main] if helper is None else [main, helper])
+    pid = manager.pid
+    return Choice(
+        next((path for path in listed if _is_manager(path, listed[path], pid)), None),
+        tuple(path for path in listed if _claims_to_help(listed[path], pid)),
+        tuple(path for path in listed if listed[path] is None),
+    )
 
 
-def assess(
-    listed: cabc.Mapping[Path, Process | None], answer: UserManager | Miss
-) -> tuple[frozenset[Path], Recognition]:
-    """Recognize what the answer allows, and name the outcome.
+def _is_member(path: Path, listed: Process | None, cgroup: str) -> bool:
+    """Read ``/proc`` to check the process is in the group and still the same."""
+    try:
+        groups = (path / "cgroup").read_bytes().decode(errors="replace")
+    except OSError:
+        return False
+    if f"0::{cgroup}/init.scope" not in groups.splitlines():
+        return False
+    # Read the identity again: the group belongs to the instance that was probed.
+    return process(path) == listed
+
+
+def _confirm_helper(
+    listed: cabc.Mapping[Path, Process | None], choice: Choice, cgroup: str
+) -> Path | None:
+    """Read ``/proc``: find the one helper, or none if there is any doubt."""
+    # A live process that cannot be identified might be the real helper, and a
+    # claimant that fails confirmation still casts doubt on the others.
+    if any(path.exists() for path in choice.unidentified) or len(choice.helpers) != 1:
+        return None
+    path = choice.helpers[0]
+    return path if _is_member(path, listed[path], cgroup) else None
+
+
+def confirm_in_proc(
+    listed: cabc.Mapping[Path, Process | None], choice: Choice, cgroup: str
+) -> Confirmed:
+    """Read ``/proc`` again to confirm what was chosen.
+
+    This is the last step: it reads each candidate's control group and identity,
+    and asks whether an unidentified process still exists.
 
     Parameters
     ----------
     listed : mapping of Path to Process or None
-        Each of the account's processes, identified before it was probed.
-    answer : UserManager or str
-        The manager, or why ``systemctl`` gave no usable answer.
+        The facts read before the processes were probed.
+    choice : Choice
+        The candidates taken from those facts.
+    cgroup : str
+        Control group of the manager's unit.
+
+    Returns
+    -------
+    Confirmed
+        Empty unless the manager is confirmed. The helper is included only
+        when exactly one process claims to be it, that one is confirmed, and no
+        live process is unidentified.
+    """
+    main = choice.manager
+    if main is None or not _is_member(main, listed[main], cgroup):
+        return Confirmed()
+    return Confirmed(main, _confirm_helper(listed, choice, cgroup))
+
+
+def assess(confirmed: Confirmed) -> tuple[frozenset[Path], Recognition]:
+    """Name what may be passed over, and the outcome.
+
+    Parameters
+    ----------
+    confirmed : Confirmed
+        What ``/proc`` confirmed.
 
     Returns
     -------
     tuple of frozenset of Path and str
         The processes whose denied probes may be passed over, and the outcome.
     """
-    if isinstance(answer, str):
-        return frozenset(), answer
-    found = recognized(listed, answer)
-    # The helper is only ever found with the manager, so the count says which.
-    outcomes = ("manager_unconfirmed", "helper_unconfirmed", "recognized")
-    return found, outcomes[len(found)]
+    if confirmed.manager is None:
+        return frozenset(), "manager_unconfirmed"
+    if confirmed.helper is None:
+        return frozenset([confirmed.manager]), "helper_unconfirmed"
+    return frozenset([confirmed.manager, confirmed.helper]), "recognized"

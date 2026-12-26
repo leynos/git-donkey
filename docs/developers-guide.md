@@ -114,11 +114,18 @@ account's owner. A named test in `tests/unit/test_scratch_user_manager.py` pins
 it. The manager itself may hold task files for a unit, which no inspection here
 can see.
 
-`assess` names the outcome of each inspection that asks, and
-`scratch_observability` logs it as `result` without any process detail. The
-query has its own `scratch_user_manager` span.
+Recognition runs in three steps, so that only one of them reads files after the
+probes. `choose` takes the candidates from the facts listed before the probes
+and the answer given after them, and reads nothing. `confirm_in_proc` then reads
+`/proc` again. `assess` names what may be passed over and the outcome.
 
-Tests pass a `manager` port in `Scope` and a prepared process tree. Without the
+`Scope.manager` is a `ManagerPort`, which holds both the question and the
+recorder of the outcome, so that neither can be supplied without the other.
+`scratch._runtime` supplies the real ones: the query, with its own
+`scratch_user_manager` span, and the `scratch_observability` record, which logs
+the outcome as `result` without any process detail.
+
+Tests pass a `ManagerPort` in `Scope` and a prepared process tree. Without the
 port nothing is recognized.
 
 The scan does not enter mounts. It reports each as unsafe, which refuses the

@@ -106,9 +106,12 @@ COMMANDS
     ``--reviewed-pid``. ``systemctl`` says which process is the manager, and
     only the denied entries of that process and its helper are passed over;
     what can be seen still blocks. Without that answer, both are reported as
-    any other process is. ``git scratch`` cannot see files that the manager
-    holds for a unit (file descriptor store, path or socket unit, output
-    redirected to a file). Stop such units first.
+    any other process is. After the real helper has exited, a process of that
+    name left in the manager's session is taken for it; putting one there takes a
+    deliberate change to the account's own systemd configuration, or root.
+    ``git scratch`` cannot see files that the manager holds for a unit (file
+    descriptor store, path or socket unit, output redirected to a file). Stop
+    such units first.
 
     Before removing anything by hand from a refused task, find every mount at
     or below it. The blocker list is not a complete list of mounts, and a bind

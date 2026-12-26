@@ -7,7 +7,6 @@ denied. Each rejected case plants one fault alone.
 
 import dataclasses
 import errno
-import logging
 import os
 import shutil
 import sys
@@ -91,11 +90,15 @@ def _reported(
     manager: typ.Callable[[int], users_manager.UserManager | users_manager.Miss] | None,
     *,
     identities: set[tuple[int, int]] | None = None,
+    outcomes: list[str] | None = None,
 ) -> list[Blocker]:
-    """Inspect the table for a task beside it."""
-    scope = processes.Scope(_UID, manager=manager)
+    """Inspect the table, or a stand-in for it, for a task beside it."""
+    record = [].append if outcomes is None else outcomes.append
+    port = None if manager is None else processes.ManagerPort(manager, record)
+    scope = processes.Scope(_UID, manager=port)
+    table = procfs if isinstance(procfs, DeniedTable) else DeniedTable(procfs)
     blockers = processes.users(
-        procfs.parent / "task", identities or set(), DeniedTable(procfs), scope
+        procfs.parent / "task", identities or set(), table, scope
     )
     return sorted(blockers, key=lambda blocker: blocker.reference)
 
@@ -191,22 +194,23 @@ def test_a_reused_pid_is_not_trusted(
     assert _reported(procfs, replaced) == _incomplete(*left), "not the same"
 
 
-def test_a_process_replaced_while_it_is_read_is_not_trusted(
-    procfs: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The control group must belong to the instance that was identified."""
-    read = Path.read_bytes
+class _Replacing(DeniedTable):
+    """Replace the manager as soon as its control group has been read."""
 
-    def read_then_replace(path: Path) -> bytes:
-        """Replace the manager as soon as its control group has been read."""
-        content = read(path)
-        if path.parts[-2:] == ("100", "cgroup"):
-            _rewrite(path.parent, started=900)
+    @typ.override
+    def read_bytes(self) -> bytes:
+        """Read, then let another process take the manager's PID."""
+        content = super().read_bytes()
+        if self.parts[-2:] == ("100", "cgroup"):
+            _rewrite(Path(self.parent), started=900)
         return content
 
-    monkeypatch.setattr(Path, "read_bytes", read_then_replace)
 
-    assert _reported(procfs, _answer) == _incomplete(100, 101), "replaced"
+def test_a_process_replaced_while_it_is_read_is_not_trusted(procfs: Path) -> None:
+    """The control group must belong to the instance that was identified."""
+    found = _reported(_Replacing(procfs), _answer)
+
+    assert found == _incomplete(100, 101), "replaced"
 
 
 def test_two_helpers_are_both_refused(procfs: Path) -> None:
@@ -301,51 +305,39 @@ def test_a_matching_process_is_passed_over_once_the_real_helper_has_gone(
     ],
 )
 def test_each_inspection_that_asks_records_one_outcome(
-    procfs: Path,
-    fault: str | None,
-    outcome: str,
-    caplog: pytest.LogCaptureFixture,
+    procfs: Path, fault: str | None, outcome: str
 ) -> None:
-    """The record names a fixed category and nothing about any process."""
+    """The recorder is given one fixed category and nothing else."""
     if fault is not None:
         _rewrite(procfs / fault, session=99)
-    caplog.set_level(logging.INFO, logger="git_donkey.scratch_observability")
+    outcomes: list[str] = []
 
-    _reported(procfs, _answer)
+    _reported(procfs, _answer, outcomes=outcomes)
 
-    assert _outcomes(caplog) == [("scratch_user_manager", outcome)], caplog.text
-    assert str(procfs) not in caplog.text, "no path is logged"
+    assert outcomes == [outcome], fault
 
 
 @pytest.mark.parametrize("miss", ["no_systemctl", "query_failed", "answer_unusable"])
 def test_a_missing_answer_is_recorded_and_changes_nothing(
-    procfs: Path, miss: users_manager.Miss, caplog: pytest.LogCaptureFixture
+    procfs: Path, miss: users_manager.Miss
 ) -> None:
     """Why there is no answer is recorded; both processes are still reported."""
-    caplog.set_level(logging.INFO, logger="git_donkey.scratch_observability")
+    outcomes: list[str] = []
 
-    assert _reported(procfs, lambda _: miss) == _incomplete(100, 101), miss
-    assert _outcomes(caplog) == [("scratch_user_manager", miss)], caplog.text
+    found = _reported(procfs, lambda _: miss, outcomes=outcomes)
+
+    assert found == _incomplete(100, 101), miss
+    assert outcomes == [miss], "the miss is the outcome"
 
 
-def test_nothing_is_recorded_without_a_question(
-    procfs: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_nothing_is_recorded_without_a_question(procfs: Path) -> None:
     """An inspection with no gap asks nothing and records nothing."""
     DeniedTable.denied = set()
-    caplog.set_level(logging.INFO, logger="git_donkey.scratch_observability")
+    outcomes: list[str] = []
 
-    _reported(procfs, _answer)
+    _reported(procfs, _answer, outcomes=outcomes)
 
-    assert _outcomes(caplog) == [], caplog.text
-
-
-def _outcomes(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
-    """Return the operation and result of each record."""
-    return [
-        (record.__dict__["operation"], record.__dict__["result"])
-        for record in caplog.records
-    ]
+    assert not outcomes, "nothing was asked"
 
 
 def test_systemd_elsewhere_is_still_a_gap(procfs: Path) -> None:
@@ -511,7 +503,9 @@ def test_this_host_s_user_manager_needs_no_review(tmp_path: Path) -> None:
         and (facts := users_manager.process(path)) is not None
         and (facts.comm, facts.parent) == (_PAM, manager.pid)
     }
-    scope = processes.Scope(_UID, manager=users_manager.query_user_manager)
+    scope = processes.Scope(
+        _UID, manager=processes.ManagerPort(users_manager.query_user_manager, print)
+    )
 
     after = list(processes.users(tmp_path, set(), Path("/proc"), scope))
 

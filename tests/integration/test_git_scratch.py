@@ -8,6 +8,7 @@ that survive each operation.
 import collections.abc as cabc
 import datetime as dt
 import json
+import logging
 import os
 import re
 import tomllib
@@ -483,6 +484,24 @@ def test_a_recognized_user_manager_needs_no_review(
     assert not (checkout / "experiments/demo").exists(), "the task is removed"
     assert (checkout / "evidence/gate/report").exists(), "the file is migrated"
     assert (checkout / "recovery/promoted").exists(), "the task is promoted"
+
+
+def test_the_command_logs_what_came_of_asking(
+    managed: Path, run_scratch: _Run, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The command supplies the real recorder beside the query."""
+    caplog.set_level(logging.INFO, logger="git_donkey.scratch_observability")
+
+    run_scratch(
+        "clean", "experiments", "demo", procfs=managed, user_manager=_recognizing
+    )
+
+    outcomes = [
+        record.__dict__["result"]
+        for record in caplog.records
+        if record.__dict__["operation"] == "scratch_user_manager"
+    ]
+    assert outcomes == ["recognized"], caplog.text
 
 
 def test_without_a_user_manager_both_processes_are_reviewed(

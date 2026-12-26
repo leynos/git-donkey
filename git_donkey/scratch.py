@@ -31,10 +31,11 @@ from git_donkey.scratch_observability import (
     _event,
     _timed,
     _transaction,
+    _user_manager_event,
     _withdraw_event,
 )
 from git_donkey.scratch_policy import Category, Metadata
-from git_donkey.scratch_process import Scope
+from git_donkey.scratch_process import ManagerPort, Scope
 from git_donkey.scratch_remove import Withdrawal
 from git_donkey.scratch_render import (
     _cleanup_report,
@@ -137,9 +138,10 @@ def _runtime(
     reviewed_pids: tuple[int, ...] = (),
 ) -> Runtime:
     """Capture one observation time and user for each command."""
-    manager = inputs.user_manager
-    if manager is not None:
-        manager = _timed(recorder, "scratch_user_manager", manager)
+    manager = None
+    if inputs.user_manager is not None:
+        ask = _timed(recorder, "scratch_user_manager", inputs.user_manager)
+        manager = ManagerPort(ask, _user_manager_event)
 
     def inspect(task_fd: int | None, path: Path) -> Inspection:
         """Exclude only the directory pinned by this transaction."""

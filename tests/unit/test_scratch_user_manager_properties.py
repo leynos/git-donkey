@@ -113,7 +113,10 @@ def test_only_the_manager_and_one_helper_are_recognized(
     with tempfile.TemporaryDirectory() as directory:
         listed = _write(Path(directory), table)
 
-        found = users_manager.recognized(listed, _MANAGER)
+        choice = users_manager.choose(listed, _MANAGER)
+        confirmed = users_manager.confirm_in_proc(listed, choice, _CGROUP)
+
+    found, _ = users_manager.assess(confirmed)
 
     expected = _expected(table)
     event(f"recognized {len(expected)}")
