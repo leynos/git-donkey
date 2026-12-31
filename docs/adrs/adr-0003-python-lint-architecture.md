@@ -5,6 +5,9 @@
 Accepted. `make lint` runs complementary Python lint checks in a fixed order,
 with Skylos last as the blocking production dead-code detector.
 
+Amended on 2026-12-31: see
+[the CI route addendum](#addendum-ci-route-2026-12-31).
+
 ## Date
 
 2026-08-23.
@@ -59,7 +62,7 @@ accepts only non-whitespace values, returning exit status 2 when either is
 absent, and holds the ignored repository-local `.pyproject.toml.df12.lock`
 across its read-modify-write update, so concurrent documented exceptions cannot
 overwrite one another. The command and its behaviour are tested in
-df12-python-lints, and CI runs it through `make lint`.
+df12-python-lints, and CI runs the shared-actions `df12-skylos` action.
 
 ## Consequences
 
@@ -72,3 +75,9 @@ df12-python-lints, and CI runs it through `make lint`.
   file, which is not committed.
 - Contributors must investigate every finding instead of applying broad
   allow-list entries.
+
+## Addendum: CI route (2026-12-31)
+
+CI no longer calls the shared-actions `df12-skylos` action. The job already runs
+`make lint`, which runs the gate, so the separate step only repeated it. This
+replaces the CI route named earlier in this record; the rest stands.
