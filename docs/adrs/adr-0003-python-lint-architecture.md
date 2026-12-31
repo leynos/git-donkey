@@ -59,7 +59,7 @@ accepts only non-whitespace values, returning exit status 2 when either is
 absent, and holds the ignored repository-local `.pyproject.toml.df12.lock`
 across its read-modify-write update, so concurrent documented exceptions cannot
 overwrite one another. The command and its behaviour are tested in
-df12-python-lints, and CI runs the shared-actions `df12-skylos` action.
+df12-python-lints, and CI runs it through `make lint`.
 
 ## Consequences
 
