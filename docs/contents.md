@@ -14,6 +14,8 @@ This index summarizes the maintained project documentation.
   lifecycle the three commands share.
 - [ADR-006: Squash-restack evidence precedence][adr-006] records the evidence
   tiers, the gate conjunction, and the exit codes `git wheresat` uses.
+- [ADR-007: Gates run through `make lint`][adr-007] records that CI runs the
+  df12 gates once.
 - [Documentation style guide](documentation-style-guide.md) defines project
   documentation conventions.
 - [Git FAFO adoption](git-fafo-adoption.md) explains existing-repository
@@ -50,3 +52,4 @@ This index summarizes the maintained project documentation.
 [adr-004]: adrs/adr-0004-release-pipeline.md
 [adr-005]: adrs/adr-0005-shared-stack-records.md
 [adr-006]: adrs/adr-0006-squash-restack-evidence-precedence.md
+[adr-007]: adrs/adr-0007-gates-run-through-make-lint.md
