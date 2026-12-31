@@ -28,12 +28,12 @@ The timed operations are remote default discovery, default-branch fetch, pull
 execution, worktree creation, comparison fetch, comparison, the cleanup
 boundaries (worktree preflight, worktree removal, and branch deletion), and the
 completion fallback boundaries (the GitHub query and the upstream query).
-Scratch spans cover creation, migration, update, lock acquisition, inspection
-and withdrawal. Scratch review records decisions separately. Wheresat evidence
-collection timing includes the optional integration-ordering query, and
-stack-record recovery times its lock-held acknowledgement probe. A span reports
-the operation name and its duration only; outcomes are reported by
-:meth:`Recorder.record`.
+Scratch spans cover creation, migration, update, lock acquisition, inspection,
+the user manager query and withdrawal. Scratch review records decisions
+separately. Wheresat evidence collection timing includes the optional
+integration-ordering query, and stack-record recovery times its lock-held
+acknowledgement probe. A span reports the operation name and its duration only;
+outcomes are reported by :meth:`Recorder.record`.
 
 Completion resolution has its own operation. When a fallback tier completes or
 fails to complete a candidate, the record carries a :data:`SignalLabel` or an
@@ -59,6 +59,7 @@ type Operation = typ.Literal[
     "scratch_lock_wait",
     "scratch_review",
     "scratch_inspect",
+    "scratch_user_manager",
     "scratch_withdraw",
     "pull_mode_selection",
     "remote_default_discovery",

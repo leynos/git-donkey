@@ -74,6 +74,72 @@ Probing a process's descriptors and `cwd` treats each error as follows:
   on the entry's device. Otherwise, including an empty scan, it is a gap.
 - Any other `OSError`: not caught, so the command fails.
 
+`scratch_user_manager` passes over the `PermissionError` gap, and no other, of
+two processes. Every one of these must hold, afresh on each inspection:
+
+- Manager: it is `MainPID` of `user@UID.service`, which is active, as told by
+  `systemctl` from `/usr/bin` or `/bin`, run with only `LC_ALL` set; its parent
+  is 1; its session ID is its own PID; its control group is
+  `0::<ControlGroup>/init.scope`.
+- Helper: exactly one listed process is named `(sd-pam)` with the recognized
+  manager's PID as parent and session ID, counted before anything else is asked
+  of it; that one is in the same control group; and every listed process that
+  still exists could be identified.
+- Each has the start time read before it was probed, so a reused PID fails. The
+  manager is PID 1's child, so its PID is not reused before `MainPID` is
+  dropped.
+
+What a process of the same user can imitate: a name, a command line, being
+non-dumpable, membership of `init.scope` (the control group is delegated to the
+user) and a parent of 1. None is trusted alone. It cannot make itself
+`MainPID`, which only root or the main process may change
+(`NotifyAccess=main`). It cannot join the manager's session, which is only
+inherited.
+
+A false `(sd-pam)` therefore needs a program that the manager ran without
+giving it a new session. In systemd 258 those are generators and environment
+generators, and the `mount` command of a mount unit (`mount.c` sets `same_pgrp`;
+`exec-invoke.c` calls `setsid` for every other unit). An account can make its
+own manager run its own generators: `ManagerEnvironment=` is a user setting
+(`main.c`), and the manager takes its generator directories from
+`SYSTEMD_GENERATOR_PATH` and `SYSTEMD_ENVIRONMENT_GENERATOR_PATH`
+(`path-lookup.c`). Doing so takes a deliberate change to the account's own
+systemd configuration, such as `~/.config/systemd/user.conf`, or root.
+
+Such a process is refused while the real helper lives, readable or not. It is
+passed over once the real helper has gone, although whatever can be read of it
+is still checked. This limit is accepted: whoever can set it up can already pass
+`--reviewed-pid`, and the check guards against mistakes, not against the
+account's owner. A named test in `tests/unit/test_scratch_user_manager.py` pins
+it. The manager itself may hold task files for a unit, which no inspection here
+can see.
+
+The policy lives in `scratch_recognition`, which names no path, file or
+subprocess and knows each process by PID. Recognition runs in three steps.
+`choose` takes the candidates from the facts listed before the probes and the
+answer given after them. `confirm` looks at the chosen processes again through
+the `reread` port, given the unit's control group; its `Reading` states whether
+each is in the unit. `assess` names what may be passed over and the outcome.
+`recognize` puts the question through the `ask` port, runs the steps and
+returns a `Recognized`; it records nothing.
+
+The process scan is a query. `scratch_process.survey` only reads `/proc`, and
+the `Survey` it returns states, without further effects, whether a denial
+awaits a review and which blockers remain beside a set of exempt processes.
+
+`scratch._runtime` binds `recognize` to the real ports at the command boundary,
+with the `scratch_user_manager` span around the query alone. `inspect_source`
+takes it as its `recognize` argument, calls it only when
+`Survey.awaiting_review` is true, and returns the outcome as
+`Inspection.recognition`, which is None when nothing was asked.
+`scratch._runtime` then records that outcome through `scratch_observability`,
+which logs it as `result` without any process detail. An inspection that raises
+returns no outcome, so none is recorded.
+
+Tests of the policy hold their facts in memory. Tests of the adapters bind
+`recognize` to a prepared process tree from `tests/scratch_process_table.py`.
+Without the argument nothing is recognized.
+
 The scan does not enter mounts. It reports each as unsafe, which refuses the
 task whatever the process rule concludes, and `--reviewed-pid` cannot waive
 that refusal. A task or migration source that itself holds such a path fails in

@@ -25,6 +25,17 @@ from git_donkey.scratch_inspect import inspect_source
 from tests.unit.scratch_deep_tree import Holder, holding
 
 
+def _users(
+    root: Path,
+    identities: set[tuple[int, int]],
+    procfs: Path,
+    scope: processes.Scope,
+) -> typ.Iterable[Blocker]:
+    """Survey the table and state the blockers, with nothing exempt."""
+    found = processes.survey(root, identities, procfs, scope)
+    return found.state_blockers(scope.reviewed_pids)
+
+
 def _table(directory: Path, pid: int) -> Path:
     """Make a process table listing this process's mounts and one other PID."""
     procfs = directory / f"proc-{pid}"
@@ -49,7 +60,7 @@ def _notes(
     """Report the blockers the holder alone raises against ``root``."""
     procfs = _table(Path(tempfile.mkdtemp(dir=root.parent)), holder.pid)
     scope = processes.Scope(os.getuid(), reviewed)
-    return list(processes.users(root, identities, procfs, scope))
+    return list(_users(root, identities, procfs, scope))
 
 
 @pytest.fixture
@@ -148,11 +159,7 @@ def test_other_readlink_errors_are_not_swallowed(tmp_path: Path) -> None:
 
     table = FailingPath(tmp_path)
     with pytest.raises(OSError, match="Input/output error"):
-        list(
-            processes.users(
-                tmp_path / "task", set(), table, processes.Scope(os.getuid())
-            )
-        )
+        list(_users(tmp_path / "task", set(), table, processes.Scope(os.getuid())))
 
 
 def _scratch(procfs: Path, checkout: Path, *tokens: str) -> None:

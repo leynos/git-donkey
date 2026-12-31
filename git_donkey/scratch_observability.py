@@ -11,6 +11,7 @@ import logging
 
 from git_donkey import observability
 from git_donkey.scratch_policy import Category
+from git_donkey.scratch_recognition import Recognition
 from git_donkey.scratch_review import (
     ConfirmationError,
     Observation,
@@ -83,6 +84,14 @@ def _event(category: Category, result: str) -> None:
             "category": category.value,
             "result": result,
         },
+    )
+
+
+def _user_manager_event(result: Recognition) -> None:
+    """Say why the user manager's denied probes were or were not passed over."""
+    _LOGGER.info(
+        "Scratch user manager",
+        extra={"operation": "scratch_user_manager", "result": result},
     )
 
 
