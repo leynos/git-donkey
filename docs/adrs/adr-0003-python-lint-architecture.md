@@ -5,6 +5,8 @@
 Accepted. `make lint` runs complementary Python lint checks in a fixed order,
 with Skylos last as the blocking production dead-code detector.
 
+Amended by ADR-0007 (2026-12-31): see [Amendments](#amendments).
+
 ## Date
 
 2026-08-23.
@@ -72,3 +74,13 @@ df12-python-lints, and CI runs the shared-actions `df12-skylos` action.
   file, which is not committed.
 - Contributors must investigate every finding instead of applying broad
   allow-list entries.
+
+## Amendments
+
+### 2026-12-31: CI route
+
+Amended by [ADR-0007](adr-0007-gates-run-through-make-lint.md).
+
+CI no longer calls the shared-actions `df12-skylos` action. The job already runs
+`make lint`, which runs the gate, so the separate step only repeated it. This
+replaces the CI route named earlier in this record; the rest stands.

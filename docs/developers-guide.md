@@ -805,8 +805,7 @@ it at the commit in `DF12_SKYLOS_SHA`. It scans the production roots in
 upload results or collect provenance, and blocks local linting and continuous
 integration on unexplained code. Skylos parses source with its own runtime
 Abstract Syntax Tree (AST), so the tool environment pins Python 3.14. The pin
-prevents newer Python syntax from producing phantom dead-code findings. CI also
-runs the shared-actions `df12-skylos` action.
+prevents newer Python syntax from producing phantom dead-code findings.
 
 Treat every finding as dead code until its caller is verified. Remove genuine
 dead code. For a framework callback, protocol implementation, or another
