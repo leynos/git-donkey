@@ -28,7 +28,8 @@ class DeniedTable(Path):
     @typ.override
     def readlink(self) -> typ.Self:
         """Refuse the links of the denied processes."""
-        pid = next((part for part in self.parts if part.isdecimal()), "")
+        holder = self.parent.parent if self.parent.name == "fd" else self.parent
+        pid = holder.name
         if self.name == "cwd" and pid in self.too_long:
             raise OSError(errno.ENAMETOOLONG, "File name too long")
         if pid in self.denied:

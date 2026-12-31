@@ -123,10 +123,6 @@ each is in the unit. `assess` names what may be passed over and the outcome.
 `recognize` puts the question through the `ask` port, runs the steps and
 returns a `Recognized`; it records nothing.
 
-The adapters live in `scratch_user_manager`: `query_user_manager` asks
-`systemctl`, `process` reads one identity, and `reread` looks at one process
-again and is the only reader of control group lines.
-
 The process scan is a query. `scratch_process.survey` only reads `/proc`, and
 the `Survey` it returns states, without further effects, whether a denial
 awaits a review and which blockers remain beside a set of exempt processes.

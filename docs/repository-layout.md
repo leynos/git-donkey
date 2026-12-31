@@ -272,10 +272,12 @@ the canonical source for responsibilities and contract ownership:
   account's user manager and its PAM helper are recognized, so that their
   denied probes need no review. It is pure, knows processes by PID and records
   nothing.
-- `git_donkey.scratch_user_manager` holds the adapters for that decision: it
-  asks `systemctl` which process is the manager and reads processes' identities
-  and control groups. `scratch` binds them, `scratch_inspect` runs recognition
-  only when a denial awaits a review, and `scratch` records the outcome.
+- `git_donkey.scratch_user_manager` holds the adapters for that decision.
+  `query_user_manager` asks `systemctl` which process is the manager, `process`
+  reads one identity, and `reread` looks at one process again and is the only
+  reader of control group lines. `scratch` binds them, `scratch_inspect` runs
+  recognition only when a denial awaits a review, and `scratch` records the
+  outcome.
 - `git_donkey.scratch_review` consumes typed task and observation values to
   build `Preview` and `Receipt` values. It enforces confirmation and recovery
   authorization, holds the lock for removal, and calls the withdrawal port.

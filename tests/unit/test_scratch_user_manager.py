@@ -55,6 +55,19 @@ def procfs(tmp_path: Path) -> Path:
     return table
 
 
+def test_the_table_denies_by_process_below_a_numbered_folder(tmp_path: Path) -> None:
+    """A numbered folder above the table is not taken for a process."""
+    procfs = tmp_path / "123" / "proc"
+    for pid, facts in ((100, SYSTEMD), (101, HELPER), (102, HELPER)):
+        (add_process(procfs, pid, facts) / "fd/3").symlink_to("/")
+    table = DeniedTable(procfs)
+    for pid in (100, 101):
+        for link in ("cwd", "fd/3"):
+            with pytest.raises(PermissionError):
+                (table / str(pid) / link).readlink()
+    assert (table / "102/cwd").readlink() == Path("/"), "102 is not denied"
+
+
 def _recognizer(
     table: Path, ask: typ.Callable[[int], recognition.UserManager | recognition.Miss]
 ) -> typ.Callable[..., recognition.Recognized]:
