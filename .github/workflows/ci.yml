@@ -65,7 +65,7 @@ jobs:
       - name: Install mdtablefix
         # `make check-fmt` runs `mdtablefix --check --git`; 0.6.0 is the
         # first release with `--check` and `--git`.
-        uses: leynos/shared-actions/.github/actions/install-mdtablefix@62a957a438b6de45c1b7dc797b9289043b7b5daa
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
         with:
           version: "0.6.1"
 
@@ -73,7 +73,7 @@ jobs:
         id: makeutil
         # A digest-verified prebuilt release, cached by the action itself,
         # rather than a from-source build.
-        uses: leynos/shared-actions/.github/actions/install-makeutil@62a957a438b6de45c1b7dc797b9289043b7b5daa
+        uses: leynos/shared-actions/.github/actions/install-makeutil@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
 
       - name: Verify makeutil
         # Prove the installed binary runs, matches the release the action
@@ -111,7 +111,7 @@ jobs:
         run: make spelling
 
       - name: Install the YAML lint tools
-        uses: leynos/shared-actions/.github/actions/install-yaml-lint@62a957a438b6de45c1b7dc797b9289043b7b5daa
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
       - name: Run lint gates
         run: make lint
 
@@ -139,7 +139,7 @@ jobs:
       # publishes the report.
       - name: Run tests with coverage
         if: github.event_name == 'pull_request'
-        uses: leynos/shared-actions/.github/actions/generate-coverage@62a957a438b6de45c1b7dc797b9289043b7b5daa
+        uses: leynos/shared-actions/.github/actions/generate-coverage@1b303411d7a667fb0e0054bdc97cb19a9ccc15da
         # Pinned to the interpreter setup-python installs, in both lanes:
         # the action builds its coverage environment with whatever
         # interpreter uv finds first, which an earlier step's managed
