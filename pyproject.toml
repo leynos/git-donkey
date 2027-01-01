@@ -200,6 +200,8 @@ max-locals = 10
 # df12-python-lints plugin pass (configured in .pylintrc-df12.toml) both run
 # under the project virtual-env's CPython; see the Makefile.
 [tool.pylint.main]
+# The vendored uv_gate.py is byte-for-byte canonical; its digest is audited.
+ignore-patterns = ['^uv_gate\.py$']
 # Expand directory targets like git_donkey and tests even when a target is not
 # a package.
 recursive = true

@@ -5,6 +5,8 @@
 # virtual-env's CPython (`uv run pylint --rcfile=.pylintrc-df12.toml`),
 # separately from the built-in messages configured in pyproject.toml.
 [tool.pylint.main]
+# The vendored uv_gate.py is byte-for-byte canonical; its digest is audited.
+ignore-patterns = ['^uv_gate\.py$']
 # Load only the df12 house-style checkers for this pass.
 load-plugins = ["df12_python_lints"]
 # Expand directory targets like git_donkey and tests even when a target is not
