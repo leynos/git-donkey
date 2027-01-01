@@ -62,12 +62,14 @@ dev = [
     "syrupy>=6.1.1,<8",
     "pylint>=4.2.0,<5",
     "packaging>=26.4,<27",
-    "df12-python-lints @ git+https://github.com/leynos/df12-python-lints@v0.2.0",
+    "df12-python-lints @ git+https://github.com/leynos/df12-python-lints@9c835f35b0f1690597ade799c9c6a30bc5922959",
     "vcrpy>=9.4.2,<10",
     "crosshair-tool>=0.0.118,<0.1",
 ]
 
 [tool.ruff]
+# Vendored byte for byte; its digest is audited, so Ruff must not touch it.
+extend-exclude = ["scripts/uv_gate.py"]
 required-version = ">=0.17.7"
 line-length = 88
 preview = true
