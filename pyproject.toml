@@ -513,5 +513,11 @@ commands = [
 exclude = ["/docs/man/*.1"]
 
 [tool.mutmut]
+# These run the real interrogate gate, which cannot run from mutmut's copy.
+pytest_add_cli_args = [
+    "--deselect=tests/unit/test_interrogate_target.py::test_a_documented_package_passes_the_real_gate",
+    "--deselect=tests/unit/test_interrogate_target.py::test_an_undocumented_function_fails_the_real_gate",
+    "--deselect=tests/unit/test_interrogate_target.py::test_a_gap_hidden_by_rounding_still_fails_the_target",
+]
 source_paths = ["git_donkey/"]
 pytest_add_cli_args_test_selection = ["tests/"]
