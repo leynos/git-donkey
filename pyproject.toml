@@ -511,3 +511,7 @@ commands = [
 # The default source selection includes docs/man/*.rst and docutils.conf.
 # A wheel rebuilt from the sdist must regenerate, not reuse, these outputs.
 exclude = ["/docs/man/*.1"]
+
+[tool.mutmut]
+source_paths = ["git_donkey/"]
+pytest_add_cli_args_test_selection = ["tests/"]

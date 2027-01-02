@@ -1605,3 +1605,10 @@ honoured by putting that uv's directory on `PATH`, so the executable must be
 named `uv`. A Git-sourced tool that is not cached yet needs uv 0.11.28 or
 newer; with an older uv, running the tool once with `uvx` warms the cache.
 `uv.lock` changes only through a manual `uv lock`; the gates never change it.
+
+## Mutation testing
+
+`.github/workflows/mutation-testing.yml` runs mutmut daily over what changed,
+and over everything when started by hand, through the shared `shared-actions`
+workflow. It is informational: a surviving mutant points at a test gap and
+blocks nothing.
